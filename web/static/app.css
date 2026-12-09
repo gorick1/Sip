@@ -530,3 +530,37 @@ button.lnode:hover { background: var(--fill-2); }
 .inspect .group-row { flex-wrap: nowrap; }
 .inspect .group-row .gt .t, .inspect .group-row .gt div { overflow-wrap: anywhere; }
 .inspect .group + .inspect-status, .inspect .group + .seg { margin-top: 14px; }
+
+/* ---------- phone settings grid ---------- */
+.selbar { position: sticky; top: 60px; z-index: 5; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 12px; padding: 10px 12px; }
+.selbar b { margin-right: 6px; }
+.cellbtn { border: 0; background: var(--fill-2); color: var(--text); border-radius: 7px; padding: 4px 9px; font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.cellbtn:hover:not(:disabled) { background: var(--accent-2); }
+.cellbtn.own { font-weight: 650; background: var(--accent-2); color: var(--accent); }
+.cellbtn.inh { color: var(--muted); }
+.cellbtn.none { color: var(--faint); background: transparent; border: .5px dashed var(--line); }
+.cellbtn:disabled { color: var(--faint); background: transparent; cursor: default; }
+.cellbtn.pic { padding: 2px; background: transparent; border: .5px solid var(--line); color: var(--faint); min-width: 52px; min-height: 30px; }
+.cellbtn.pic img { display: block; width: 60px; height: 34px; object-fit: cover; border-radius: 5px; }
+.legend .cellbtn { cursor: default; padding: 1px 6px; }
+.picpick { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.pictile { border: 2px solid transparent; border-radius: 12px; background: var(--fill-2); padding: 6px; cursor: pointer; display: flex; flex-direction: column; gap: 6px; color: var(--text); font: inherit; }
+.pictile img, .pictile .nopic { width: 100%; aspect-ratio: 480 / 272; object-fit: cover; border-radius: 8px; display: grid; place-items: center; background: var(--fill); color: var(--muted); font-size: 13px; }
+.pictile.sel { border-color: var(--accent); background: var(--accent-2); }
+.pictile .cap { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+.piccard { display: flex; flex-direction: column; gap: 10px; margin-top: 0; }
+.piccard .screen { background: #111; border-radius: 10px; padding: 8px; box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); }
+.piccard .screen img { display: block; width: 100%; aspect-ratio: 480 / 272; object-fit: cover; border-radius: 4px; }
+.grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- intercom & Home Assistant ---------- */
+.card.how { margin-top: 0; display: flex; flex-direction: column; gap: 8px; }
+.card.how h3 { margin: 4px 0 0; }
+.card.how p { margin: 0; color: var(--muted); font-size: 14px; }
+.ok-text { color: var(--ok); }
+.bad-text { color: var(--bad); }
+.hasteps { display: flex; flex-direction: column; gap: 16px; }
+.hastep { display: flex; flex-direction: column; gap: 8px; }
+.hastep code { word-break: break-all; }
+.toolbar > input[type=search], .toolbar > select { width: auto; flex: 0 1 260px; min-width: 150px; }

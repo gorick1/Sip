@@ -2,13 +2,15 @@ import { h, clear, api, setCSRF, toast, attempt, modal, confirmBox, fmtTime, fmt
 import { accountsPage, reauthSheet, inviteScreen, installHint, installCard, isStandalone, initial } from './accounts.js';
 import { ttsSheet, voicePage, voicePicker, playButton, voiceLabel } from './voice.js';
 import { flowPage } from './flow.js';
+import { phoneSettingsPage } from './phonesettings.js';
+import { intercomPage, haPage } from './intercom.js';
 
 const app = document.getElementById('app');
 let session = null;
 let status = null;
 
 // ---------------- lookups shared by forms ----------------
-const L = { extensions: [], trunks: [], media: [], moh: [], ringgroups: [], keyprofiles: [], settingprofiles: [], characters: [], menus: [], ivrs: [], timerules: [] };
+const L = { extensions: [], trunks: [], media: [], moh: [], ringgroups: [], keyprofiles: [], settingprofiles: [], characters: [], menus: [], ivrs: [], timerules: [], pagegroups: [], haactions: [] };
 async function lookups(...names) {
   await Promise.all(names.map(async (n) => { L[n] = (await api('GET', '/' + n)) || []; }));
 }
@@ -27,10 +29,11 @@ const NAV = [
   ['', 'Extensions', 'extensions', 'person', 'blue'],
   ['', 'Phones & discovery', 'phones', 'phone', 'green'],
   ['', 'Key layouts', 'keyprofiles', 'keys', 'indigo'],
-  ['', 'Phone settings', 'settingprofiles', 'sliders', 'gray'],
+  ['', 'Phone settings', 'phonesettings', 'sliders', 'gray'],
   ['Calls', null],
   ['', 'Call flow', 'flow', 'tree', 'indigo'],
   ['', 'Ring groups', 'ringgroups', 'users', 'orange'],
+  ['', 'Intercom & paging', 'intercom', 'megaphone', 'orange'],
   ['', 'Trunks', 'trunks', 'cloud', 'teal'],
   ['', 'Routes', 'routes', 'route', 'purple'],
   ['', 'Feature codes', 'featurecodes', 'hash', 'pink'],
@@ -40,6 +43,7 @@ const NAV = [
   ['', 'Voicemail', 'voicemail', 'voicemail', 'cyan'],
   ['', 'Wake-up calls', 'wakeup', 'alarm', 'orange'],
   ['System', null],
+  ['', 'Home Assistant', 'homeassistant', 'bolt', 'teal'],
   ['', 'Accounts', 'accounts', 'shield', 'blue'],
   ['', 'Settings', 'settings', 'gear', 'gray'],
 ];
@@ -240,9 +244,9 @@ function crudPage({ title, lede, path, cols, fields, defaults = {}, empty, needs
 function destField(label, key, opts = {}) {
   return { key, label, type: 'custom', render: (v) => {
     v = v || { type: opts.allowNone ? '' : 'extension', target: '', number: '' };
-    const types = [['extension', 'Ring an extension'], ['ringgroup', 'Ring group'], ['ivr', 'Call menu'], ['timerule', 'Schedule (open hours)'], ['voicemail', 'Voicemail box'], ['trunk', 'Trunk / AI agent / Home Assistant'],
+    const types = [['extension', 'Ring an extension'], ['ringgroup', 'Ring group'], ['ivr', 'Call menu'], ['timerule', 'Schedule (open hours)'], ['voicemail', 'Voicemail box'], ['page', 'Page group (speakers)'], ['trunk', 'Trunk / AI agent / Home Assistant'],
       ['playback', 'Play a recording'], ['moh', 'Hold music'], ['hangup', 'Hang up']];
-    if (opts.wakeup) types.splice(8, 0, ['wakeup', 'Wake-up call menu']);
+    if (opts.wakeup) types.splice(9, 0, ['wakeup', 'Wake-up call menu']);
     const typeSel = h('select', {}, opts.allowNone ? h('option', { value: '' }, 'None') : null, types.map(([a, b]) => h('option', { value: a }, b)));
     typeSel.value = v.type || '';
     const tgt = h('select');
@@ -251,7 +255,7 @@ function destField(label, key, opts = {}) {
       const t = typeSel.value;
       const o = { extension: extOpts(), voicemail: L.extensions.filter((e) => e.voicemail).map((e) => [e.id, `${e.number} · ${e.name}`]),
         ringgroup: L.ringgroups.map((g) => [g.id, `${g.number} · ${g.name}`]), trunk: trunkOpts(), playback: mediaOpts('*')(), moh: mohOpts(),
-        ivr: L.ivrs.map((m) => [m.id, m.name]), timerule: L.timerules.map((r) => [r.id, r.name]) }[t];
+        ivr: L.ivrs.map((m) => [m.id, m.name]), timerule: L.timerules.map((r) => [r.id, r.name]), page: L.pagegroups.map((g) => [g.id, `${g.number} · ${g.name}`]) }[t];
       clear(tgt);
       tgt.hidden = !o;
       if (o) o.forEach(([a, b]) => tgt.append(h('option', { value: a }, b)));
@@ -268,7 +272,9 @@ function destField(label, key, opts = {}) {
   } };
 }
 
-const KEYTYPES = [['blf', 'BLF (busy lamp)'], ['speeddial', 'Speed dial'], ['line', 'Line'], ['park', 'Call park'], ['dtmf', 'DTMF'], ['voicemail', 'Voicemail'], ['dnd', 'Do not disturb'], ['none', 'Empty']];
+const KEYTYPES = [['blf', 'BLF (busy lamp)'], ['speeddial', 'Speed dial'], ['intercom', 'Intercom (ext)'], ['page', 'Page group (number)'], ['ha', 'Home Assistant button'],
+  ['line', 'Line'], ['park', 'Call park'], ['dtmf', 'DTMF'], ['voicemail', 'Voicemail'], ['dnd', 'Do not disturb'], ['none', 'Empty']];
+const VALUED = ['blf', 'speeddial', 'park', 'dtmf', 'intercom', 'page', 'ha'];
 function keysField(label, key, hint) {
   return { key, label, type: 'custom', wide: true, render: (v) => {
     const rows = (v || []).map((k) => ({ ...k }));
@@ -277,10 +283,19 @@ function keysField(label, key, hint) {
       clear(box);
       box.append(h('div', { class: 'keygrid' }, h('span', { class: 'h' }, '#'), h('span', { class: 'h' }, 'Type'), h('span', { class: 'h' }, 'Value (ext / number)'), h('span', { class: 'h' }, 'Label'), h('span'),
         rows.map((k, i) => {
-          const t = h('select', { onchange: () => { k.type = t.value; } }, KEYTYPES.map(([a, b]) => h('option', { value: a }, b))); t.value = k.type || 'blf';
+          const t = h('select', { onchange: () => { const redraw = ['ha', 'page'].includes(k.type) !== ['ha', 'page'].includes(t.value) || ['ha', 'page'].includes(t.value); k.type = t.value; if (redraw) { k.value = ''; draw(); } } }, KEYTYPES.map(([a, b]) => h('option', { value: a }, b))); t.value = k.type || 'blf';
           k.type = t.value;
           return [h('span', { class: 'muted' }, String(i + 1)), t,
-            h('input', { type: 'text', value: k.value || '', list: 'extlist', oninput: (e) => { k.value = e.target.value.trim(); } }),
+            (() => {
+              if (k.type === 'ha' || k.type === 'page') {
+                const list = k.type === 'ha' ? L.haactions.map((a) => [a.code, a.name]) : L.pagegroups.map((g) => [g.number, g.name]);
+                const s = h('select', { onchange: () => { k.value = s.value; if (!k.label) k.label = (list.find((x) => x[0] === s.value) || [])[1]?.slice(0, 24) || ''; } },
+                  h('option', { value: '' }, list.length ? 'Choose…' : (k.type === 'ha' ? 'No Home Assistant buttons yet' : 'No page groups yet')), list.map(([v, l]) => h('option', { value: v }, `${l} (${v})`)));
+                s.value = k.value || '';
+                return s;
+              }
+              return h('input', { type: 'text', value: k.value || '', list: 'extlist', oninput: (e) => { k.value = e.target.value.trim(); } });
+            })(),
             h('input', { type: 'text', value: k.label || '', maxlength: 24, oninput: (e) => { k.label = e.target.value; } }),
             h('button', { class: 'btn small danger', type: 'button', title: 'Remove', onclick: () => { rows.splice(i, 1); draw(); } }, '✕')];
         })),
@@ -289,27 +304,15 @@ function keysField(label, key, hint) {
         h('button', { class: 'btn small', type: 'button', onclick: () => {
           for (const e of L.extensions) if (!rows.some((r) => r.type === 'blf' && r.value === e.number)) rows.push({ type: 'blf', value: e.number, label: e.name.slice(0, 24) });
           draw();
-        } }, '+ BLF for every extension')));
+        } }, '+ BLF for every extension'),
+        h('button', { class: 'btn small', type: 'button', onclick: () => {
+          for (const e of L.extensions) if (!rows.some((r) => r.type === 'intercom' && r.value === e.number)) rows.push({ type: 'intercom', value: e.number, label: ('Intercom ' + e.name).slice(0, 24) });
+          draw();
+        } }, '+ Intercom for every extension')));
     };
     draw();
     return { el: h('div', { class: 'field' }, h('label', {}, label), box, hint ? h('div', { class: 'hint' }, hint) : null),
-      get: () => rows.map((k) => ({ type: k.type, value: ['blf', 'speeddial', 'park', 'dtmf'].includes(k.type) ? (k.value || '') : '', label: k.label || '' })) };
-  } };
-}
-
-const PHONE_SETTINGS = [
-  ['timezone', 'Time zone', 'e.g. America/New_York'], ['ntp_server', 'NTP server', 'e.g. pool.ntp.org'],
-  ['time_format', 'Clock', '12 or 24'], ['language', 'Language', 'English, French, German, Spanish, Italian, Portuguese'],
-  ['ringtone', 'Ring tone', '1–8'], ['backlight_time', 'Backlight timeout (s)', '0 = always on'],
-  ['screensaver_wait', 'Screensaver after (s)', ''], ['auto_answer', 'Auto-answer', '1 = on, 0 = off'],
-  ['web_ui', 'Phone web UI', '1 = enabled, 0 = disabled (recommended)'], ['admin_password', 'Phone admin password', '8–32 chars; set this — factory defaults are a risk'],
-];
-function settingsMapField() {
-  return { key: 'settings', label: 'Settings', type: 'custom', render: (v) => {
-    v = v || {};
-    const inputs = PHONE_SETTINGS.map(([k, l, hint]) => [k, field({ key: k, label: l, hint, type: k === 'admin_password' ? 'secret' : 'text', placeholder: 'leave blank = phone default' }, v[k])]);
-    return { el: h('div', { class: 'form' }, h('div', { class: 'two' }, inputs.map((x) => x[1].el))),
-      get: () => Object.fromEntries(inputs.map(([k, f]) => [k, f.get()]).filter(([, x]) => x !== '')) };
+      get: () => rows.map((k) => ({ type: k.type, value: VALUED.includes(k.type) ? (k.value || '') : '', label: k.label || '' })) };
   } };
 }
 
@@ -416,7 +419,7 @@ PAGES.extensions = crudPage({
 });
 
 PAGES.ringgroups = crudPage({
-  title: 'Ring groups', path: 'ringgroups', needs: ['extensions', 'trunks', 'media', 'moh', 'ringgroups', 'ivrs', 'timerules'], editTitle: 'ring group',
+  title: 'Ring groups', path: 'ringgroups', needs: ['extensions', 'trunks', 'media', 'moh', 'ringgroups', 'ivrs', 'timerules', 'pagegroups'], editTitle: 'ring group',
   lede: 'Ring several phones at once from one number — e.g. “600 rings the whole house”.',
   defaults: () => ({ ring_seconds: 25, members: [] }),
   cols: [{ label: 'Number', get: (g) => h('b', {}, g.number) }, { label: 'Name', get: (g) => g.name },
@@ -488,7 +491,7 @@ PAGES.trunks = async (c) => {
 };
 
 PAGES.routes = async (c) => {
-  await lookups('extensions', 'trunks', 'ringgroups', 'media', 'moh', 'ivrs', 'timerules');
+  await lookups('extensions', 'trunks', 'ringgroups', 'media', 'moh', 'ivrs', 'timerules', 'pagegroups');
   const tab = sessionStorage.getItem('routesTab') || 'outbound';
   c.append(h('div', { class: 'tabs' }, [['outbound', 'Outbound'], ['inbound', 'Inbound']].map(([k, l]) =>
     h('button', { class: k === tab ? 'active' : '', onclick: () => { sessionStorage.setItem('routesTab', k); route(); } }, l))));
@@ -518,40 +521,37 @@ function destLabel(d) {
   const n = { extension: () => extName(d.target), voicemail: () => 'Voicemail ' + extName(d.target), ringgroup: () => 'Ring group ' + (L.ringgroups.find((g) => g.id === d.target)?.name || ''),
     trunk: () => `${L.trunks.find((t) => t.id === d.target)?.name || 'Trunk'} → ${d.number}`, playback: () => 'Play ' + (L.media.find((m) => m.id === d.target)?.name || ''),
     moh: () => 'Hold music ' + (L.moh.find((m) => m.id === d.target)?.name || ''), wakeup: () => 'Wake-up menu', hangup: () => 'Hang up',
-    ivr: () => 'Menu ' + (L.ivrs.find((m) => m.id === d.target)?.name || ''), timerule: () => 'Schedule ' + (L.timerules.find((r) => r.id === d.target)?.name || '') }[d.type];
+    ivr: () => 'Menu ' + (L.ivrs.find((m) => m.id === d.target)?.name || ''), page: () => 'Page ' + (L.pagegroups.find((g) => g.id === d.target)?.name || ''), timerule: () => 'Schedule ' + (L.timerules.find((r) => r.id === d.target)?.name || '') }[d.type];
   return n ? n() : d.type;
 }
 
 PAGES.featurecodes = async (c) => {
-  await lookups('extensions', 'trunks', 'ringgroups', 'media', 'moh', 'ivrs', 'timerules');
+  await lookups('extensions', 'trunks', 'ringgroups', 'media', 'moh', 'ivrs', 'timerules', 'pagegroups');
   return crudPage({ title: 'Feature codes', path: 'featurecodes', needs: [], editTitle: 'feature code',
     lede: 'Star codes anyone can dial. Change the built-ins, or add your own — e.g. *200 to talk to your AI agent or *300 for Home Assistant.',
     defaults: { code: '*', enabled: true, dest: { type: 'trunk' } },
     cols: [{ label: 'Code', get: (f) => h('b', { class: 'mono' }, f.code) }, { label: 'Name', get: (f) => f.name },
-      { label: 'Does', get: (f) => f.builtin ? h('span', { class: 'muted' }, 'Built-in') : destLabel(f.dest) }, { label: '', get: (f) => f.enabled ? pill('On', 'ok') : pill('Off') }],
+      { label: 'Does', get: (f) => f.builtin ? h('span', { class: 'muted' }, f.action === 'intercom' ? `Built-in · then an extension, e.g. ${f.code}101` : 'Built-in') : destLabel(f.dest) }, { label: '', get: (f) => f.enabled ? pill('On', 'ok') : pill('Off') }],
     fields: (o) => [{ key: 'code', label: 'Code', placeholder: '*200', half: true }, { key: 'name', label: 'Name', half: true }, { key: 'enabled', label: 'Enabled', type: 'checkbox' },
       ...(o.builtin ? [] : [destField('When dialled', 'dest', { wakeup: true })])],
   })(c);
 };
 
 PAGES.keyprofiles = crudPage({
-  title: 'Key layouts', path: 'keyprofiles', needs: ['extensions'], editTitle: 'key layout',
+  title: 'Key layouts', path: 'keyprofiles', needs: ['extensions', 'pagegroups', 'haactions'], editTitle: 'key layout',
   lede: 'Programmable line keys (BLF, speed dial…). Assign one layout to many phones from the Phones page, then press Re-sync.',
   defaults: { keys: [] },
   cols: [{ label: 'Name', get: (k) => h('b', {}, k.name) }, { label: 'Keys', get: (k) => h('div', { class: 'chips' }, k.keys.slice(0, 10).map((x) => pill(`${x.label || x.value || x.type}`)), k.keys.length > 10 ? pill(`+${k.keys.length - 10}`) : null) }],
   fields: [{ key: 'name', label: 'Name', placeholder: 'Family layout' }, keysField('Keys', 'keys', 'BLF lights up when that extension is busy; press it to call (or to pick up when it rings).')],
 });
 
-PAGES.settingprofiles = crudPage({
-  title: 'Phone settings', path: 'settingprofiles', editTitle: 'settings profile',
-  lede: 'Groups of phone settings applied to many phones at once. Blank fields keep the phone’s own default.',
-  defaults: { settings: { web_ui: '0', time_format: '12' } },
-  cols: [{ label: 'Name', get: (p) => h('b', {}, p.name) }, { label: 'Settings', get: (p) => h('span', { class: 'muted' }, Object.keys(p.settings || {}).join(', ') || '—') }],
-  fields: [{ key: 'name', label: 'Name' }, settingsMapField()],
-});
+PAGES.phonesettings = async (c) => { await lookups('extensions'); return phoneSettingsPage(c, { header, route, extName }); };
+PAGES.settingprofiles = (c) => { sessionStorage.setItem('psTab', 'profiles'); return PAGES.phonesettings(c); };
+PAGES.intercom = async (c) => { await lookups('extensions'); return intercomPage(c, { header, route, L, extOpts, extName }); };
+PAGES.homeassistant = (c) => haPage(c, { header, route, extName });
 
 PAGES.phones = async (c) => {
-  await lookups('extensions', 'keyprofiles', 'settingprofiles');
+  await lookups('extensions', 'keyprofiles', 'settingprofiles', 'pagegroups', 'haactions');
   const [phones, found, prov] = await Promise.all([api('GET', '/phones'), api('GET', '/discovery'), api('GET', '/provisioning')]);
   header(c, 'Phones & discovery', 'Find phones on your network, adopt them, and push key layouts and settings to many at once.');
 
@@ -587,16 +587,13 @@ PAGES.phones = async (c) => {
         { key: 'clear', label: 'Remove per-phone key overrides', type: 'checkbox' }]);
       if (await modal('Set key layout', f.el, { saveLabel: 'Apply to selected' })) { const v = f.values(); await bulk({ key_profile_id: v.key_profile_id, clear_overrides: v.clear }, (r) => `Updated ${r.updated} phone(s)`); }
     } }, 'Key layout…'),
-    h('button', { class: 'btn', onclick: async () => {
-      const f = form([{ key: 'setting_profile_id', label: 'Settings profile', type: 'select', blank: '(none)', options: () => L.settingprofiles.map((k) => [k.id, k.name]) }]);
-      if (await modal('Set phone settings', f.el, { saveLabel: 'Apply to selected' })) await bulk(f.values(), (r) => `Updated ${r.updated} phone(s)`);
-    } }, 'Settings…'),
+    h('button', { class: 'btn', onclick: () => { sessionStorage.setItem('psSel', JSON.stringify([...selected])); sessionStorage.setItem('psTab', 'grid'); location.hash = '#/phonesettings'; } }, 'Settings & pictures…'),
     h('button', { class: 'btn', onclick: async () => {
       const f = form([{ key: 'pos', label: 'Key position', type: 'number', min: 1, max: 64, default: 1 },
         { key: 'type', label: 'Type', type: 'select', options: KEYTYPES }, { key: 'value', label: 'Value', placeholder: 'extension or number' }, { key: 'label', label: 'Label' }]);
       if (await modal('Set one key on all selected phones', f.el, { saveLabel: 'Apply to selected' })) {
         const v = f.values();
-        await bulk({ set_keys: { [String(v.pos)]: { type: v.type, value: ['blf', 'speeddial', 'park', 'dtmf'].includes(v.type) ? v.value : '', label: v.label } } }, (r) => `Updated ${r.updated} phone(s)`);
+        await bulk({ set_keys: { [String(v.pos)]: { type: v.type, value: VALUED.includes(v.type) ? v.value : '', label: v.label } } }, (r) => `Updated ${r.updated} phone(s)`);
       }
     } }, 'Set a key…'),
     h('button', { class: 'btn primary', onclick: () => bulk({ resync: true }, (r) => `Re-sync sent to ${r.resynced} phone(s)` + (r.resync_failed ? `, ${r.resync_failed} not reachable` : '')) }, 'Re-sync now'));

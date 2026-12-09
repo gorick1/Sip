@@ -34,6 +34,16 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/provisioning/rotate", a(s.handleProvRotate))
 	s.mux.HandleFunc("POST /api/extensions/{id}/reveal", a(s.handleRevealSecret))
 	s.speechRoutes()
+	s.intercomRoutes()
+	s.mux.HandleFunc("GET /api/phones/screens", a(func(w http.ResponseWriter, r *http.Request, _ *auth.Session) {
+		out := map[string]string{}
+		s.Store.Read(func(st *store.State) {
+			for _, p := range st.Phones {
+				out[p.ID] = screenSize(p)
+			}
+		})
+		jsonOut(w, http.StatusOK, out)
+	}))
 
 	s.mux.HandleFunc("GET /api/discovery", a(s.handleDiscoveryList))
 	s.mux.HandleFunc("POST /api/discovery/scan", a(s.handleScan))
@@ -226,14 +236,7 @@ func (s *Server) routes() {
 			return nil
 		},
 		present: func(sp store.SettingProfile) store.SettingProfile {
-			if _, ok := sp.Settings["admin_password"]; ok {
-				cp := map[string]string{}
-				for k, v := range sp.Settings {
-					cp[k] = v
-				}
-				cp["admin_password"] = Mask
-				sp.Settings = cp
-			}
+			sp.Settings = maskSettings(sp.Settings)
 			return sp
 		},
 		onDelete: func(st *store.State, id string) {
@@ -256,7 +259,12 @@ func (s *Server) routes() {
 			if old != nil {
 				p.LastProvisioned = old.LastProvisioned
 			}
+			cleanPhoneSettings(p.Settings, old)
 			return nil
+		},
+		present: func(p store.Phone) store.Phone {
+			p.Settings = maskSettings(p.Settings)
+			return p
 		},
 	})
 	crud[store.MOHClass](s, "moh", func(st *store.State) *[]store.MOHClass { return &st.MOHClasses }, crudOpts[store.MOHClass]{
@@ -375,6 +383,9 @@ func (s *Server) handleApply(w http.ResponseWriter, r *http.Request, sess *auth.
 func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request, _ *auth.Session) {
 	var st store.Settings
 	s.Store.Read(func(x *store.State) { st = x.Settings })
+	if st.HAToken != "" {
+		st.HAToken = Mask
+	}
 	jsonOut(w, http.StatusOK, st)
 }
 
@@ -383,10 +394,21 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request, _ *au
 	if !readJSON(w, r, &in) {
 		return
 	}
-	err := s.Store.Update(true, func(st *store.State) error { st.Settings = in; return nil })
+	err := s.Store.Update(true, func(st *store.State) error {
+		if in.HAToken == Mask {
+			in.HAToken = st.Settings.HAToken
+		}
+		in.HAToken = strings.TrimSpace(in.HAToken)
+		in.HAURL = strings.TrimRight(strings.TrimSpace(in.HAURL), "/")
+		st.Settings = in
+		return nil
+	})
 	if err != nil {
 		s.fail(w, err)
 		return
+	}
+	if in.HAToken != "" {
+		in.HAToken = Mask
 	}
 	jsonOut(w, http.StatusOK, in)
 }
@@ -614,7 +636,10 @@ func (s *Server) handlePhonesBulk(w http.ResponseWriter, r *http.Request, _ *aut
 		SettingProfileID *string              `json:"setting_profile_id"`
 		Vendor           *string              `json:"vendor"`
 		ClearOverrides   bool                 `json:"clear_overrides"`
-		SetKeys          map[string]store.Key `json:"set_keys"` // position ("1".."64") -> key override
+		SetKeys          map[string]store.Key `json:"set_keys"`       // position ("1".."64") -> key override
+		SetSettings      map[string]string    `json:"set_settings"`   // per-phone setting overrides
+		ClearSettings    []string             `json:"clear_settings"` // back to the profile / phone default
+		Wallpaper        *string              `json:"wallpaper"`      // picture id, "" = none
 		Resync           bool                 `json:"resync"`
 	}
 	if !readJSON(w, r, &req) {
@@ -651,6 +676,24 @@ func (s *Server) handlePhonesBulk(w http.ResponseWriter, r *http.Request, _ *aut
 			}
 			if req.ClearOverrides {
 				p.KeyOverrides = nil
+			}
+			if req.Wallpaper != nil {
+				p.Wallpaper = *req.Wallpaper
+			}
+			for _, k := range req.ClearSettings {
+				delete(p.Settings, k)
+			}
+			for k, v := range req.SetSettings {
+				if v == Mask {
+					continue
+				}
+				if p.Settings == nil {
+					p.Settings = map[string]string{}
+				}
+				p.Settings[k] = strings.TrimSpace(v)
+			}
+			if len(p.Settings) == 0 {
+				p.Settings = nil
 			}
 			if len(req.SetKeys) > 0 {
 				// Start from the profile keys so positions line up.
@@ -738,6 +781,8 @@ func (s *Server) handlePhoneConfig(w http.ResponseWriter, r *http.Request, _ *au
 				if _, ok := in.Settings["admin_password"]; ok {
 					in.Settings["admin_password"] = "********"
 				}
+				_, port, _ := strings.Cut(s.Cfg.ProvListenAddr, ":")
+				in.SetWallpaper("http://********@" + s.pbxHost() + ":" + port)
 				body, _ = provision.Render(in)
 			}
 		}
@@ -1184,6 +1229,7 @@ func (s *Server) handleFlow(w http.ResponseWriter, r *http.Request, _ *auth.Sess
 		out["ivrs"] = orEmpty(st.IVRs)
 		out["timerules"] = orEmpty(st.TimeRules)
 		out["ringgroups"] = orEmpty(rgs)
+		out["pagegroups"] = orEmpty(st.PageGroups)
 		out["extensions"] = orEmpty(exts)
 		out["trunks"] = orEmpty(trunks)
 		out["media"] = orEmpty(media)
@@ -1201,4 +1247,36 @@ func orEmpty[T any](l []T) []T {
 		return []T{}
 	}
 	return l
+}
+
+// cleanPhoneSettings drops blank values and keeps a masked password unchanged.
+func cleanPhoneSettings(m map[string]string, old *store.Phone) {
+	for k, v := range m {
+		v = strings.TrimSpace(v)
+		if v == "" {
+			delete(m, k)
+			continue
+		}
+		m[k] = v
+	}
+	if pw, ok := m["admin_password"]; ok && pw == Mask {
+		if old != nil && old.Settings["admin_password"] != "" {
+			m["admin_password"] = old.Settings["admin_password"]
+		} else {
+			delete(m, "admin_password")
+		}
+	}
+}
+
+// maskSettings hides the phone admin password.
+func maskSettings(m map[string]string) map[string]string {
+	if _, ok := m["admin_password"]; !ok {
+		return m
+	}
+	cp := map[string]string{}
+	for k, v := range m {
+		cp[k] = v
+	}
+	cp["admin_password"] = Mask
+	return cp
 }

@@ -42,6 +42,12 @@ var (
 	reAPIKey   = regexp.MustCompile(`^[A-Za-z0-9_\-.:]{10,256}$`)
 	reHHMM     = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
 	reKeyValue = regexp.MustCompile(`^[0-9*#+]{0,32}$`)
+	reHACode   = regexp.MustCompile(`^\*[0-9]{2,6}$`)
+	reIntercom = regexp.MustCompile(`^\*[0-9]{1,4}$`)
+	reWebhook  = regexp.MustCompile(`^[A-Za-z0-9_-]{3,100}$`)
+	reService  = regexp.MustCompile(`^[a-z0-9_]{1,40}\.[a-z0-9_]{1,60}$`)
+	reEntity   = regexp.MustCompile(`^[a-z0-9_]{1,40}\.[a-z0-9_]{1,80}$`)
+	reHAToken  = regexp.MustCompile(`^[A-Za-z0-9._-]{20,1000}$`)
 )
 
 var (
@@ -49,29 +55,14 @@ var (
 	TrunkKinds     = []string{"telnyx", "ai", "homeassistant", "generic"}
 	Transports     = []string{"udp", "tcp", "tls"}
 	Vendors        = []string{"yealink", "grandstream", "poly", "generic"}
-	KeyTypes       = []string{"none", "line", "blf", "speeddial", "park", "dtmf", "voicemail", "dnd"}
-	DestTypes      = []string{"extension", "ringgroup", "voicemail", "trunk", "playback", "wakeup", "hangup", "moh", "ivr", "timerule"}
-	FeatureActions = []string{"vm_own", "vm_any", "wakeup", "echo", "pickup", "dnd", "dest"}
+	KeyTypes       = []string{"none", "line", "blf", "speeddial", "park", "dtmf", "voicemail", "dnd", "intercom", "page", "ha"}
+	DestTypes      = []string{"extension", "ringgroup", "voicemail", "trunk", "playback", "wakeup", "hangup", "moh", "ivr", "timerule", "page"}
+	FeatureActions = []string{"vm_own", "vm_any", "wakeup", "echo", "pickup", "dnd", "intercom", "dest"}
 	MediaCats      = []string{"moh", "prompt", "wakeup", "greeting"}
 	MenuActions    = []string{"character", "menu", "review", "cancel_all", "hangup"}
 	Repeats        = []string{"once", "daily", "weekdays"}
 	CallStatuses   = []string{"scheduled", "calling", "done", "missed", "cancelled"}
 )
-
-// PhoneSettings is the allow-list of per-phone settings and the pattern
-// each value must match.
-var PhoneSettings = map[string]*regexp.Regexp{
-	"timezone":         regexp.MustCompile(`^[A-Za-z_]{1,20}(/[A-Za-z_+-]{1,30}){0,2}$`),
-	"ntp_server":       reHost,
-	"backlight_time":   regexp.MustCompile(`^[0-9]{1,5}$`),
-	"ringtone":         regexp.MustCompile(`^[1-8]$`),
-	"language":         regexp.MustCompile(`^(English|French|German|Spanish|Italian|Portuguese)$`),
-	"time_format":      regexp.MustCompile(`^(12|24)$`),
-	"screensaver_wait": regexp.MustCompile(`^[0-9]{1,5}$`),
-	"admin_password":   regexp.MustCompile(`^[A-Za-z0-9!@%^*_+=.~-]{8,32}$`),
-	"auto_answer":      regexp.MustCompile(`^(0|1)$`),
-	"web_ui":           regexp.MustCompile(`^(0|1)$`),
-}
 
 func in(v string, list []string) bool {
 	for _, s := range list {
@@ -181,7 +172,21 @@ func (s *State) Validate() error {
 			"Home Assistant webhook must be http(s)://host[:port]/api/webhook/<id>")
 	}
 
+	if st.HAURL != "" {
+		u, err := url.Parse(st.HAURL)
+		v.check(err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.User == nil && ValidHost(u.Hostname()) &&
+			(u.Path == "" || u.Path == "/") && u.RawQuery == "" && u.Fragment == "" && len(st.HAURL) < 200,
+			"Home Assistant address must look like http://homeassistant.local:8123")
+	}
+	v.check(st.HAToken == "" || reHAToken.MatchString(st.HAToken), "Home Assistant token looks wrong (paste the long-lived access token)")
+
 	validateAuth(v, s, addID)
+
+	for _, p := range s.Pictures {
+		addID("picture", p.ID)
+		v.check(len(p.Name) > 0 && len(p.Name) <= 80 && reUA.MatchString(p.Name), "picture name invalid")
+		v.check(p.Width > 0 && p.Width <= 4096 && p.Height > 0 && p.Height <= 4096, "picture size invalid")
+	}
 
 	// Media and MOH first so references can be resolved.
 	for _, m := range s.Media {
@@ -222,6 +227,29 @@ func (s *State) Validate() error {
 	extByID := map[string]bool{}
 	for _, e := range s.Extensions {
 		extByID[e.ID] = true
+	}
+
+	for _, g := range s.PageGroups {
+		addID("page", g.ID)
+		v.check(reExtNum.MatchString(g.Number), "page group number %q must be 2-6 digits", g.Number)
+		claim(g.Number, "page group "+g.Name)
+		v.check(reName.MatchString(g.Name), "page group name %q invalid", g.Name)
+		v.check(len(g.Members) >= 1 && len(g.Members) <= 64, "page group %s needs 1-64 phones", g.Name)
+		seen := map[string]bool{}
+		for _, m := range g.Members {
+			v.check(extByID[m] && !seen[m], "page group %s has a missing or repeated member", g.Name)
+			seen[m] = true
+		}
+	}
+	for _, a := range s.HAActions {
+		addID("haaction", a.ID)
+		v.check(reName.MatchString(a.Name), "Home Assistant button name %q invalid", a.Name)
+		v.check(reHACode.MatchString(a.Code), "Home Assistant button %s code must be * then 2-6 digits", a.Name)
+		claim(a.Code, "Home Assistant button "+a.Name)
+		v.check(reWebhook.MatchString(a.WebhookID), "Home Assistant button %s webhook id must be 3-100 of A-Z a-z 0-9 _ -", a.Name)
+		v.check(a.Service == "" || reService.MatchString(a.Service), "Home Assistant button %s action must look like light.toggle", a.Name)
+		v.check(a.EntityID == "" || validEntities(a.EntityID), "Home Assistant button %s entity must look like light.kitchen", a.Name)
+		v.check(validFreeText(a.LastError, 200), "Home Assistant button %s error text invalid", a.Name)
 	}
 
 	for _, t := range s.Trunks {
@@ -269,10 +297,10 @@ func (s *State) Validate() error {
 			return
 		}
 		want := map[string]string{"extension": "extension", "voicemail": "extension", "ringgroup": "ringgroup",
-			"trunk": "trunk", "playback": "media", "moh": "moh", "ivr": "ivr", "timerule": "timerule"}[d.Type]
+			"trunk": "trunk", "playback": "media", "moh": "moh", "ivr": "ivr", "timerule": "timerule", "page": "page"}[d.Type]
 		if want != "" {
 			noun := map[string]string{"ivr": "call menu", "timerule": "schedule", "ringgroup": "ring group", "playback": "recording",
-				"moh": "hold music class", "voicemail": "voicemail box"}[d.Type]
+				"moh": "hold music class", "voicemail": "voicemail box", "page": "page group"}[d.Type]
 			if noun == "" {
 				noun = d.Type
 			}
@@ -416,6 +444,9 @@ func (s *State) Validate() error {
 		if f.Enabled {
 			claim(f.Code, "feature code "+f.Name)
 		}
+		if f.Action == "intercom" {
+			v.check(reIntercom.MatchString(f.Code), "intercom code must be * then 1-4 digits (you dial it, then the extension)")
+		}
 		if f.Action == "dest" {
 			checkDest("feature code "+f.Code, f.Dest)
 		} else {
@@ -459,6 +490,12 @@ func (s *State) Validate() error {
 		v.check(p.KeyProfileID == "" || ids[p.KeyProfileID] == "keyprofile", "phone %s key profile not found", p.MAC)
 		v.check(p.SettingProfileID == "" || ids[p.SettingProfileID] == "settingprofile", "phone %s setting profile not found", p.MAC)
 		checkKeys(v, "phone "+p.MAC, p.KeyOverrides)
+		v.check(len(p.Settings) <= len(SettingDefs), "phone %s has too many settings", p.MAC)
+		for k, val := range p.Settings {
+			re, ok := PhoneSettings[k]
+			v.check(ok && re.MatchString(val), "phone %s: setting %q value invalid", p.MAC, k)
+		}
+		v.check(p.Wallpaper == "" || ids[p.Wallpaper] == "picture", "phone %s picture not found", p.MAC)
 	}
 	for _, d := range s.Discovered {
 		addID("discovered", d.ID)
@@ -560,8 +597,10 @@ func checkKeys(v *verr, where string, keys []Key) {
 		v.check(in(k.Type, KeyTypes), "%s key %d type invalid", where, i+1)
 		v.check(reLabel.MatchString(k.Label), "%s key %d label invalid (max 24 chars)", where, i+1)
 		switch k.Type {
-		case "blf", "speeddial", "park", "dtmf":
+		case "blf", "speeddial", "park", "dtmf", "page", "ha":
 			v.check(k.Value != "" && reKeyValue.MatchString(k.Value), "%s key %d value must be digits * # +", where, i+1)
+		case "intercom":
+			v.check(reExtNum.MatchString(k.Value), "%s key %d intercom needs an extension number", where, i+1)
 		default:
 			v.check(k.Value == "", "%s key %d must not have a value", where, i+1)
 		}
@@ -585,4 +624,18 @@ func validateAuth(v *verr, s *State, addID func(kind, id string)) {
 		v.check(u.InviteHash == "" || (reHex64.MatchString(u.InviteHash) && u.InviteExpires != nil), "invite invalid")
 		v.check(u.PasswordHash != "" || u.InviteHash != "", "user %q needs a password or a pending invite", u.Username)
 	}
+}
+
+// validEntities accepts one Home Assistant entity id, or up to 20 joined by commas.
+func validEntities(s string) bool {
+	parts := strings.Split(s, ",")
+	if len(parts) > 20 {
+		return false
+	}
+	for _, p := range parts {
+		if !reEntity.MatchString(p) {
+			return false
+		}
+	}
+	return true
 }

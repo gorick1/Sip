@@ -18,8 +18,10 @@ import (
 
 	"github.com/gorick1/Sip/internal/auth"
 	"github.com/gorick1/Sip/internal/config"
+	"github.com/gorick1/Sip/internal/ha"
 	"github.com/gorick1/Sip/internal/media"
 	"github.com/gorick1/Sip/internal/pbx"
+	"github.com/gorick1/Sip/internal/pictures"
 	"github.com/gorick1/Sip/internal/store"
 	"github.com/gorick1/Sip/internal/voicemail"
 	"github.com/gorick1/Sip/internal/wakeup"
@@ -36,6 +38,8 @@ type Server struct {
 	SetupToken string
 
 	Transcriber *voicemail.Transcriber
+	HA          *ha.Buttons
+	Pictures    *pictures.Store
 
 	prevOnce  sync.Once
 	prev      *previewStore

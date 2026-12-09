@@ -63,6 +63,12 @@ func Sample() *store.State {
 		Open:   store.Dest{Type: "ivr", Target: mainMenu.ID}, Closed: store.Dest{Type: "voicemail", Target: e1.ID}}
 	st.TimeRules = []store.TimeRule{hours}
 	st.InboundRoutes[0].Dest = store.Dest{Type: "timerule", Target: hours.ID}
+	// Intercom and paging: a two-way "House" group and a doorbell route.
+	st.PageGroups = []store.PageGroup{{ID: store.NewID(), Name: "House", Number: "800", Members: []string{e1.ID, e2.ID}, Duplex: true, Beep: true}}
+	st.InboundRoutes = append(st.InboundRoutes, store.InboundRoute{ID: store.NewID(), Name: "Doorbell", DID: "5550000",
+		Dest: store.Dest{Type: "page", Target: st.PageGroups[0].ID}})
+	st.HAActions = []store.HAAction{{ID: store.NewID(), Name: "Lights off", Code: "*901", WebhookID: "sipdeck_abcdefgh12345678",
+		Service: "light.turn_off", EntityID: "light.kitchen,light.hall"}}
 	return st
 }
 
@@ -77,7 +83,11 @@ func TestRenderSample(t *testing.T) {
 	}
 	for _, want := range []string{"[100]", "type=registration", "PJSIP_HEADER(add,X-Agent-Id)=concierge-1", "sort=random", "100 => 4321,Kitchen",
 		"GotoIfTime(09:00-17:00,mon&tue&wed&thu&fri,*,*?open)", "exten => 700,1,Goto(sipdeck-ivr-", "include => sipdeck-local",
-		"exten => *,1,NoOp(Menu key)", "Background(/var/lib/asterisk/sounds/sipdeck/", "WaitExten(5)", "IVR_TRIES} < 3]?again"} {
+		"exten => *,1,NoOp(Menu key)", "Background(/var/lib/asterisk/sounds/sipdeck/", "WaitExten(5)", "IVR_TRIES} < 3]?again",
+		"exten => _*80X.,1,Gosub(sipdeck-intercom,s,1(${FILTER(0-9,${EXTEN:3})}))", "Dial(PJSIP/${ARG1},20,b(sipdeck-autoanswer^s^1))",
+		"Call-Info)=<uri>\\;answer-after=0", "exten => 800,1,Goto(sipdeck-page-", "Set(PG=${PG}&PJSIP/101)",
+		"Page(${PG:1},idb(sipdeck-autoanswer^s^1),20)", "Page(${PG:1},ib(sipdeck-autoanswer^s^1)A(${SIPDECK_ANNOUNCE})n,20)",
+		"exten => *901,1,Answer()", "/ha,"} {
 		found := false
 		for _, c := range files {
 			if strings.Contains(c, want) {
@@ -140,6 +150,25 @@ func TestValidationRejectsInjection(t *testing.T) {
 		func(s *store.State) { s.TimeRules[0].Ranges[0].Days = []string{"mon,1,System(id)"} },
 		func(s *store.State) { s.TimeRules[0].Ranges[0].Start = "18:00" }, // after end
 		func(s *store.State) { s.TimeRules[0].Override = "maybe" },
+		func(s *store.State) { s.PageGroups[0].Number = "100" },                                                // extension's number
+		func(s *store.State) { s.PageGroups[0].Members = append(s.PageGroups[0].Members, "0123456789abcdef") }, // missing
+		func(s *store.State) { s.HAActions[0].Code = "*9,1" },
+		func(s *store.State) { s.HAActions[0].WebhookID = "a b" },
+		func(s *store.State) { s.HAActions[0].EntityID = "light.x\nfoo: bar" },
+		func(s *store.State) { s.HAActions[0].Service = "light.turn_off\n- action: lock.unlock" },
+		func(s *store.State) { s.Settings.HAURL = "http://ha.local:8123/api/x" },
+		func(s *store.State) {
+			s.Phones = []store.Phone{{ID: store.NewID(), MAC: "001565aabbcc", Vendor: "yealink", Settings: map[string]string{"ringtone": "9"}}}
+		},
+		func(s *store.State) {
+			s.Phones = []store.Phone{{ID: store.NewID(), MAC: "001565aabbcc", Vendor: "yealink", Settings: map[string]string{"evil": "1"}}}
+		},
+		func(s *store.State) {
+			s.Phones = []store.Phone{{ID: store.NewID(), MAC: "001565aabbcc", Vendor: "yealink", Wallpaper: "0123456789abcdef"}}
+		},
+		func(s *store.State) {
+			s.KeyProfiles = []store.KeyProfile{{ID: store.NewID(), Name: "x", Keys: []store.Key{{Type: "intercom", Value: "*1"}}}}
+		},
 		func(s *store.State) { // schedule loop
 			s.TimeRules[0].Closed = store.Dest{Type: "timerule", Target: s.TimeRules[0].ID}
 		},

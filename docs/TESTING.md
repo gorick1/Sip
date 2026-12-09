@@ -22,16 +22,27 @@ carrier and AI agent), real RTP, Piper and Whisper over Wyoming.
 | Phone re-sync NOTIFY | pass |
 | Voicemail → Whisper transcript → HA webhook | pass |
 | TLS transport | loads; transport edits trigger a graceful Asterisk restart |
-| `test/security/sec.py` (48 checks: auth, CSRF, CSP, headers, lockout, IDOR, path traversal, upload validation, dialplan injection, TLS versions, file permissions) | 48/48 |
+| `test/security/sec.py` (65 checks: auth, CSRF, CSP, headers, lockout, IDOR, path traversal, upload validation incl. picture bombs/SVG, dialplan and Home Assistant YAML injection, TLS versions, file permissions) | 65/65 |
 | Accounts (Go tests): invites, single-use links, confirm-it's-you gate, session revoke, self-removal guard | pass |
 | Accounts in Chromium: setup, invite → password on an iPhone-sized screen, single-use link, sign out/in | pass |
 | Call menus & schedules in real Asterisk (Local channels sending DTMF): number → schedule → menu → key 1 rings the phone; submenu → `*` back → `0` ring group; wrong key replays; silence → fallback; direct-dial `101`; schedule follows the real clock and the `mon&tue` day syntax; Force closed renders a fixed branch | pass |
 | Call flow map in Chromium (`test/e2e/callflow.js`): search, add a key that builds a new submenu, change a schedule branch, force open, rename/remove keys, collapse dots, drag/zoom, add a catch-all number, list view, apply, iPhone layout | pass |
+| Intercom & paging in real Asterisk (SIPp phones): `*80101` reaches only 101 with `Call-Info: answer-after=0` + `Alert-Info: alert-autoanswer`; page group `800` reaches every member but not the caller; a phone on DND is skipped; *Play a recording* pages the group with the file | pass |
+| Home Assistant button in real Asterisk: dialling `*901` runs the AGI, the webhook receives `{"extension":"100",…}`, the caller hears a beep; with HA down the caller hears the error tone; automation pushed to HA's config API with the token | pass |
+| Provisioning: Yealink HA key = URL key (`type 17`) with the webhook URL, Grandstream falls back to the code; wallpaper served at the phone's screen size (480×272 JPEG for a T54W), needs auth, unknown picture → 404 | pass |
+| Phone settings, pictures, intercom and HA pages in Chromium (`test/e2e/phones.js`, 28 checks): bulk change, per-cell edit, reset to profile, brand warnings, picture upload/assign, profile editor, page group, intercom key, HA button with an existing webhook URL, call flow page node, iPhone layout | pass |
 | Phone layout & Home Screen app: tab bar, no sideways scrolling, manifest, service worker | pass |
 | `govulncheck ./...` | no vulnerabilities |
 | fail2ban filter vs. attack logs | matches |
 
 ## Fixes made during the review
+
+- Page groups that weren't two-way rendered `sipeck-autoanswer` (a letter
+  removed from the context name while dropping the duplex flag), so
+  recorded announcements would have failed. Found in real Asterisk, fixed and
+  covered by a generator test.
+- The mobile table layout printed `[object HTMLInputElement]` for columns
+  whose header is a checkbox (also on the Phones page).
 
 - **Trunks were never dialled** when the far end ignored SIP OPTIONS (common for
   AI agents / HA). Trunk qualify is now off.
@@ -65,6 +76,7 @@ SIPDECK_URL=https://127.0.0.1:8443 SIPDECK_SETUP_TOKEN_FILE=/var/lib/sipdeck/set
 
 # Call flow map (another fresh test install: it adds sample menus)
 SIPDECK_URL=https://127.0.0.1:8443 SIPDECK_SETUP_TOKEN_FILE=/var/lib/sipdeck/setup-token node test/e2e/callflow.js
+SIPDECK_URL=https://127.0.0.1:8443 SIPDECK_SETUP_TOKEN_FILE=/var/lib/sipdeck/setup-token node test/e2e/phones.js
 
 # SIP scenarios (sipp): see comments at the top of each file in test/sip/
 sipp -sf test/sip/reg.xml -s 100 -au 100 -ap SECRET 127.0.0.1 -m 1

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -252,3 +253,34 @@ func (p *PBX) VoicemailRefresh(ctx context.Context, mailbox string) {
 	}
 	p.AMI.Action(ctx, "VoicemailRefresh", ami.Message{"Context": "sipdeck", "Mailbox": mailbox})
 }
+
+// PageAnnounce plays a recording through a page group's speakers. The Local
+// channel runs the group's dialplan with SIPDECK_ANNOUNCE set; the other half
+// waits a little longer than the recording, then hangs up, which ends the page.
+func (p *PBX) PageAnnounce(ctx context.Context, groupID, soundPath string, seconds float64) error {
+	if !store.ValidID(groupID) || !reSoundPath.MatchString(soundPath) {
+		return errors.New("bad page request")
+	}
+	wait := int(seconds) + 6
+	if wait > 600 {
+		wait = 600
+	}
+	m, err := p.AMI.Action(ctx, "Originate", ami.Message{
+		"Channel":     "Local/s@sipdeck-page-" + groupID,
+		"Application": "Wait",
+		"Data":        fmt.Sprint(wait),
+		"Timeout":     "30000",
+		"CallerID":    `"SipDeck" <page>`,
+		"Variable":    "SIPDECK_ANNOUNCE=" + soundPath,
+		"Async":       "true",
+	})
+	if err != nil {
+		return err
+	}
+	if m["Response"] != "Success" {
+		return fmt.Errorf("page failed: %s", m["Message"])
+	}
+	return nil
+}
+
+var reSoundPath = regexp.MustCompile(`^/[A-Za-z0-9/_.-]{1,200}$`)

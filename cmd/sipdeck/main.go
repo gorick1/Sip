@@ -29,8 +29,10 @@ import (
 	"github.com/gorick1/Sip/internal/config"
 	"github.com/gorick1/Sip/internal/discovery"
 	"github.com/gorick1/Sip/internal/gen"
+	"github.com/gorick1/Sip/internal/ha"
 	"github.com/gorick1/Sip/internal/media"
 	"github.com/gorick1/Sip/internal/pbx"
+	"github.com/gorick1/Sip/internal/pictures"
 	"github.com/gorick1/Sip/internal/provision"
 	"github.com/gorick1/Sip/internal/speech"
 	"github.com/gorick1/Sip/internal/store"
@@ -94,8 +96,16 @@ func run(log *slog.Logger) error {
 		go discovery.Record(st, "security", ip.String(), discovery.LookupMAC(ip.String()), "")
 	})
 
+	haButtons := &ha.Buttons{Store: st, Log: log}
+	pics := &pictures.Store{Dir: filepath.Join(cfg.DataDir, "pictures")}
 	go func() {
-		if err := agi.Serve(ctx, cfg.AGIListenAddr, log, wk.Handle); err != nil {
+		route := func(ctx context.Context, a *agi.Session) error {
+			if a.Path == "ha" {
+				return haButtons.Handle(ctx, a)
+			}
+			return wk.Handle(ctx, a)
+		}
+		if err := agi.Serve(ctx, cfg.AGIListenAddr, log, route); err != nil {
 			log.Error("AGI server stopped", "err", err)
 		}
 	}()
@@ -129,7 +139,7 @@ func run(log *slog.Logger) error {
 		}}
 	go tr.Run(ctx)
 
-	webSrv := &web.Server{Cfg: cfg, Store: st, PBX: p, Media: conv, Wakeup: wk, Log: log, Static: webui.FS(), SetupToken: setupToken, Transcriber: tr}
+	webSrv := &web.Server{Cfg: cfg, Store: st, PBX: p, Media: conv, Wakeup: wk, Log: log, Static: webui.FS(), SetupToken: setupToken, Transcriber: tr, HA: haButtons, Pictures: pics}
 	adminHTTP := &http.Server{
 		Addr:              cfg.ListenAddr,
 		Handler:           webSrv.Handler(),
@@ -140,7 +150,7 @@ func run(log *slog.Logger) error {
 		MaxHeaderBytes:    64 << 10,
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelDebug),
 	}
-	provSrv := &provision.Server{Store: st, Allow: cfg.ProvAllowCIDRs, Log: log, Server: func() string {
+	provSrv := &provision.Server{Pictures: pics, Store: st, Allow: cfg.ProvAllowCIDRs, Log: log, Server: func() string {
 		h := cfg.PBXHost
 		st.Read(func(s *store.State) {
 			if s.Settings.PBXHost != "" {

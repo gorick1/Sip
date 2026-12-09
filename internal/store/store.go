@@ -194,6 +194,7 @@ func Defaults() *State {
 		{Code: "*43", Name: "Echo test", Action: "echo"},
 		{Code: "*8", Name: "Call pickup", Action: "pickup"},
 		{Code: "*76", Name: "Toggle do not disturb", Action: "dnd"},
+		{Code: "*80", Name: "Intercom", Action: "intercom"},
 	}
 	for i := range codes {
 		codes[i].ID = NewID()
@@ -248,6 +249,7 @@ func fillDefaults(st *State) {
 	if sp.Language == "" {
 		sp.Language = "en"
 	}
+	ensureBuiltin(st, FeatureCode{Code: "*80", Name: "Intercom", Action: "intercom"})
 	w := &st.Wakeup
 	if w.SnoozeMinutes == 0 {
 		w.SnoozeMinutes = 9
@@ -264,4 +266,24 @@ func fillDefaults(st *State) {
 	if w.CallerIDName == "" {
 		w.CallerIDName = "Wake-up Call"
 	}
+}
+
+// ensureBuiltin adds a built-in feature code that older configs don't have.
+// It starts disabled if its code is already taken.
+func ensureBuiltin(st *State, f FeatureCode) {
+	if st.FeatureCodes == nil {
+		return // fresh state: Defaults adds the full set
+	}
+	for _, x := range st.FeatureCodes {
+		if x.Action == f.Action {
+			return
+		}
+	}
+	f.ID, f.Builtin, f.Enabled = NewID(), true, true
+	for _, x := range st.FeatureCodes {
+		if x.Code == f.Code {
+			f.Enabled = false
+		}
+	}
+	st.FeatureCodes = append(st.FeatureCodes, f)
 }

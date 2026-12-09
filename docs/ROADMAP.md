@@ -5,7 +5,9 @@ grouped by how much they'd help a home / small-office setup. Nothing here is
 committed; pick what you want.
 
 Done: call menus with submenus, schedules with force open/closed, and the
-Call flow map (see [CALLFLOW.md](CALLFLOW.md)).
+Call flow map (see [CALLFLOW.md](CALLFLOW.md)); intercom, paging and Home
+Assistant phone buttons ([INTERCOM.md](INTERCOM.md)); the bulk phone-settings
+editor and pictures on phones ([PHONES.md](PHONES.md)).
 
 ## Strong candidates
 
@@ -20,7 +22,6 @@ Call flow map (see [CALLFLOW.md](CALLFLOW.md)).
 
 | Feature | Why | Size |
 |---|---|---|
-| **Paging / intercom** | Dial `*80` + extension (or a group) to talk through the phone’s speaker; HA doorbell → page the house. | S |
 | **Follow-me to your cell** | Ring the desk phone, then your mobile via Telnyx if unanswered. | S |
 | **Call recording** | Per-extension or on demand (`*1`), listen in the browser, auto-delete after N days. | M |
 | **Conference bridge** | `*500` meet-me room with optional PIN (ConfBridge). | S |

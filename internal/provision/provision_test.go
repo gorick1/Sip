@@ -58,3 +58,31 @@ func TestXMLVendorsAreWellFormed(t *testing.T) {
 		}
 	}
 }
+
+func TestHAKeyIsYealinkURLKey(t *testing.T) {
+	st := store.Defaults()
+	e := store.Extension{ID: store.NewID(), Number: "101", Name: "Kitchen", Secret: "Abcdefgh1234xyz", Codecs: []string{"ulaw"}, MaxContacts: 1}
+	st.Extensions = []store.Extension{e}
+	st.Settings.HAURL = "http://homeassistant.local:8123"
+	st.HAActions = []store.HAAction{{ID: store.NewID(), Name: "Goodnight", Code: "*901", WebhookID: "-MyExistingHook_1"}}
+	ph := store.Phone{ID: store.NewID(), MAC: "805ec0aabbcc", Vendor: "yealink", ExtensionID: e.ID,
+		KeyOverrides: []store.Key{{Type: "ha", Value: "*901", Label: "Goodnight"}}}
+	st.Phones = []store.Phone{ph}
+	if err := st.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	in, _ := BuildInput(st, ph, "192.168.1.10")
+	out, _ := Render(in)
+	for _, want := range []string{"linekey.1.type = 17", "linekey.1.value = http://homeassistant.local:8123/api/webhook/-MyExistingHook_1?extension=101&phone=805ec0aabbcc"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in\n%s", want, out)
+		}
+	}
+	// Grandstream has no URL key: it dials the code instead.
+	ph.Vendor = "grandstream"
+	in, _ = BuildInput(st, ph, "192.168.1.10")
+	out, _ = Render(in)
+	if !strings.Contains(out, "<P303>*901</P303>") {
+		t.Errorf("grandstream should speed-dial the code:\n%s", out)
+	}
+}

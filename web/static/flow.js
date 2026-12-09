@@ -13,6 +13,7 @@ export const DEST_TYPES = [
   ['ivr', 'Call menu', 'tree', 'indigo'],
   ['timerule', 'Schedule', 'clock', 'teal'],
   ['voicemail', 'Voicemail', 'voicemail', 'cyan'],
+  ['page', 'Page / intercom group', 'megaphone', 'orange'],
   ['trunk', 'Outside line / AI agent / Home Assistant', 'cloud', 'purple'],
   ['playback', 'Play a recording', 'play', 'pink'],
   ['moh', 'Hold music', 'music', 'red'],
@@ -71,6 +72,7 @@ export async function flowPage(c, ctx) {
       extension: F.extensions.map((e) => [e.id, `${e.name} · ${e.number}`]),
       voicemail: F.extensions.filter((e) => e.extra).map((e) => [e.id, `${e.name} · ${e.number}`]),
       ringgroup: F.ringgroups.map((g) => [g.id, `${g.name} · ${g.number}`]),
+      page: (F.pagegroups || []).map((g) => [g.id, `${g.name} · ${g.number}`]),
       ivr: F.ivrs.map((m) => [m.id, m.name]),
       timerule: F.timerules.map((r) => [r.id, r.name]),
       trunk: F.trunks.filter((t) => t.extra).map((t) => [t.id, t.name]),
@@ -221,7 +223,7 @@ export async function flowPage(c, ctx) {
   function shortName(d) {
     if (!d) return '';
     const n = { extension: () => ext(d.target)?.name, voicemail: () => 'Voicemail', ringgroup: () => byId('ringgroups', d.target)?.name, ivr: () => byId('ivrs', d.target)?.name,
-      timerule: () => byId('timerules', d.target)?.name, trunk: () => byId('trunks', d.target)?.name, playback: () => 'Recording', moh: () => 'Hold music', hangup: () => 'Hang up' }[d.type];
+      timerule: () => byId('timerules', d.target)?.name, page: () => byId('pagegroups', d.target)?.name, trunk: () => byId('trunks', d.target)?.name, playback: () => 'Recording', moh: () => 'Hold music', hangup: () => 'Hang up' }[d.type];
     return ((n && n()) || META[d.type]?.label || '').slice(0, 24);
   }
   function destText(d) {
@@ -232,6 +234,7 @@ export async function flowPage(c, ctx) {
       case 'ringgroup': { const g = byId('ringgroups', d.target); return g ? `Ring group ${g.name} · ${g.number}` : 'Missing ring group'; }
       case 'ivr': return `Menu: ${byId('ivrs', d.target)?.name || 'missing'}`;
       case 'timerule': return `Schedule: ${byId('timerules', d.target)?.name || 'missing'}`;
+      case 'page': return `Page ${byId('pagegroups', d.target)?.name || 'missing group'}`;
       case 'trunk': return `${byId('trunks', d.target)?.name || 'Trunk'} → ${d.number}`;
       case 'playback': return `Play “${byId('media', d.target)?.name || 'missing'}”`;
       case 'moh': return `Hold music: ${byId('moh', d.target)?.name || 'missing'}`;
@@ -311,6 +314,7 @@ export async function flowPage(c, ctx) {
       case 'playback': { const md = byId('media', d.target); return Object.assign(n, { title: md ? md.name : 'Missing recording', sub: 'Plays, then hangs up', missing: !md }); }
       case 'moh': return Object.assign(n, { title: byId('moh', d.target)?.name || 'Hold music', sub: 'Hold music' });
       case 'wakeup': return Object.assign(n, { title: 'Wake-up menu', sub: 'Schedule a call' });
+      case 'page': { const g = byId('pagegroups', d.target); return Object.assign(n, { title: g ? g.name : 'Missing page group', sub: g ? `Pages ${g.members.length} phone${g.members.length === 1 ? '' : 's'} · speakers` : '', missing: !g }); }
       default: return Object.assign(n, { type: 'hangup', title: 'Hang up', sub: 'Call ends' });
     }
   }

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/gorick1/Sip/internal/discovery"
+	"github.com/gorick1/Sip/internal/pictures"
 	"github.com/gorick1/Sip/internal/store"
 )
 
@@ -29,7 +30,16 @@ type Input struct {
 	Server   string
 	Port     int
 	VMCode   string
+	Intercom string            // intercom feature code prefix, e.g. *80
 	Names    map[string]string // extension number -> name (for BLF labels)
+	// Wallpaper, when set, is the absolute URL of the phone's picture and
+	// WallpaperFile the name the phone stores it under.
+	Wallpaper     string
+	WallpaperFile string
+	// Home Assistant: base URL and button code -> webhook id, so keys can
+	// call the webhook straight from the phone.
+	HABase     string
+	HAWebhooks map[string]string
 }
 
 // BuildInput resolves a phone's extension and profiles. ok is false when the
@@ -58,12 +68,77 @@ func BuildInput(st *store.State, ph store.Phone, server string) (Input, bool) {
 			}
 		}
 	}
+	for k, v := range ph.Settings {
+		in.Settings[k] = v
+	}
+	in.HABase = haBase(st.Settings)
+	in.HAWebhooks = map[string]string{}
+	for _, a := range st.HAActions {
+		in.HAWebhooks[a.Code] = a.WebhookID
+	}
 	for _, f := range st.FeatureCodes {
 		if f.Action == "vm_own" && f.Enabled {
 			in.VMCode = f.Code
 		}
+		if f.Action == "intercom" && f.Enabled {
+			in.Intercom = f.Code
+		}
 	}
 	return in, found
+}
+
+// WallpaperName is the file name a phone's picture is served under.
+func WallpaperName(ph store.Phone) string {
+	if ph.Wallpaper == "" {
+		return ""
+	}
+	return "wp-" + ph.MAC + "-" + ph.Wallpaper + ".jpg"
+}
+
+// SetWallpaper fills in the picture URL, given the provisioning base URL
+// (http://user:pass@host:port).
+func (in *Input) SetWallpaper(base string) {
+	name := WallpaperName(in.Phone)
+	if name == "" || base == "" {
+		return
+	}
+	in.Wallpaper, in.WallpaperFile = base+"/"+name, name
+}
+
+// haBase mirrors ha.BaseURL (kept here to avoid an import cycle).
+func haBase(s store.Settings) string {
+	if s.HAURL != "" {
+		return strings.TrimRight(s.HAURL, "/")
+	}
+	if i := strings.Index(s.HAWebhookURL, "/api/webhook/"); i > 0 {
+		return s.HAWebhookURL[:i]
+	}
+	return ""
+}
+
+// haURL is the webhook a Home Assistant key opens from the phone itself.
+// The query string tells the automation which phone pressed it.
+func haURL(k store.Key, in Input) string {
+	id := in.HAWebhooks[k.Value]
+	if id == "" || in.HABase == "" {
+		return ""
+	}
+	return in.HABase + "/api/webhook/" + id + "?extension=" + in.Ext.Number + "&phone=" + in.Phone.MAC
+}
+
+// dial is what a programmable key dials. Intercom, page and Home Assistant
+// keys are speed dials to the matching code, so they work on every brand.
+func dial(k store.Key, in Input) (typ, value string) {
+	switch k.Type {
+	case "intercom":
+		if in.Intercom == "" {
+			return "none", ""
+		}
+		return "speeddial", in.Intercom + k.Value
+	case "page", "ha":
+		return "speeddial", k.Value
+	}
+	return k.Type, k.Value
 }
 
 // Render returns the file content for a phone and its MIME type.
@@ -80,7 +155,7 @@ func Render(in Input) (string, string) {
 }
 
 // cfgVal guards Yealink's "key = value" lines against newline injection.
-var cfgSafe = regexp.MustCompile(`^[A-Za-z0-9 ._'&/:@+*#!%^~=-]*$`)
+var cfgSafe = regexp.MustCompile(`^[A-Za-z0-9 ._'&/:@+*#!%^~=?-]*$`)
 
 func cfgVal(s string) string {
 	if !cfgSafe.MatchString(s) {
@@ -96,12 +171,31 @@ func label(k store.Key, names map[string]string) string {
 	if n, ok := names[k.Value]; ok && k.Type == "blf" {
 		return n
 	}
+	if n, ok := names[k.Value]; ok && k.Type == "intercom" {
+		return "Intercom " + n
+	}
 	return k.Value
+}
+
+// on reads a 0/1 setting with a default.
+func on(s map[string]string, key string, def bool) bool {
+	v, ok := s[key]
+	if !ok {
+		return def
+	}
+	return v == "1"
+}
+
+func b01(b bool) string {
+	if b {
+		return "1"
+	}
+	return "0"
 }
 
 // ---------------- Yealink ----------------
 
-var yealinkKeyType = map[string]int{"none": 0, "line": 15, "blf": 16, "speeddial": 13, "park": 10, "dtmf": 11, "voicemail": 12, "dnd": 5}
+var yealinkKeyType = map[string]int{"none": 0, "line": 15, "blf": 16, "speeddial": 13, "park": 10, "dtmf": 11, "voicemail": 12, "dnd": 5, "url": 17}
 
 var yealinkTZ = map[string][2]string{ // IANA -> (offset, Yealink zone name)
 	"America/New_York": {"-5", "United States-Eastern Time"}, "America/Chicago": {"-6", "United States-Central Time"},
@@ -136,9 +230,13 @@ func yealink(in Input) string {
 	w("features.direct_ip_call_enable", "0")
 	for i, k := range in.Keys {
 		n := strconv.Itoa(i + 1)
-		w("linekey."+n+".type", strconv.Itoa(yealinkKeyType[k.Type]))
+		typ, val := dial(k, in)
+		if u := haURL(k, in); k.Type == "ha" && u != "" {
+			typ, val = "url", u // the phone calls the webhook itself
+		}
+		w("linekey."+n+".type", strconv.Itoa(yealinkKeyType[typ]))
 		w("linekey."+n+".line", "1")
-		w("linekey."+n+".value", k.Value)
+		w("linekey."+n+".value", val)
 		w("linekey."+n+".label", label(k, in.Names))
 		if k.Type == "blf" {
 			w("linekey."+n+".extension", "*8") // pickup when ringing
@@ -180,6 +278,27 @@ func yealink(in Input) string {
 		w("static.wui.http_enable", v)
 		w("static.wui.https_enable", v)
 	}
+	if v, ok := s["brightness"]; ok {
+		w("phone_setting.active_backlight_level", v)
+	}
+	if v, ok := s["ring_volume"]; ok {
+		w("voice.ring_vol", v)
+	}
+	if v, ok := s["call_waiting"]; ok {
+		w("call_waiting.enable", v)
+	}
+	if v, ok := s["dnd_button"]; ok {
+		w("features.dnd.allow", v)
+	}
+	// Intercom & paging: answer on speaker when the PBX asks (Call-Info).
+	w("features.intercom.allow", b01(on(s, "intercom_allow", true)))
+	w("features.intercom.mute", b01(on(s, "intercom_mute", false)))
+	w("features.intercom.tone", b01(on(s, "intercom_tone", true)))
+	w("features.intercom.barge", b01(on(s, "intercom_barge", false)))
+	if in.Wallpaper != "" {
+		w("wallpaper_upload.url", in.Wallpaper)
+		w("phone_setting.backgrounds", "Config:"+in.WallpaperFile)
+	}
 	return b.String()
 }
 
@@ -212,14 +331,15 @@ func grandstream(in Input) string {
 		if i >= 7 {
 			break
 		}
-		mode := gsKeyMode[k.Type]
+		typ, val := dial(k, in)
+		mode := gsKeyMode[typ]
 		if mode < 0 {
 			continue
 		}
 		set(323+i, strconv.Itoa(mode))
 		set(301+3*i, "0")
 		set(302+3*i, label(k, in.Names))
-		set(303+3*i, k.Value)
+		set(303+3*i, val)
 	}
 	s := in.Settings
 	if v, ok := s["ntp_server"]; ok {
@@ -233,6 +353,14 @@ func grandstream(in Input) string {
 	}
 	if v, ok := s["web_ui"]; ok {
 		set(1650, map[string]string{"1": "0", "0": "1"}[v]) // 1 = disable web access
+	}
+	if v, ok := s["call_waiting"]; ok {
+		set(91, map[string]string{"1": "0", "0": "1"}[v]) // 1 = disable call waiting
+	}
+	set(298, b01(on(s, "intercom_allow", true))) // auto-answer by Call-Info / Alert-Info
+	if in.Wallpaper != "" {
+		set(2916, "1") // wallpaper source: download
+		set(2917, in.Wallpaper)
 	}
 	type cfg struct {
 		XMLName xml.Name `xml:"gs_provision"`
@@ -284,6 +412,24 @@ func poly(in Input) string {
 		attrs["device.auth.localAdminPassword"] = v
 		attrs["device.auth.localAdminPassword.set"] = "1"
 	}
+	if v, ok := in.Settings["call_waiting"]; ok {
+		attrs["call.callWaiting.enable"] = v
+	}
+	if v, ok := in.Settings["time_format"]; ok {
+		attrs["lcl.datetime.time.24HourClock"] = map[string]string{"12": "0", "24": "1"}[v]
+	}
+	if v, ok := in.Settings["web_ui"]; ok {
+		attrs["httpd.cfg.enabled"] = v
+	}
+	if on(in.Settings, "intercom_allow", true) {
+		attrs["voIpProt.SIP.alertInfo.1.value"] = "info=alert-autoanswer"
+		attrs["voIpProt.SIP.alertInfo.1.class"] = "autoAnswer"
+		attrs["voIpProt.SIP.intercom.alertInfo"] = "info=alert-autoanswer"
+	}
+	if in.WallpaperFile != "" {
+		attrs["bg.color.selection"] = "2,1"
+		attrs["bg.color.bm.1.name"] = in.WallpaperFile
+	}
 	keys := make([]string, 0, len(attrs))
 	for k := range attrs {
 		keys = append(keys, k)
@@ -312,10 +458,11 @@ func generic(in Input) string {
 // ---------------- HTTP server ----------------
 
 type Server struct {
-	Store  *store.Store
-	Allow  []netip.Prefix
-	Server func() string // PBX address phones should use
-	Log    *slog.Logger
+	Pictures *pictures.Store
+	Store    *store.Store
+	Allow    []netip.Prefix
+	Server   func() string // PBX address phones should use
+	Log      *slog.Logger
 }
 
 var (
@@ -324,6 +471,8 @@ var (
 	rePolyM   = regexp.MustCompile(`^/([0-9a-fA-F]{12})\.cfg$`)
 	rePolyC   = regexp.MustCompile(`^/([0-9a-fA-F]{12})-sipdeck\.cfg$`)
 	reCommon  = regexp.MustCompile(`^/(y0000000000[0-9a-f]{2}\.cfg|000000000000\.cfg|cfg\.xml)$`)
+	reWall    = regexp.MustCompile(`^/wp-([0-9a-f]{12})-([0-9a-f]{16})\.jpg$`)
+	reHostHdr = regexp.MustCompile(`^[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$|^\[[0-9a-fA-F:.]{2,45}\](:[0-9]{1,5})?$`)
 )
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -357,6 +506,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		mac, kind = m[1], "mac-cfg"
 	} else if m := reGS.FindStringSubmatch(path); m != nil {
 		mac, kind = m[1], "grandstream"
+	} else if m := reWall.FindStringSubmatch(path); m != nil {
+		mac, kind = m[1], "wallpaper"
 	} else if reCommon.MatchString(path) {
 		kind = "common"
 	} else {
@@ -390,6 +541,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("#!version:1.0.0.1\n## SipDeck: per-phone settings are in <mac>.cfg\n"))
 		return
 	}
+	if kind == "wallpaper" {
+		s.serveWallpaper(w, r, mac, reWall.FindStringSubmatch(path)[2])
+		return
+	}
 
 	var in Input
 	var found, hasExt bool
@@ -404,6 +559,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !found || !hasExt {
 		http.NotFound(w, r)
 		return
+	}
+	if reHostHdr.MatchString(r.Host) {
+		in.SetWallpaper("http://" + creds.Username + ":" + creds.Password + "@" + r.Host)
 	}
 	var body, ctype string
 	switch {
@@ -441,4 +599,31 @@ func (s *Server) allowed(ip netip.Addr) bool {
 		}
 	}
 	return false
+}
+
+func (s *Server) serveWallpaper(w http.ResponseWriter, r *http.Request, mac, pic string) {
+	var ph store.Phone
+	found := false
+	s.Store.Read(func(st *store.State) {
+		for _, p := range st.Phones {
+			if p.MAC == mac && p.Wallpaper == pic {
+				ph, found = p, true
+			}
+		}
+	})
+	if !found || s.Pictures == nil {
+		http.NotFound(w, r)
+		return
+	}
+	pw, ph2, ok := pictures.ScreenSize(ph.Vendor, ph.Model)
+	if !ok {
+		pw, ph2 = 480, 272
+	}
+	b, err := s.Pictures.Render(pic, pw, ph2)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "image/jpeg")
+	w.Write(b)
 }

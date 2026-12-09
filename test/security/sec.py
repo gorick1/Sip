@@ -130,6 +130,37 @@ ok = st==201 and "/" not in j[0]["name"] and not os.path.exists("/tmp/pwn.mp3")
 check(ok, "filename with ../ is stored under a random id, not a path (%d)"%st)
 if st==201: req("DELETE","media/"+j[0]["id"])
 
+print("== 5b. pictures, Home Assistant buttons, page groups")
+def upload_pic(name, data, ct="image/png"):
+    b=uuid.uuid4().hex
+    body=b"--"+b.encode()+b'\r\nContent-Disposition: form-data; name="file"; filename="'+name.encode()+b'"\r\nContent-Type: '+ct.encode()+b"\r\n\r\n"+data+b"\r\n--"+b.encode()+b"--\r\n"
+    return req("POST","pictures",body,raw=True,ctype="multipart/form-data; boundary="+b)
+# a PNG header claiming 60000x60000 pixels (decompression bomb)
+import struct, zlib
+ihdr=struct.pack(">IIBBBBB",60000,60000,8,2,0,0,0)
+bomb=b"\x89PNG\r\n\x1a\n"+struct.pack(">I",13)+b"IHDR"+ihdr+struct.pack(">I",zlib.crc32(b"IHDR"+ihdr)&0xffffffff)
+for name,data,ct in [("x.svg",b'<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>',"image/svg+xml"),("x.png",b"GIF89a"+b"\x00"*100,"image/png"),
+                     ("bomb.png",bomb,"image/png"),("x.html",b"<script>alert(1)</script>","text/html")]:
+    st,j,_=upload_pic(name,data,ct)
+    check(st in (400,413,422), "picture %s refused -> %d"%(name,st))
+st,j,_=req("POST","haactions",{"name":"T","code":"","webhook_id":"http://ha.local:8123/api/webhook/abc_123?x=1&y=2","service":"","entity_id":""})
+check(st==201 and j.get("webhook_id")=="abc_123", "pasted webhook URL reduced to its id (query dropped) -> %s"%(j.get("webhook_id") if isinstance(j,dict) else st))
+if st==201: req("DELETE","haactions/"+j["id"])
+for wid in ["a\nb","../../x","x y","a&y=2","a"*200]:
+    st,j,_=req("POST","haactions",{"name":"T","code":"","webhook_id":wid,"service":"","entity_id":""})
+    check(st==422, "webhook id %r refused -> %d"%(wid[:20],st))
+for svc,ent in [("light.x\n- action: lock.unlock",""),("light.turn_off","light.k\nfoo: bar"),("light.turn_off","light.k,{{ evil }}")]:
+    st,j,_=req("POST","haactions",{"name":"T","code":"","webhook_id":"","service":svc,"entity_id":ent})
+    check(st==422, "Home Assistant action/entity injection refused -> %d"%st)
+st,j,_=req("POST","haactions",{"name":"T","code":"*9,1","webhook_id":"","service":"","entity_id":""})
+check(st==422, "button code with dialplan characters refused -> %d"%st)
+st,j,_=req("POST","pagegroups",{"name":"X","number":"80)","members":[]})
+check(st==422, "page group number injection refused -> %d"%st)
+st,j,_=req("PUT","settings",{**req("GET","settings")[1],"ha_url":"http://ha.local:8123/api/x?y"})
+check(st==422, "Home Assistant address with a path refused -> %d"%st)
+st,j,_=req("GET","settings")
+check(isinstance(j,dict) and j.get("ha_token","") in ("","•"*8), "Home Assistant token never sent back to the browser")
+
 print("== 6. request limits")
 st,_,_=req("POST","extensions",b'{"number":"1","name":"'+b"A"*(3<<20)+b'"}',raw=True)
 check(st in (400,413), "3 MB JSON body refused -> %d"%st)
@@ -139,7 +170,7 @@ st,_,_=req("POST","tts/preview",{"text":"a"*5000,"voice":"piper:en_US-lessac-hig
 check(st==422, "TTS text over 1500 chars refused -> %d"%st)
 
 print("== 7. stored XSS cannot execute (UI never uses innerHTML)")
-js="\n".join(l for f in ("app.js","ui.js","voice.js") for l in open(os.path.join(REPO,"web/static",f)).read().split("\n") if not l.strip().startswith("//"))
+js="\n".join(l for f in ("app.js","ui.js","voice.js","flow.js","accounts.js","phonesettings.js","intercom.js") for l in open(os.path.join(REPO,"web/static",f)).read().split("\n") if not l.strip().startswith("//"))
 check(not re.search(r"innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function", js), "no HTML-string sinks in the front-end")
 
 print("== 8. login brute force")

@@ -17,6 +17,9 @@ type State struct {
 	OutboundRoutes  []OutboundRoute  `json:"outbound_routes"`
 	InboundRoutes   []InboundRoute   `json:"inbound_routes"`
 	IVRs            []IVR            `json:"ivrs"`
+	PageGroups      []PageGroup      `json:"page_groups"`
+	HAActions       []HAAction       `json:"ha_actions"`
+	Pictures        []Picture        `json:"pictures"`
 	TimeRules       []TimeRule       `json:"time_rules"`
 	FeatureCodes    []FeatureCode    `json:"feature_codes"`
 	Media           []Media          `json:"media"`
@@ -38,7 +41,9 @@ type Settings struct {
 	RingSeconds     int      `json:"ring_seconds"`
 	DefaultMOH      string   `json:"default_moh"` // MOH class id or "" for Asterisk default
 	Language        string   `json:"language"`
-	HAWebhookURL    string   `json:"ha_webhook_url"` // optional Home Assistant webhook
+	HAWebhookURL    string   `json:"ha_webhook_url"`     // optional Home Assistant webhook
+	HAURL           string   `json:"ha_url"`             // e.g. http://homeassistant.local:8123
+	HAToken         string   `json:"ha_token,omitempty"` // long-lived access token, optional
 	VMFromEmail     string   `json:"vm_from_email"`
 	VMMaxMessages   int      `json:"vm_max_messages"`
 	VMMaxSeconds    int      `json:"vm_max_seconds"`
@@ -91,23 +96,25 @@ func (r *RingGroup) SetID(id string) { r.ID = id }
 // Dest is a call destination used by feature codes, inbound routes and
 // ring group failover.
 type Dest struct {
-	Type   string `json:"type"`   // extension|ringgroup|voicemail|trunk|playback|wakeup|hangup|moh|ivr|timerule
+	Type   string `json:"type"`   // extension|ringgroup|voicemail|trunk|playback|wakeup|hangup|moh|ivr|timerule|page
 	Target string `json:"target"` // id of the extension/ringgroup/trunk/media/moh class
 	Number string `json:"number"` // number to send on a trunk
 }
 
 type Phone struct {
-	ID               string     `json:"id"`
-	Name             string     `json:"name"`
-	MAC              string     `json:"mac"`
-	Vendor           string     `json:"vendor"` // yealink|grandstream|poly|generic
-	Model            string     `json:"model"`
-	IP               string     `json:"ip"`
-	ExtensionID      string     `json:"extension_id"`
-	KeyProfileID     string     `json:"key_profile_id"`
-	SettingProfileID string     `json:"setting_profile_id"`
-	KeyOverrides     []Key      `json:"key_overrides"` // if non-empty, replaces profile keys
-	LastProvisioned  *time.Time `json:"last_provisioned,omitempty"`
+	ID               string            `json:"id"`
+	Name             string            `json:"name"`
+	MAC              string            `json:"mac"`
+	Vendor           string            `json:"vendor"` // yealink|grandstream|poly|generic
+	Model            string            `json:"model"`
+	IP               string            `json:"ip"`
+	ExtensionID      string            `json:"extension_id"`
+	KeyProfileID     string            `json:"key_profile_id"`
+	SettingProfileID string            `json:"setting_profile_id"`
+	KeyOverrides     []Key             `json:"key_overrides"`       // if non-empty, replaces profile keys
+	Settings         map[string]string `json:"settings,omitempty"`  // per-phone settings, override the profile
+	Wallpaper        string            `json:"wallpaper,omitempty"` // picture id
+	LastProvisioned  *time.Time        `json:"last_provisioned,omitempty"`
 }
 
 func (p *Phone) GetID() string   { return p.ID }
@@ -127,7 +134,7 @@ type Discovered struct {
 }
 
 type Key struct {
-	Type  string `json:"type"` // none|line|blf|speeddial|park|dtmf|voicemail|dnd|featurecode
+	Type  string `json:"type"` // none|line|blf|speeddial|park|dtmf|voicemail|dnd|intercom|page|ha
 	Value string `json:"value"`
 	Label string `json:"label"`
 }
@@ -266,11 +273,53 @@ func (r *TimeRule) OpenAt(t time.Time) bool {
 	return false
 }
 
+// PageGroup is a set of phones that answer by themselves when paged: the
+// caller's voice comes out of every phone's speaker at once. Duplex groups
+// are an intercom (everyone can talk back); one-way groups are announcements.
+type PageGroup struct {
+	ID       string   `json:"id"`
+	Name     string   `json:"name"`
+	Number   string   `json:"number"`
+	Members  []string `json:"members"` // extension ids
+	Duplex   bool     `json:"duplex"`
+	Beep     bool     `json:"beep"`      // play a tone before speaking
+	SkipBusy bool     `json:"skip_busy"` // leave phones that are on a call alone
+}
+
+func (g *PageGroup) GetID() string   { return g.ID }
+func (g *PageGroup) SetID(id string) { g.ID = id }
+
+// HAAction is a phone button (or dialled code) that fires a Home Assistant
+// webhook, so an automation in Home Assistant can do anything with it.
+type HAAction struct {
+	ID        string     `json:"id"`
+	Name      string     `json:"name"`
+	Code      string     `json:"code"`       // dialled by the button, e.g. *901
+	WebhookID string     `json:"webhook_id"` // Home Assistant webhook id
+	Service   string     `json:"service"`    // optional, for the suggested automation, e.g. light.toggle
+	EntityID  string     `json:"entity_id"`  // optional, e.g. light.kitchen
+	LastFired *time.Time `json:"last_fired,omitempty"`
+	LastError string     `json:"last_error,omitempty"`
+}
+
+func (a *HAAction) GetID() string   { return a.ID }
+func (a *HAAction) SetID(id string) { a.ID = id }
+
+// Picture is an uploaded image shown as a phone's wallpaper.
+type Picture struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Width     int       `json:"width"`
+	Height    int       `json:"height"`
+	Bytes     int64     `json:"bytes"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
 type FeatureCode struct {
 	ID      string `json:"id"`
 	Code    string `json:"code"`
 	Name    string `json:"name"`
-	Action  string `json:"action"` // vm_own|vm_any|wakeup|echo|pickup|dnd|dest
+	Action  string `json:"action"` // vm_own|vm_any|wakeup|echo|pickup|dnd|intercom|dest
 	Dest    *Dest  `json:"dest,omitempty"`
 	Enabled bool   `json:"enabled"`
 	Builtin bool   `json:"builtin"`

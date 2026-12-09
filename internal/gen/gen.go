@@ -94,6 +94,7 @@ type renderer struct {
 	mohs   map[string]*store.MOHClass
 	ivrs   map[string]*store.IVR
 	trs    map[string]*store.TimeRule
+	pages  map[string]*store.PageGroup
 }
 
 func (r *renderer) index() {
@@ -120,6 +121,10 @@ func (r *renderer) index() {
 	r.trs = map[string]*store.TimeRule{}
 	for i := range r.st.TimeRules {
 		r.trs[r.st.TimeRules[i].ID] = &r.st.TimeRules[i]
+	}
+	r.pages = map[string]*store.PageGroup{}
+	for i := range r.st.PageGroups {
+		r.pages[r.st.PageGroups[i].ID] = &r.st.PageGroups[i]
 	}
 	r.mohs = map[string]*store.MOHClass{}
 	for i := range r.st.MOHClasses {
@@ -330,7 +335,11 @@ exten => s,1,NoOp(SipDeck dial ${ARG1})
 			fmt.Fprintf(&b, "exten => %s,1,Goto(sipdeck-ivr-%s,s,1)\n", strict(m.Number), strict(m.ID))
 		}
 	}
+	for _, g := range r.st.PageGroups {
+		fmt.Fprintf(&b, "exten => %s,1,Goto(sipdeck-page-%s,s,1)\n", strict(g.Number), strict(g.ID))
+	}
 	b.WriteString("\n")
+	r.pageContexts(&b)
 	r.ivrContexts(&b, agi)
 	r.timeContexts(&b, agi)
 	for _, g := range r.st.RingGroups {
@@ -372,6 +381,11 @@ exten => s,1,NoOp(SipDeck dial ${ARG1})
 				`GotoIf($["${DB(SIPDECK_DND/${SIPDECK_EXT})}" = "1"]?off)`,
 				"Set(DB(SIPDECK_DND/${SIPDECK_EXT})=1)", "Playback(do-not-disturb&activated)", "Hangup()",
 				"n(off),Set(DB_RESULT=${DB_DELETE(SIPDECK_DND/${SIPDECK_EXT})})", "Playback(do-not-disturb&de-activated)"}
+		case "intercom":
+			// The code is a prefix: *80 then the extension, e.g. *80101.
+			fmt.Fprintf(&b, "; %s\nexten => _%sX.,1,Gosub(sipdeck-intercom,s,1(${FILTER(0-9,${EXTEN:%d})}))\n same => n,Hangup()\n",
+				v(f.Name), strict(f.Code), len(f.Code))
+			continue
 		case "dest":
 			lines = r.dest(*f.Dest, agi)
 		}
@@ -386,6 +400,11 @@ exten => s,1,NoOp(SipDeck dial ${ARG1})
 			}
 		}
 		b.WriteString(" same => n,Hangup()\n")
+	}
+	// Home Assistant buttons: fire the webhook, then beep (or an error tone).
+	for _, a := range r.st.HAActions {
+		fmt.Fprintf(&b, "; Home Assistant: %s\nexten => %s,1,Answer()\n same => n,AGI(%s/ha,%s,${SIPDECK_EXT})\n", v(a.Name), strict(a.Code), agi, strict(a.ID))
+		b.WriteString(" same => n,Playback(${IF($[\"${SIPDECK_HA}\" = \"ok\"]?beep:beeperr)})\n same => n,Hangup()\n")
 	}
 	b.WriteString("\n")
 
@@ -576,8 +595,80 @@ func (r *renderer) dest(d store.Dest, agi string) []string {
 			return []string{"Congestion(5)"}
 		}
 		return []string{fmt.Sprintf("Goto(sipdeck-tr-%s,s,1)", strict(d.Target))}
+	case "page":
+		if r.pages[d.Target] == nil {
+			return []string{"Congestion(5)"}
+		}
+		return []string{fmt.Sprintf("Goto(sipdeck-page-%s,s,1)", strict(d.Target))}
 	}
 	return []string{"Congestion(5)"}
+}
+
+// Auto-answer headers understood by Yealink, Grandstream, Poly, Snom and most
+// softphones. Added on the callee channel just before an intercom or page.
+const autoAnswerCtx = `[sipdeck-autoanswer]
+exten => s,1,Set(PJSIP_HEADER(add,Call-Info)=<uri>\;answer-after=0)
+ same => n,Set(PJSIP_HEADER(add,Alert-Info)=info=alert-autoanswer\;delay=0)
+ same => n,Return()
+
+`
+
+// Intercom to one extension: ARG1 = extension number (digits only).
+// Two-way, answers on speaker; respects do-not-disturb.
+const intercomCtx = `[sipdeck-intercom]
+exten => s,1,GotoIf($["${ARG1}" = "" | "${ARG1}" = "${SIPDECK_EXT}"]?bad)
+ same => n,GotoIf($["${DB(SIPDECK_DND/${ARG1})}" = "1"]?busy)
+ same => n,Set(IC=${PJSIP_DIAL_CONTACTS(${ARG1})})
+ same => n,GotoIf($["${IC}" = ""]?bad)
+ same => n,Set(CALLERID(name)=Intercom ${CALLERID(name)})
+ same => n,Dial(PJSIP/${ARG1},20,b(sipdeck-autoanswer^s^1))
+ same => n,Return()
+ same => n(busy),Playback(beeperr)
+ same => n,Busy(3)
+ same => n,Return()
+ same => n(bad),Playback(beeperr)
+ same => n,Return()
+
+`
+
+// pageContexts writes the auto-answer helper, the one-to-one intercom and one
+// context per page group. SIPDECK_ANNOUNCE (set only by SipDeck itself when
+// paging from the web or Home Assistant) plays a recording instead of a voice.
+func (r *renderer) pageContexts(b *strings.Builder) {
+	b.WriteString(autoAnswerCtx)
+	b.WriteString(intercomCtx)
+	for _, g := range r.st.PageGroups {
+		fmt.Fprintf(b, "[sipdeck-page-%s]\n; %s\nexten => s,1,Set(PG=)\n", strict(g.ID), v(g.Name))
+		for _, m := range g.Members {
+			e := r.exts[m]
+			if e == nil {
+				continue
+			}
+			n := strict(e.Number)
+			fmt.Fprintf(b, " same => n,ExecIf($[\"${SIPDECK_EXT}\" != \"%s\" & \"${DB(SIPDECK_DND/%s)}\" != \"1\"]?Set(PG=${PG}&PJSIP/%s))\n", n, n, n)
+		}
+		// Recorded announcements are always one-way.
+		opts, annOpts := "i", "i"
+		if g.Duplex {
+			opts += "d"
+		}
+		if !g.Beep {
+			opts += "q"
+			annOpts += "q"
+		}
+		if g.SkipBusy {
+			opts += "s"
+			annOpts += "s"
+		}
+		opts += "b(sipdeck-autoanswer^s^1)"
+		annOpts += "b(sipdeck-autoanswer^s^1)"
+		b.WriteString(" same => n,GotoIf($[\"${PG}\" = \"\"]?none)\n")
+		b.WriteString(" same => n,Set(CALLERID(name)=Page ${CALLERID(name)})\n")
+		b.WriteString(" same => n,GotoIf($[\"${SIPDECK_ANNOUNCE}\" != \"\"]?ann)\n")
+		fmt.Fprintf(b, " same => n,Page(${PG:1},%s,20)\n same => n,Hangup()\n", opts)
+		fmt.Fprintf(b, " same => n(ann),Answer()\n same => n,Page(${PG:1},%sA(${SIPDECK_ANNOUNCE})n,20)\n same => n,Hangup()\n", annOpts)
+		b.WriteString(" same => n(none),Playback(beeperr)\n same => n,Hangup()\n\n")
+	}
 }
 
 // maxHops caps how many menus and schedules one call can pass through, so a

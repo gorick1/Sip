@@ -241,3 +241,15 @@ func (s *Session) MusicOnHold(class string, d time.Duration) error {
 	_, _, err := s.cmd(d+10*time.Second, "EXEC", "MusicOnHold", quote(class+","+strconv.Itoa(int(d.Seconds()))))
 	return err
 }
+
+var reVarName = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,31}$`)
+var reVarVal = regexp.MustCompile(`^[A-Za-z0-9 ._:@/+-]{0,80}$`)
+
+// SetVariable sets a channel variable. Name and value are allow-listed.
+func (s *Session) SetVariable(name, value string) error {
+	if !reVarName.MatchString(name) || !reVarVal.MatchString(value) {
+		return errors.New("invalid AGI variable")
+	}
+	_, _, err := s.cmd(5*time.Second, "SET VARIABLE", name, quote(value))
+	return err
+}

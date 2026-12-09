@@ -73,6 +73,9 @@ export const ICONS = {
   minus: [P('M5 12h14')],
   'chevron-down': [P('M6 9l6 6 6-6')],
   'chevron-up': [P('M6 15l6-6 6 6')],
+  megaphone: [P('M3 11v2a1 1 0 0 0 1 1h2l5 4V6L6 10H4a1 1 0 0 0-1 1z'), P('M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13')],
+  bolt: [P('M13 2 4 14h7l-1 8 9-12h-7z')],
+  image: [R(3, 4, 18, 16, 2), C(8.5, 9.5, 1.5), P('M21 16l-5-5-9 9')],
 };
 
 export function icon(name, cls = '') {
@@ -262,5 +265,5 @@ export function table(cols, rows, empty = 'Nothing here yet.') {
   if (!rows.length) return h('div', { class: 'table-wrap' }, h('div', { class: 'empty' }, empty));
   return h('div', { class: 'table-wrap' }, h('table', {},
     h('thead', {}, h('tr', {}, cols.map((c) => h('th', {}, c.label)))),
-    h('tbody', {}, rows.map((r) => h('tr', {}, cols.map((c) => h('td', { class: c.class, 'data-label': c.label || null }, c.get(r))))))));
+    h('tbody', {}, rows.map((r) => h('tr', {}, cols.map((c) => h('td', { class: c.class, 'data-label': typeof c.label === 'string' && c.label ? c.label : null }, c.get(r))))))));
 }
