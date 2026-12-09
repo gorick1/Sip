@@ -86,3 +86,42 @@ func TestHAKeyIsYealinkURLKey(t *testing.T) {
 		t.Errorf("grandstream should speed-dial the code:\n%s", out)
 	}
 }
+
+func TestYealinkDoorbell(t *testing.T) {
+	doors := []DoorPhone{{Name: "Front Door", Number: "199", UnlockPin: "#", VideoKey: strings.Repeat("a", 32)}, {Name: "Back Gate", Number: "198", VideoKey: strings.Repeat("b", 32)}}
+	render := func(model string) string {
+		in := input("yealink")
+		in.Phone.Model = model
+		in.Doors, in.DoorBase = doors, "http://192.168.1.10:8088"
+		out, _ := Render(in)
+		return out
+	}
+	// colour desk phones show the ring picture; no door-phone video
+	t54 := render("SIP-T54W")
+	if !strings.Contains(t54, "account.1.picture_info_enable = 1") || strings.Contains(t54, "features.doorphone") {
+		t.Errorf("T54W:\n%s", t54)
+	}
+	// black-and-white screens get neither
+	if t31 := render("SIP-T31P"); strings.Contains(t31, "picture_info_enable") || strings.Contains(t31, "doorphone") {
+		t.Error("T31P got doorbell pictures")
+	}
+	// Android video phones: each doorbell is a door phone with live video
+	t58 := render("SIP-T58W Pro")
+	for _, want := range []string{"account.1.picture_info_enable = 1",
+		"features.doorphone.1.device_model = 3", "features.doorphone.1.display_name = Front Door", "features.doorphone.1.phone_number = 199",
+		"features.doorphone.1.unlock_pin = #", "features.doorphone.1.video.stream.httpurl = http://192.168.1.10:8088/door/video/" + strings.Repeat("a", 32) + ".mjpg",
+		"features.doorphone.1.autovideoview.enable = 1", "features.doorphone.2.phone_number = 198", "features.doorphone.2.unlock_pin = \n"} {
+		if !strings.Contains(t58, want) {
+			t.Errorf("T58 missing %q", want)
+		}
+	}
+	if strings.Contains(t58, "features.doorphone.amount") {
+		t.Error("amount set for two doorbells (default is 2)")
+	}
+	// without an HTTP base (served over HTTPS), no video address
+	in := input("yealink")
+	in.Phone.Model, in.Doors = "VP59", doors
+	if out, _ := Render(in); strings.Contains(out, "doorphone") {
+		t.Error("door phone without a video address")
+	}
+}

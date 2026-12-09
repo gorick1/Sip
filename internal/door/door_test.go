@@ -212,7 +212,7 @@ func TestConnectionTest(t *testing.T) {
 
 type nopOriginator struct{ calls []string }
 
-func (n *nopOriginator) OriginateDoor(_ context.Context, doorID, uuid, name, number string, ring int) error {
+func (n *nopOriginator) OriginateDoor(_ context.Context, doorID, uuid, name, number string, ring int, pic string) error {
 	n.calls = append(n.calls, doorID+" "+name+" "+number)
 	return nil
 }

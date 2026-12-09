@@ -105,6 +105,19 @@ func run(log *slog.Logger) error {
 	appLinks := mobile.NewTokens()
 	doors := &door.Bridge{Store: st, PBX: p, Log: log, FFmpeg: cfg.FFmpegPath,
 		Visits: &door.Visits{Dir: filepath.Join(cfg.DataDir, "visits")},
+		PicBase: func() string {
+			host := cfg.PBXHost
+			st.Read(func(s *store.State) {
+				if s.Settings.PBXHost != "" {
+					host = s.Settings.PBXHost
+				}
+			})
+			_, port, err := net.SplitHostPort(cfg.ProvListenAddr)
+			if host == "" || err != nil {
+				return ""
+			}
+			return "http://" + net.JoinHostPort(host, port)
+		},
 		Transcriber: func() door.TranscribeFunc {
 			var sp store.Speech
 			st.Read(func(s *store.State) { sp = s.Speech })

@@ -6,6 +6,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/md5"
 	"encoding/binary"
 	"encoding/hex"
@@ -16,6 +17,7 @@ import (
 	"math"
 	"net"
 	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"time"
@@ -74,6 +76,7 @@ func main() {
 			voice = append(voice, int16(binary.LittleEndian.Uint16(pcm[i:])))
 		}
 	}
+	makeVideo()
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
 		panic(err)
@@ -108,6 +111,7 @@ func serve(c net.Conn) {
 	write := func(s string) { wmu.Lock(); io.WriteString(c, s); wmu.Unlock() }
 	var got []byte
 	var mu sync.Mutex
+	chans := map[string]byte{} // trackID -> interleaved channel the client chose
 	stop := make(chan struct{})
 	defer close(stop)
 	report := func(why string) {
@@ -140,7 +144,7 @@ func serve(c net.Conn) {
 			io.ReadFull(br, h[:])
 			p := make([]byte, binary.BigEndian.Uint16(h[2:]))
 			io.ReadFull(br, p)
-			if h[1] == 2 && len(p) > 12 {
+			if bc, ok := chans["2"]; ok && h[1] == bc && len(p) > 12 {
 				mu.Lock()
 				got = append(got, p[12:]...)
 				mu.Unlock()
@@ -184,9 +188,23 @@ func serve(c net.Conn) {
 			}
 			write(fmt.Sprintf("RTSP/1.0 200 OK\r\nCSeq: %s\r\nContent-Base: %s/\r\nContent-Type: application/sdp\r\nContent-Length: %d\r\n\r\n%s", cseq, uri, len(sdp), sdp))
 		case method == "SETUP":
+			if i := strings.LastIndex(uri, "trackID="); i >= 0 {
+				var ch int
+				if j := strings.Index(hdr["transport"], "interleaved="); j >= 0 {
+					fmt.Sscanf(hdr["transport"][j+12:], "%d", &ch)
+				}
+				chans[uri[i+8:]] = byte(ch)
+			}
 			write("RTSP/1.0 200 OK\r\nCSeq: " + cseq + "\r\nSession: 77;timeout=60\r\nTransport: " + hdr["transport"] + "\r\n\r\n")
 		case method == "PLAY":
 			write("RTSP/1.0 200 OK\r\nCSeq: " + cseq + "\r\n\r\n")
+			if vch, ok := chans["0"]; ok && len(video) > 0 {
+				go sendVideo(c, &wmu, vch, stop)
+			}
+			mch, micOn := chans["1"]
+			if !micOn {
+				continue
+			}
 			go func() {
 				seq, ts := uint16(0), uint32(0)
 				t := time.NewTicker(20 * time.Millisecond)
@@ -214,7 +232,7 @@ func serve(c net.Conn) {
 					}
 					seq++
 					ts += 160
-					fr := append([]byte{'$', 0, 0, byte(len(pkt))}, pkt...)
+					fr := append([]byte{'$', mch, 0, byte(len(pkt))}, pkt...)
 					wmu.Lock()
 					_, err := c.Write(fr)
 					wmu.Unlock()
@@ -226,5 +244,94 @@ func serve(c net.Conn) {
 		default:
 			write("RTSP/1.0 405 Method Not Allowed\r\nCSeq: " + cseq + "\r\n\r\n")
 		}
+	}
+}
+
+// video is a looping H.264 test pattern (640x360, 10 fps), one entry per
+// frame as NAL units; empty when ffmpeg isn't installed.
+var video [][][]byte
+
+func makeVideo() {
+	out, err := exec.Command("ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=640x360:rate=10",
+		"-t", "4", "-c:v", "libx264", "-profile:v", "baseline", "-pix_fmt", "yuv420p", "-g", "10", "-bf", "0",
+		"-x264-params", "repeat-headers=1", "-f", "h264", "-").Output()
+	if err != nil {
+		fmt.Println("no video (ffmpeg with libx264 needed):", err)
+		return
+	}
+	var nals [][]byte
+	for _, part := range bytes.Split(out, []byte{0, 0, 1}) {
+		part = bytes.TrimRight(part, "\x00")
+		if len(part) > 0 {
+			nals = append(nals, part)
+		}
+	}
+	var frame [][]byte
+	for _, n := range nals {
+		frame = append(frame, n)
+		if t := n[0] & 0x1f; t == 1 || t == 5 { // a slice ends the frame (one slice per frame)
+			video = append(video, frame)
+			frame = nil
+		}
+	}
+	fmt.Printf("video: %d frames of H.264\n", len(video))
+}
+
+// sendVideo streams the test pattern as RTP (RFC 6184, FU-A for big NALs).
+func sendVideo(c net.Conn, wmu *sync.Mutex, ch byte, stop chan struct{}) {
+	seq, ts := uint16(0), uint32(0)
+	t := time.NewTicker(100 * time.Millisecond)
+	defer t.Stop()
+	send := func(pl []byte, marker bool) error {
+		pkt := make([]byte, 12, 12+len(pl))
+		pkt[0], pkt[1] = 0x80, 96
+		if marker {
+			pkt[1] |= 0x80
+		}
+		binary.BigEndian.PutUint16(pkt[2:], seq)
+		binary.BigEndian.PutUint32(pkt[4:], ts)
+		binary.BigEndian.PutUint32(pkt[8:], 0x5678)
+		pkt = append(pkt, pl...)
+		seq++
+		fr := append([]byte{'$', ch, byte(len(pkt) >> 8), byte(len(pkt))}, pkt...)
+		wmu.Lock()
+		_, err := c.Write(fr)
+		wmu.Unlock()
+		return err
+	}
+	for i := 0; ; i++ {
+		select {
+		case <-stop:
+			return
+		case <-t.C:
+		}
+		frame := video[i%len(video)]
+		for k, n := range frame {
+			last := k == len(frame)-1
+			if len(n) <= 1400 {
+				if send(n, last) != nil {
+					return
+				}
+				continue
+			}
+			hdr := n[0]
+			for off := 1; off < len(n); off += 1400 {
+				end := off + 1400
+				if end > len(n) {
+					end = len(n)
+				}
+				fu := []byte{hdr&0xe0 | 28, hdr & 0x1f}
+				if off == 1 {
+					fu[1] |= 0x80
+				}
+				if end == len(n) {
+					fu[1] |= 0x40
+				}
+				if send(append(fu, n[off:end]...), last && end == len(n)) != nil {
+					return
+				}
+			}
+		}
+		ts += 9000
 	}
 }

@@ -67,6 +67,7 @@ func (s *Server) doorRoutes() {
 	s.mux.HandleFunc("POST /api/doorbells/{id}/test", a(s.handleDoorTest))
 	s.mux.HandleFunc("POST /api/doorbells/{id}/ring", a(s.handleDoorRing))
 	s.mux.HandleFunc("GET /api/doorbells/{id}/snapshot", a(s.handleDoorSnapshot))
+	s.mux.HandleFunc("GET /api/doorbells/{id}/live", a(s.handleDoorLive))
 	s.mux.HandleFunc("GET /api/doorbells/{id}/hook", a(s.handleDoorHook))
 	s.mux.HandleFunc("POST /api/doorbells/{id}/newkey", a(s.handleDoorNewKey))
 }
@@ -109,6 +110,16 @@ func (s *Server) handleDoorRing(w http.ResponseWriter, r *http.Request, sess *au
 		return
 	}
 	jsonOut(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// handleDoorLive streams the doorbell's camera as MJPEG (an <img> can show it).
+func (s *Server) handleDoorLive(w http.ResponseWriter, r *http.Request, _ *auth.Session) {
+	d, ok := s.doorbell(r.PathValue("id"))
+	if !ok || s.Door == nil {
+		jsonErr(w, http.StatusNotFound, "not found")
+		return
+	}
+	s.Door.ServeVideo(w, r, d)
 }
 
 func (s *Server) handleDoorSnapshot(w http.ResponseWriter, r *http.Request, _ *auth.Session) {

@@ -301,7 +301,7 @@ exten => s,1,NoOp(SipDeck dial ${ARG1})
  same => n,GotoIf($["${DB(SIPDECK_DND/${ARG1})}" = "1"]?busy)
  same => n,Set(DIALDEST=${PJSIP_DIAL_CONTACTS(${ARG1})})
  same => n,GotoIf($["${DIALDEST}" = ""]?unavail)
- same => n,Dial(${DIALDEST},${ARG2},tTkK)
+ same => n,Dial(${DIALDEST},${ARG2},tTkKb(sipdeck-doorpic^s^1))
  same => n,GotoIf($["${DIALSTATUS}" = "BUSY"]?busy:unavail)
  same => n(busy),GotoIf($["${ARG3}" = "1"]?vmb)
  same => n,Busy(10)
@@ -348,7 +348,7 @@ exten => s,1,NoOp(SipDeck dial ${ARG1})
 				targets = append(targets, "${PJSIP_DIAL_CONTACTS("+strict(e.Number)+")}")
 			}
 		}
-		fmt.Fprintf(&b, "[sipdeck-rg-%s]\n; %s\nexten => s,1,Dial(%s,%d,tT)\n", strict(g.ID), v(g.Name), strings.Join(targets, "&"), g.RingSeconds)
+		fmt.Fprintf(&b, "[sipdeck-rg-%s]\n; %s\nexten => s,1,Dial(%s,%d,tTb(sipdeck-doorpic^s^1))\n", strict(g.ID), v(g.Name), strings.Join(targets, "&"), g.RingSeconds)
 		if g.Failover != nil {
 			for _, line := range r.dest(*g.Failover, agi) {
 				fmt.Fprintf(&b, " same => n,%s\n", line)
@@ -621,7 +621,15 @@ func (r *renderer) dest(d store.Dest, agi string) []string {
 const autoAnswerCtx = `[sipdeck-autoanswer]
 exten => s,1,Set(PJSIP_HEADER(add,Call-Info)=<uri>\;answer-after=0)
  same => n,Set(PJSIP_HEADER(add,Alert-Info)=info=alert-autoanswer\;delay=0)
+ same => n,Gosub(sipdeck-doorpic,s,1)
  same => n,Return()
+
+; A doorbell ring carries a one-time picture address (set by SipDeck when it
+; rings, never from a caller): colour-screen phones show it while ringing.
+[sipdeck-doorpic]
+exten => s,1,GotoIf($["${SIPDECK_DOORPIC}" = ""]?done)
+ same => n,Set(PJSIP_HEADER(add,Call-Info)=<${SIPDECK_DOORPIC}>\;purpose=wallpaper)
+ same => n(done),Return()
 
 `
 
@@ -716,7 +724,7 @@ exten => s,1,Read(FMKEY,followme/call-from&followme/options,1,,2,6)
 		if fm.Mode == "together" {
 			b.WriteString(" same => n,Set(FMALL=${DIALDEST}&${FMALL})\n")
 		} else {
-			fmt.Fprintf(b, " same => n,Dial(${DIALDEST},%d,tTkK)\n", fm.DeskSeconds)
+			fmt.Fprintf(b, " same => n,Dial(${DIALDEST},%d,tTkKb(sipdeck-doorpic^s^1))\n", fm.DeskSeconds)
 		}
 		fmt.Fprintf(b, " same => n(cells),Dial(${FMALL},%d,tTkK)\n", fm.CellSeconds)
 		if e.Voicemail {

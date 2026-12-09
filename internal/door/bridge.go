@@ -26,7 +26,7 @@ import (
 
 // Originator places the call that rings the phones (pbx.PBX).
 type Originator interface {
-	OriginateDoor(ctx context.Context, doorID, uuid, callerName, number string, ringSeconds int) error
+	OriginateDoor(ctx context.Context, doorID, uuid, callerName, number string, ringSeconds int, picURL string) error
 }
 
 // Bridge owns doorbell calls.
@@ -40,6 +40,9 @@ type Bridge struct {
 	// configured.
 	Transcriber func() TranscribeFunc
 	OnVisit     func(Visit) // called when a visit is over (and transcribed)
+	// PicBase is the provisioning server's address as phones reach it
+	// (http://host:port), for ring pictures; "" = no pictures.
+	PicBase func() string
 
 	mu       sync.Mutex
 	pending  map[string]pendingCall // AudioSocket uuid -> doorbell
@@ -48,6 +51,8 @@ type Bridge struct {
 	bufs     map[string]*pcmBuf     // doorbell id -> audio to the phone (for beeps)
 	unlocked map[string]time.Time   // doorbell id -> last unlock (de-duplicates key events)
 	visit    map[string]string      // doorbell id -> visit ringing or in a call
+	pics     map[string]*ringPic    // one-time ring picture token -> picture
+	viewers  map[string]int         // doorbell id -> live video viewers
 }
 
 type pendingCall struct {
@@ -68,6 +73,8 @@ func (b *Bridge) init() {
 		b.bufs = map[string]*pcmBuf{}
 		b.unlocked = map[string]time.Time{}
 		b.visit = map[string]string{}
+		b.pics = map[string]*ringPic{}
+		b.viewers = map[string]int{}
 	}
 }
 
@@ -130,7 +137,26 @@ func (b *Bridge) Ring(ctx context.Context, doorID, why string) error {
 		visit = b.Visits.add(Visit{Door: d.ID, DoorName: d.Name, Kind: "ring", Via: why, Time: time.Now().UTC(), RingSeconds: d.RingSeconds})
 	}
 	id := b.register(doorID, visit, time.Duration(d.RingSeconds+30)*time.Second)
-	err := b.PBX.OriginateDoor(ctx, d.ID, id, d.Name, d.Number, d.RingSeconds)
+	picURL, pic := b.newRingPic(d.RingSeconds)
+	if b.FFmpeg != "" && (visit != "" || pic != nil) {
+		// Take the picture now: the phones ask for it as soon as they ring.
+		go func() {
+			sctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			jpg, err := Snapshot(sctx, d, b.FFmpeg)
+			if err != nil {
+				b.Log.Info("doorbell snapshot", "doorbell", d.Name, "err", err)
+			}
+			if pic != nil {
+				pic.jpg = jpg
+				close(pic.ready)
+			}
+			if err == nil && visit != "" {
+				b.Visits.saveSnapshot(visit, jpg)
+			}
+		}()
+	}
+	err := b.PBX.OriginateDoor(ctx, d.ID, id, d.Name, d.Number, d.RingSeconds, picURL)
 	now := time.Now().UTC()
 	b.Store.Update(false, func(st *store.State) error {
 		for i := range st.Doorbells {
@@ -155,17 +181,6 @@ func (b *Bridge) Ring(ctx context.Context, doorID, why string) error {
 		b.mu.Lock()
 		b.visit[doorID] = visit
 		b.mu.Unlock()
-		if b.FFmpeg != "" {
-			go func() {
-				sctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-				defer cancel()
-				if jpg, err := Snapshot(sctx, d, b.FFmpeg); err == nil {
-					b.Visits.saveSnapshot(visit, jpg)
-				} else {
-					b.Log.Info("doorbell snapshot", "doorbell", d.Name, "err", err)
-				}
-			}()
-		}
 		time.AfterFunc(time.Duration(d.RingSeconds+15)*time.Second, func() { b.missed(doorID, visit) })
 	}
 	return nil

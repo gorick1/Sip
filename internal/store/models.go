@@ -1,6 +1,10 @@
 package store
 
-import "time"
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"time"
+)
 
 // State is the whole configuration. It is persisted as one JSON document.
 type State struct {
@@ -546,3 +550,14 @@ type Doorbell struct {
 
 func (d *Doorbell) GetID() string   { return d.ID }
 func (d *Doorbell) SetID(id string) { d.ID = id }
+
+// VideoKey is the secret part of the doorbell's live-video address for
+// phones. It is derived from the webhook key, so making a new webhook
+// address also changes it.
+func (d Doorbell) VideoKey() string {
+	if d.HookKey == "" {
+		return ""
+	}
+	h := sha256.Sum256([]byte("sipdeck-door-video|" + d.HookKey))
+	return hex.EncodeToString(h[:16])
+}

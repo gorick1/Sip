@@ -61,6 +61,41 @@ address rings the phones. Only devices on the networks allowed to fetch phone
 configs (`SIPDECK_PROV_ALLOW`) can reach it. The key in the address is the
 password, so keep it private. **New address** replaces it.
 
+## The picture on the phones
+
+**Every colour-screen Yealink** (T46U, T48U, T54W, T57W, T58 and others):
+when the doorbell rings, the phone shows a picture of whoever is at the door,
+full screen, while it rings. SipDeck takes a snapshot the moment the button is
+pressed, and the doorbell's call tells the phone where to fetch it (a
+`Call-Info: <…>;purpose=wallpaper` header, which Yealink phones download when
+`account.1.picture_info_enable` is on; SipDeck's phone config turns it on).
+
+- The address is different for every ring, works only for that ring (and a
+  minute after), and is served only to devices on the phone networks
+  (`SIPDECK_PROV_ALLOW`).
+- The phone asks for the picture right away. SipDeck holds the request until the
+  snapshot is ready (usually 1–2 seconds; up to 8).
+- It needs the PBX address set in Settings (a host name or IPv4 address), ffmpeg,
+  and an H.264 stream (Reolink's sub stream is).
+- Black-and-white screens don't show pictures.
+
+**Yealink's Android video phones** (SIP-T58A/T58W and VP59) get live video:
+SipDeck sets each doorbell up as one of the phone's *door phones*. A call from
+the doorbell shows its camera as soon as the phone rings (preview) and after you
+pick up, and the phone's **Unlock** button sends the doorbell's unlock key (`#`),
+which opens the door through Home Assistant. These phones also list the doorbell
+under door phones, so you can look at the door any time.
+
+**In SipDeck**, **Watch** on the Doorbells page shows the live camera in the
+browser.
+
+Live video is an MJPEG stream (about 8 frames a second, at most 800 pixels wide)
+that ffmpeg makes from the doorbell's H.264 stream. It starts within a couple of
+seconds. Each viewer is one RTSP session on the doorbell, so at most 3 people
+can watch one doorbell at a time. The phones' video address carries a secret
+derived from the webhook key, so **New address** on the Test sheet changes both.
+Reprovision the phones after that.
+
 ## Visits and transcripts
 
 Every press shows up under **Visits** on the Doorbells page: when it was, how
@@ -111,8 +146,11 @@ during a call or a test, and closes it as soon as the call ends.
 
 ## Limits
 
-- **Video on the phone screen** isn't sent yet. The picture shows in the
-  visit log and in **Test**.
+- Desk phones without video (T4x/T5x apart from the T58) show a still
+  picture at ring time, not live video. Yealink only offers its door-phone video on
+  the Android models.
+- Phones from other brands just ring. They may support showing a picture in the
+  future, but it hasn't been tested.
 - Talk-back needs the doorbell to accept the ONVIF backchannel in G.711
   (PCMU/PCMA). Doorbells that only take talk-back over Reolink's proprietary
   app protocol are listen-only.

@@ -32,6 +32,7 @@ export async function doorsPage(c, { header, route }) {
     { label: 'Last press', get: (d) => [d.last_ring ? fmtTime(d.last_ring) : h('span', { class: 'muted' }, 'Never'),
       d.last_error ? h('div', { class: 'note warn' }, d.last_error) : null] },
     { label: '', class: 'actions', get: (d) => [
+      h('button', { class: 'btn small', onclick: () => watch(d) }, 'Watch'), ' ',
       h('button', { class: 'btn small', onclick: () => test(d) }, 'Test'), ' ',
       h('button', { class: 'btn small', onclick: (e) => quiet(busy(e.currentTarget, () => attempt(() => api('POST', `/doorbells/${d.id}/ring`), 'Ringing the phones…'))) }, 'Ring now'), ' ',
       h('button', { class: 'btn small', onclick: () => edit(d) }, 'Edit'), ' ',
@@ -89,6 +90,18 @@ export async function doorsPage(c, { header, route }) {
       toast('Saved — press Apply changes, then Test');
       route();
     }
+  }
+
+  // Live camera view. The stream stops when the sheet closes.
+  async function watch(d) {
+    const img = h('img', { class: 'doorpic', alt: `Live view from ${d.name}` });
+    const status = h('p', { class: 'muted small' }, 'Connecting to the camera…');
+    img.addEventListener('load', () => status.classList.add('hidden'), { once: true });
+    img.addEventListener('error', () => { status.textContent = 'Couldn’t get video from the doorbell. Run Test to see why.'; status.classList.remove('hidden'); });
+    img.src = `/api/doorbells/${d.id}/live?t=${Date.now()}`;
+    await modal(`${d.name} — live`, h('div', {}, status, img), { saveLabel: 'Done', cancelLabel: 'Close', onSave: () => true });
+    img.removeAttribute('src');
+    img.src = 'data:,';
   }
 
   async function test(d) {

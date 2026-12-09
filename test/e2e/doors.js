@@ -127,6 +127,14 @@ const check = (ok, m) => { console.log((ok ? 'PASS ' : 'FAIL ') + m); if (!ok) f
   await p.getByText('No visits yet').waitFor();
   check(!fs.existsSync(`${VISITS}/aaaaaaaaaaaaaaa1.jpg`), 'Delete all removes pictures too');
 
+  // Live view of an unreachable doorbell: a clear message, and closing stops it.
+  await p.getByRole('row', { name: /Front Door/ }).getByRole('button', { name: 'Watch' }).click();
+  const live = p.getByRole('dialog', { name: /live/ });
+  await live.getByText('Couldn’t get video from the doorbell').waitFor({ timeout: 20000 });
+  check(true, 'live view explains when there is no video');
+  await live.getByRole('button', { name: 'Done' }).click();
+  check(await p.getByRole('dialog').count() === 0, 'live view closes');
+
   // Ring now without Asterisk: a clear error, no crash.
   await p.getByRole('row', { name: /Front Door/ }).getByRole('button', { name: 'Ring now' }).click();
   await p.locator('.toast').first().waitFor();

@@ -287,18 +287,25 @@ var reUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4
 
 // OriginateDoor rings a doorbell's phones. When someone answers, the Local
 // channel's other half runs AudioSocket, which hands SipDeck the call audio.
-func (p *PBX) OriginateDoor(ctx context.Context, doorID, uuid, callerName, number string, ringSeconds int) error {
-	if !store.ValidID(doorID) || !reUUID.MatchString(uuid) || !store.ValidExtNum(number) || !reCallerName.MatchString(callerName) {
+func (p *PBX) OriginateDoor(ctx context.Context, doorID, uuid, callerName, number string, ringSeconds int, picURL string) error {
+	if !store.ValidID(doorID) || !reUUID.MatchString(uuid) || !store.ValidExtNum(number) || !reCallerName.MatchString(callerName) ||
+		(picURL != "" && !reDoorPic.MatchString(picURL)) {
 		return errors.New("bad doorbell request")
 	}
-	m, err := p.AMI.Action(ctx, "Originate", ami.Message{
+	msg := ami.Message{
 		"Channel":     "Local/s@sipdeck-door-" + doorID + "/n",
 		"Application": "AudioSocket",
 		"Data":        uuid + "," + p.Paths.AudioAddr,
 		"Timeout":     fmt.Sprint((ringSeconds + 5) * 1000),
 		"CallerID":    fmt.Sprintf("%q <%s>", callerName, number),
 		"Async":       "true",
-	})
+	}
+	if picURL != "" {
+		// Inherited by the phones' channels; sipdeck-doorpic turns it into
+		// a Call-Info header so colour-screen phones show the visitor.
+		msg["Variable"] = "__SIPDECK_DOORPIC=" + picURL
+	}
+	m, err := p.AMI.Action(ctx, "Originate", msg)
 	if err != nil {
 		return err
 	}
@@ -309,6 +316,9 @@ func (p *PBX) OriginateDoor(ctx context.Context, doorID, uuid, callerName, numbe
 }
 
 var reCallerName = regexp.MustCompile(`^[A-Za-z0-9 ._'&-]{1,40}$`)
+
+// reDoorPic is a ring picture address on the provisioning server.
+var reDoorPic = regexp.MustCompile(`^http://[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?/door/pic/[a-f0-9]{32}\.jpg$`)
 
 var reSoundPath = regexp.MustCompile(`^/[A-Za-z0-9/_.-]{1,200}$`)
 

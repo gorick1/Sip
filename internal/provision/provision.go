@@ -45,6 +45,17 @@ type Input struct {
 	// Phonebook is the base URL of the shared phone book
 	// (http://host:port/pb/<key>), set when served over HTTP.
 	Phonebook string
+	// Doors are the doorbells, for phones with a door-phone (video)
+	// feature; DoorBase is http://host:port of this server, as the phone
+	// reached it.
+	Doors    []DoorPhone
+	DoorBase string
+}
+
+// DoorPhone is a doorbell as a Yealink "door phone": calls from Number
+// show the video, and the Unlock button sends UnlockPin as DTMF.
+type DoorPhone struct {
+	Name, Number, UnlockPin, VideoKey string
 }
 
 // BuildInput resolves a phone's extension and profiles. ok is false when the
@@ -75,6 +86,13 @@ func BuildInput(st *store.State, ph store.Phone, server string) (Input, bool) {
 	}
 	for k, v := range ph.Settings {
 		in.Settings[k] = v
+	}
+	for _, d := range st.Doorbells {
+		dp := DoorPhone{Name: d.Name, Number: d.Number, VideoKey: d.VideoKey()}
+		if d.UnlockEntity != "" {
+			dp.UnlockPin = d.UnlockKey
+		}
+		in.Doors = append(in.Doors, dp)
 	}
 	in.HABase = haBase(st.Settings)
 	in.HAWebhooks = map[string]string{}
@@ -304,6 +322,30 @@ func yealink(in Input) string {
 		w("wallpaper_upload.url", in.Wallpaper)
 		w("phone_setting.backgrounds", "Config:"+in.WallpaperFile)
 	}
+	// Doorbells: colour screens show the visitor's picture while ringing
+	// (Call-Info purpose=wallpaper on the doorbell's call); the Android
+	// video phones (T58, VP59) get each doorbell as a door phone with live
+	// video and an Unlock button.
+	if _, _, colour := pictures.ScreenSize("yealink", in.Phone.Model); colour {
+		w("account.1.picture_info_enable", "1")
+	}
+	if YealinkVideo(in.Phone.Model) && in.DoorBase != "" && len(in.Doors) > 0 {
+		if len(in.Doors) > 2 {
+			w("features.doorphone.amount", strconv.Itoa(len(in.Doors)))
+		}
+		for i, d := range in.Doors {
+			n := "features.doorphone." + strconv.Itoa(i+1) + "."
+			w(n+"device_model", "3") // HTTP MJPEG camera
+			w(n+"display_name", d.Name)
+			w(n+"phone_number", d.Number)
+			w(n+"unlock_pin", d.UnlockPin)
+			w(n+"video.stream.httpurl", in.DoorBase+"/door/video/"+d.VideoKey+".mjpg")
+			w(n+"autovideoview.enable", "1")
+			w(n+"videopreview.enable", "1")
+			w(n+"autopreview.enable", "1")
+			w(n+"full_screen", "1")
+		}
+	}
 	if in.Phonebook != "" {
 		w("remote_phonebook.data.1.url", in.Phonebook+"/yealink.xml")
 		w("remote_phonebook.data.1.name", "Contacts")
@@ -312,6 +354,13 @@ func yealink(in Input) string {
 		w("directory.incoming_call_match_enable", "1")
 	}
 	return b.String()
+}
+
+// YealinkVideo reports Yealink's Android video phones, which can show a
+// door camera (Door Phone feature).
+func YealinkVideo(model string) bool {
+	m := strings.ToUpper(strings.ReplaceAll(model, " ", ""))
+	return strings.Contains(m, "T58") || strings.Contains(m, "VP59")
 }
 
 // ---------------- Grandstream ----------------
@@ -484,6 +533,8 @@ type Server struct {
 	// Door rings a doorbell from its webhook URL (POST /hooks/door/<key>).
 	Door interface {
 		RingByKey(ctx context.Context, key string) bool
+		RingPicture(ctx context.Context, token string) ([]byte, bool)
+		ServeVideoByKey(w http.ResponseWriter, r *http.Request, key string) bool
 	}
 }
 
@@ -496,6 +547,8 @@ var (
 	reWall     = regexp.MustCompile(`^/wp-([0-9a-f]{12})-([0-9a-f]{16})\.jpg$`)
 	reMobile   = regexp.MustCompile(`^/m/([A-Za-z0-9_-]{32})$`)
 	reDoorHook = regexp.MustCompile(`^/hooks/door/([A-Za-z0-9_-]{32})$`)
+	reDoorPic  = regexp.MustCompile(`^/door/pic/([a-f0-9]{32})\.jpg$`)
+	reDoorVid  = regexp.MustCompile(`^/door/video/([a-f0-9]{32})\.mjpg$`)
 	rePB       = regexp.MustCompile(`^/pb/([0-9a-f]{24})/(phonebook|yealink)\.xml$`)
 	rePolyDir  = regexp.MustCompile(`^/([0-9a-fA-F]{12})-directory\.xml$`)
 	reHostHdr  = regexp.MustCompile(`^[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$|^\[[0-9a-fA-F:.]{2,45}\](:[0-9]{1,5})?$`)
@@ -527,6 +580,25 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	// Doorbell picture for a ringing phone, and live video for door phones.
+	if m := reDoorPic.FindStringSubmatch(r.URL.Path); m != nil && s.Door != nil {
+		jpg, ok := s.Door.RingPicture(r.Context(), m[1])
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "image/jpeg")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Write(jpg)
+		return
+	}
+	if m := reDoorVid.FindStringSubmatch(r.URL.Path); m != nil && s.Door != nil {
+		if !s.Door.ServeVideoByKey(w, r, m[1]) {
+			time.Sleep(500 * time.Millisecond)
+			http.NotFound(w, r)
+		}
 		return
 	}
 	path := r.URL.Path
@@ -620,6 +692,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if reHostHdr.MatchString(r.Host) {
 		in.SetWallpaper("http://" + creds.Username + ":" + creds.Password + "@" + r.Host)
 		in.Phonebook = "http://" + r.Host + "/pb/" + PhonebookKey(creds)
+		in.DoorBase = "http://" + r.Host
 	}
 	var body, ctype string
 	switch {

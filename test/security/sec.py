@@ -238,6 +238,17 @@ if isinstance(exts,list) and exts:
             check(ppost("/hooks/door/../../x") in (400,403,404,405), "doorbell webhook path traversal refused")
         st,_,_=req("GET","doorbells/%s/snapshot"%d["id"],ck=False)
         check(st==401, "doorbell picture needs a session -> %d"%st)
+        st,_,_=req("GET","doorbells/%s/live"%d["id"],ck=False)
+        check(st==401, "doorbell live video needs a session -> %d"%st)
+        if prov:
+            def pget(pth):
+                c=http.client.HTTPConnection(*prov.split(":"),timeout=15); c.request("GET",pth); r=c.getresponse(); r.read(); return r.status
+            check(pget("/door/pic/"+uuid.uuid4().hex+".jpg")==404, "unknown ring picture address refused")
+            check(pget("/door/pic/"+d["hook_key"]+".jpg")==404, "webhook key is not a picture address")
+            t0=time.time(); st=pget("/door/video/"+uuid.uuid4().hex+".mjpg")
+            check(st==404 and time.time()-t0>=0.4, "guessed doorbell video address refused and slowed down -> %d"%st)
+            check(pget("/door/video/"+d["hook_key"]+".mjpg")==404, "webhook key doesn't open the video")
+            check(pget("/door/video/..%2F..%2Fstate.mjpg") in (400,404), "video path traversal refused")
         req("DELETE","doorbells/"+d["id"])
 
 print("== 5e. doorbell visit log")

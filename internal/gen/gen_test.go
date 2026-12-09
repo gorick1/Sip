@@ -97,7 +97,9 @@ func TestRenderSample(t *testing.T) {
 		"exten => *901,1,Answer()", "/ha,",
 		// follow-me, screening, new feature codes
 		"exten => 100,1,Gosub(sipdeck-fm-", "[sipdeck-fm-has]", "Set(FMALL=Local/+15551230000@sipdeck-fmout)",
-		"Dial(${DIALDEST},15,tTkK)", "n(cells),Dial(${FMALL},25,tTkK)", "VoiceMail(100@sipdeck,u)",
+		"Dial(${DIALDEST},15,tTkKb(sipdeck-doorpic^s^1))", "Dial(${DIALDEST},${ARG2},tTkKb(sipdeck-doorpic^s^1))",
+		"[sipdeck-doorpic]", "Set(PJSIP_HEADER(add,Call-Info)=<${SIPDECK_DOORPIC}>\\;purpose=wallpaper)", "Gosub(sipdeck-doorpic,s,1)",
+		"n(cells),Dial(${FMALL},25,tTkK)", "VoiceMail(100@sipdeck,u)",
 		"Set(SIPDECK_DIALOPTS=U(sipdeck-fm-confirm))", "Set(GOSUB_RESULT=CONTINUE)", ",,T${SIPDECK_DIALOPTS})",
 		"exten => 101,1,Gosub(sipdeck-dial-ext,s,1(101,25,0))",
 		"Gosub(sipdeck-screen,s,1(${FILTER(0-9+,${EXTEN})}))", "AGI(agi://127.0.0.1:4573/screen,${ARG1})",

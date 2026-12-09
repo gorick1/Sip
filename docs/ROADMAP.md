@@ -9,7 +9,8 @@ Call flow map (see [CALLFLOW.md](CALLFLOW.md)); intercom, paging and Home
 Assistant phone buttons ([INTERCOM.md](INTERCOM.md)); the bulk phone-settings
 editor and pictures on phones ([PHONES.md](PHONES.md)); contacts and the phone
 directory, spam screening, follow-me and iPhone QR setup ([PEOPLE.md](PEOPLE.md)); doorbells
-on the phones with two-way talk, door unlock and a visit log with live transcripts
+on the phones with two-way talk, door unlock, the visitor's picture on colour screens, live
+video on Yealink T58/VP59, and a visit log with live transcripts
 ([DOORBELL.md](DOORBELL.md)).
 
 ## Strong candidates
