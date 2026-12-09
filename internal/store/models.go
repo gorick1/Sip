@@ -16,6 +16,8 @@ type State struct {
 	Trunks          []Trunk          `json:"trunks"`
 	OutboundRoutes  []OutboundRoute  `json:"outbound_routes"`
 	InboundRoutes   []InboundRoute   `json:"inbound_routes"`
+	IVRs            []IVR            `json:"ivrs"`
+	TimeRules       []TimeRule       `json:"time_rules"`
 	FeatureCodes    []FeatureCode    `json:"feature_codes"`
 	Media           []Media          `json:"media"`
 	MOHClasses      []MOHClass       `json:"moh_classes"`
@@ -89,7 +91,7 @@ func (r *RingGroup) SetID(id string) { r.ID = id }
 // Dest is a call destination used by feature codes, inbound routes and
 // ring group failover.
 type Dest struct {
-	Type   string `json:"type"`   // extension|ringgroup|voicemail|trunk|playback|wakeup|hangup|moh
+	Type   string `json:"type"`   // extension|ringgroup|voicemail|trunk|playback|wakeup|hangup|moh|ivr|timerule
 	Target string `json:"target"` // id of the extension/ringgroup/trunk/media/moh class
 	Number string `json:"number"` // number to send on a trunk
 }
@@ -196,6 +198,73 @@ type InboundRoute struct {
 
 func (i *InboundRoute) GetID() string   { return i.ID }
 func (i *InboundRoute) SetID(id string) { i.ID = id }
+
+// IVR is a call menu: "press 1 for the kitchen, 2 for the office".
+// Options can lead to other menus, which builds the call-flow tree.
+type IVR struct {
+	ID         string      `json:"id"`
+	Name       string      `json:"name"`
+	Number     string      `json:"number,omitempty"` // optional internal number, e.g. to test the menu
+	Greeting   string      `json:"greeting"`         // media id; lists the options
+	Options    []IVROption `json:"options"`
+	Timeout    int         `json:"timeout"`            // seconds to wait for a key after the greeting
+	Repeats    int         `json:"repeats"`            // times the greeting plays before the fallback
+	DirectDial bool        `json:"direct_dial"`        // callers may dial an extension number
+	Fallback   *Dest       `json:"fallback,omitempty"` // no key / wrong keys; nil = hang up
+}
+
+func (m *IVR) GetID() string   { return m.ID }
+func (m *IVR) SetID(id string) { m.ID = id }
+
+type IVROption struct {
+	Digit string `json:"digit"`
+	Label string `json:"label"`
+	Dest  Dest   `json:"dest"`
+}
+
+// TimeRule sends calls one way during its hours and another way otherwise,
+// e.g. "weekdays 9-5 ring the office, otherwise voicemail". Override forces
+// one branch (night mode / holidays) until it is cleared.
+type TimeRule struct {
+	ID       string      `json:"id"`
+	Name     string      `json:"name"`
+	Ranges   []TimeRange `json:"ranges"`
+	Open     Dest        `json:"open"`
+	Closed   Dest        `json:"closed"`
+	Override string      `json:"override"` // ""|open|closed
+}
+
+func (t *TimeRule) GetID() string   { return t.ID }
+func (t *TimeRule) SetID(id string) { t.ID = id }
+
+type TimeRange struct {
+	Days  []string `json:"days"`  // mon tue wed thu fri sat sun
+	Start string   `json:"start"` // HH:MM
+	End   string   `json:"end"`   // HH:MM, after Start
+}
+
+// Weekdays in the order Asterisk and the UI use them.
+var Weekdays = []string{"mon", "tue", "wed", "thu", "fri", "sat", "sun"}
+
+// OpenAt reports which branch a call at t takes.
+func (r *TimeRule) OpenAt(t time.Time) bool {
+	switch r.Override {
+	case "open":
+		return true
+	case "closed":
+		return false
+	}
+	day := Weekdays[(int(t.Weekday())+6)%7]
+	hm := t.Format("15:04")
+	for _, rg := range r.Ranges {
+		for _, d := range rg.Days {
+			if d == day && hm >= rg.Start && hm <= rg.End {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 type FeatureCode struct {
 	ID      string `json:"id"`

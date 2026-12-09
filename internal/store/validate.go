@@ -50,7 +50,7 @@ var (
 	Transports     = []string{"udp", "tcp", "tls"}
 	Vendors        = []string{"yealink", "grandstream", "poly", "generic"}
 	KeyTypes       = []string{"none", "line", "blf", "speeddial", "park", "dtmf", "voicemail", "dnd"}
-	DestTypes      = []string{"extension", "ringgroup", "voicemail", "trunk", "playback", "wakeup", "hangup", "moh"}
+	DestTypes      = []string{"extension", "ringgroup", "voicemail", "trunk", "playback", "wakeup", "hangup", "moh", "ivr", "timerule"}
 	FeatureActions = []string{"vm_own", "vm_any", "wakeup", "echo", "pickup", "dnd", "dest"}
 	MediaCats      = []string{"moh", "prompt", "wakeup", "greeting"}
 	MenuActions    = []string{"character", "menu", "review", "cancel_all", "hangup"}
@@ -251,6 +251,14 @@ func (s *State) Validate() error {
 		}
 	}
 
+	// Menus and schedules can point at each other, so register ids first.
+	for _, m := range s.IVRs {
+		addID("ivr", m.ID)
+	}
+	for _, t := range s.TimeRules {
+		addID("timerule", t.ID)
+	}
+
 	checkDest := func(where string, d *Dest) {
 		if d == nil {
 			v.add("%s needs a destination", where)
@@ -261,9 +269,14 @@ func (s *State) Validate() error {
 			return
 		}
 		want := map[string]string{"extension": "extension", "voicemail": "extension", "ringgroup": "ringgroup",
-			"trunk": "trunk", "playback": "media", "moh": "moh"}[d.Type]
+			"trunk": "trunk", "playback": "media", "moh": "moh", "ivr": "ivr", "timerule": "timerule"}[d.Type]
 		if want != "" {
-			v.check(ids[d.Target] == want, "%s destination %s not found", where, d.Type)
+			noun := map[string]string{"ivr": "call menu", "timerule": "schedule", "ringgroup": "ring group", "playback": "recording",
+				"moh": "hold music class", "voicemail": "voicemail box"}[d.Type]
+			if noun == "" {
+				noun = d.Type
+			}
+			v.check(ids[d.Target] == want, "%s goes to a %s that doesn't exist (was it deleted?)", where, noun)
 		} else {
 			v.check(d.Target == "", "%s destination target must be empty", where)
 		}
@@ -288,6 +301,84 @@ func (s *State) Validate() error {
 	for _, r := range s.RingGroups {
 		if r.Failover != nil {
 			checkDest("ring group "+r.Name, r.Failover)
+		}
+	}
+
+	for _, m := range s.IVRs {
+		v.check(reName.MatchString(m.Name), "menu name %q invalid", m.Name)
+		if m.Number != "" {
+			v.check(reExtNum.MatchString(m.Number), "menu %s number must be 2-6 digits", m.Name)
+			claim(m.Number, "menu "+m.Name)
+		}
+		v.check(m.Greeting == "" || ids[m.Greeting] == "media", "menu %s greeting not found", m.Name)
+		v.check(m.Timeout >= 1 && m.Timeout <= 30, "menu %s wait time must be 1-30 seconds", m.Name)
+		v.check(m.Repeats >= 1 && m.Repeats <= 5, "menu %s repeats must be 1-5", m.Name)
+		v.check(len(m.Options) <= 12, "menu %s has too many options", m.Name)
+		digits := map[string]bool{}
+		for _, o := range m.Options {
+			v.check(reDigit.MatchString(o.Digit), "menu %s option key invalid", m.Name)
+			v.check(!digits[o.Digit], "menu %s uses key %s twice", m.Name, o.Digit)
+			digits[o.Digit] = true
+			v.check(reLabel.MatchString(o.Label), "menu %s option %s label invalid (max 24 chars)", m.Name, o.Digit)
+			d := o.Dest
+			checkDest("menu "+m.Name+" key "+o.Digit, &d)
+			v.check(d.Type != "wakeup", "menu %s cannot go to wake-up (internal only)", m.Name)
+		}
+		if m.Fallback != nil {
+			checkDest("menu "+m.Name+" fallback", m.Fallback)
+			v.check(m.Fallback.Type != "wakeup", "menu %s cannot go to wake-up (internal only)", m.Name)
+		}
+	}
+	for _, t := range s.TimeRules {
+		v.check(reName.MatchString(t.Name), "schedule name %q invalid", t.Name)
+		v.check(len(t.Ranges) <= 14, "schedule %s has too many time ranges", t.Name)
+		for _, rg := range t.Ranges {
+			v.check(len(rg.Days) >= 1 && len(rg.Days) <= 7, "schedule %s: pick at least one day", t.Name)
+			seen := map[string]bool{}
+			for _, d := range rg.Days {
+				v.check(in(d, Weekdays) && !seen[d], "schedule %s day %q invalid", t.Name, d)
+				seen[d] = true
+			}
+			v.check(reHHMM.MatchString(rg.Start) && reHHMM.MatchString(rg.End) && rg.Start < rg.End,
+				"schedule %s: times must be HH:MM with the end after the start", t.Name)
+		}
+		v.check(t.Override == "" || t.Override == "open" || t.Override == "closed", "schedule %s override invalid", t.Name)
+		open, closed := t.Open, t.Closed
+		checkDest("schedule "+t.Name+" open", &open)
+		checkDest("schedule "+t.Name+" closed", &closed)
+		v.check(open.Type != "wakeup" && closed.Type != "wakeup", "schedule %s cannot go to wake-up (internal only)", t.Name)
+	}
+	// Schedules decide instantly, so a loop made only of schedules would spin.
+	next := map[string][]string{}
+	for _, t := range s.TimeRules {
+		for _, d := range []Dest{t.Open, t.Closed} {
+			if d.Type == "timerule" {
+				next[t.ID] = append(next[t.ID], d.Target)
+			}
+		}
+	}
+	state := map[string]int{} // 1 visiting, 2 done
+	var visit func(id string) bool
+	visit = func(id string) bool {
+		if state[id] == 1 {
+			return true
+		}
+		if state[id] == 2 {
+			return false
+		}
+		state[id] = 1
+		for _, n := range next[id] {
+			if visit(n) {
+				return true
+			}
+		}
+		state[id] = 2
+		return false
+	}
+	for _, t := range s.TimeRules {
+		if visit(t.ID) {
+			v.add("schedule %s leads back to itself through other schedules", t.Name)
+			break
 		}
 	}
 

@@ -20,7 +20,8 @@ See [`docs/DESIGN.md`](docs/DESIGN.md) for the full plan and security design.
 | **Bulk editing** | Key layouts (BLF, speed dial, park, DTMF, line…) and settings profiles (time zone, NTP, clock, language, backlight, ring tone, phone admin password, web UI on/off). Select many phones and set a layout, a profile, or one key on all of them, then **Re-sync now** (SIP NOTIFY check-sync). Per-phone key overrides. |
 | **Provisioning** | Yealink (`<mac>.cfg`), Grandstream (`cfg<mac>.xml`), Poly/Polycom (`<mac>.cfg` + `<mac>-sipdeck.cfg`). HTTP Basic-auth, LAN-only, adopted phones only. |
 | **Trunks** | Presets for **Telnyx** (credential connection, registration, E.164 normalisation, Telnyx signalling ranges), **AI agent** (any SIP URI, optional auth, custom `X-` headers such as an agent ID), **Home Assistant** (VoIP / Assist on port 5060), and generic SIP. TLS + SRTP option. |
-| **Routes** | Outbound routes with patterns, strip/prepend and ordered trunk failover. Inbound routes from each DID (or “any”) to an extension, ring group, voicemail, AI agent, Home Assistant, recording or hold music. |
+| **Routes** | Outbound routes with patterns, strip/prepend and ordered trunk failover. Inbound routes from each DID (or “any”) to an extension, ring group, call menu, schedule, voicemail, AI agent, Home Assistant, recording or hold music. |
+| **Call flow** | A zoomable map of where every call goes, drawn top-down like a network diagram: each phone number → schedules → call menus → submenus → phones, groups, voicemail or your AI agent. Tap anything to see it and send its calls somewhere else. **Call menus** (“press 1 for the kitchen”, with submenus, a back key, dial-an-extension and a no-key fallback) and **schedules** (open hours vs. after hours, with one-tap *Force open / Force closed* for holidays or night mode). Pinch or drag on phones; a list view is one tap away. See [docs/CALLFLOW.md](docs/CALLFLOW.md). |
 | **Feature codes** | Built-ins (`*97` my voicemail, `*98` any voicemail, `*62` wake-up, `*43` echo test, `*8` pickup, `*76` DND toggle) — renumber or disable them — plus your own codes, e.g. `*200` → AI agent, `*300` → Home Assistant. Collisions with extensions are rejected. |
 | **Media** | Drag-and-drop upload (MP3, WAV, OGG/Opus, FLAC, M4A, WebM) or record in the browser. Converted to 8 kHz and 16 kHz WAV by ffmpeg. Hold-music **playlists with shuffle** or fixed order. |
 | **Voice studio (text-to-speech)** | Type a prompt, pick a voice, hear it in about a second, save it. Every sound picker (wake-up characters, menus, prompts) has a **✦ Write** button, and saved prompts can be rewritten in place without breaking anything that uses them. Runs locally on **Piper** (Home Assistant add-on, Wyoming protocol); optional **OpenAI** voices (follow style directions such as “a cheerful pirate”) and **ElevenLabs** voices (including clones). Characters can have their own default voice and style. |
@@ -93,7 +94,8 @@ and upload your hold music.
 1. **Settings** → check the PBX address (the server’s LAN IP).
 2. **Trunks** → **+ Telnyx**: enter your Telnyx SIP connection username/password, tick Register.
    Add your **AI agent** and **Home Assistant** if you use them.
-3. **Routes** → add an outbound route (the US/Canada patterns are pre-filled) and an inbound route for your number.
+3. **Routes** → add an outbound route (the US/Canada patterns are pre-filled).
+   **Call flow** → **+** → *Phone number* for your number, then send it to a schedule or call menu.
 4. **Phones & discovery** → scan your subnet (e.g. `192.168.1.0/24`) → **Adopt** each phone with “Create a new extension”.
    Put the provisioning URL into the phones (or DHCP option 66).
 5. **Key layouts** → make one (try “+ BLF for every extension”), then select your phones → **Key layout…** → **Re-sync now**.

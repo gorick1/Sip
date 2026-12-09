@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gorick1/Sip/internal/store"
 )
@@ -42,6 +43,26 @@ func Sample() *store.State {
 		store.FeatureCode{ID: store.NewID(), Code: "*300", Name: "Home Assistant", Action: "dest", Enabled: true, Dest: &store.Dest{Type: "trunk", Target: ha.ID, Number: "100"}},
 		store.FeatureCode{ID: store.NewID(), Code: "*301", Name: "Jingle", Action: "dest", Enabled: true, Dest: &store.Dest{Type: "playback", Target: m.ID}},
 	)
+	// Call flow: main number -> office-hours schedule -> main menu, whose
+	// key 2 opens a submenu with a "back" key.
+	sub := store.IVR{ID: store.NewID(), Name: "Assistants", Timeout: 5, Repeats: 2}
+	mainMenu := store.IVR{ID: store.NewID(), Name: "Main menu", Number: "700", Greeting: m.ID, Timeout: 5, Repeats: 3, DirectDial: true,
+		Options: []store.IVROption{
+			{Digit: "1", Label: "Kitchen", Dest: store.Dest{Type: "extension", Target: e1.ID}},
+			{Digit: "2", Label: "Assistants", Dest: store.Dest{Type: "ivr", Target: sub.ID}},
+			{Digit: "0", Label: "Everyone", Dest: store.Dest{Type: "ringgroup", Target: rg.ID}},
+		},
+		Fallback: &store.Dest{Type: "voicemail", Target: e1.ID}}
+	sub.Options = []store.IVROption{
+		{Digit: "1", Label: "AI concierge", Dest: store.Dest{Type: "trunk", Target: ai.ID, Number: "100"}},
+		{Digit: "*", Label: "Back", Dest: store.Dest{Type: "ivr", Target: mainMenu.ID}},
+	}
+	st.IVRs = []store.IVR{mainMenu, sub}
+	hours := store.TimeRule{ID: store.NewID(), Name: "Office hours",
+		Ranges: []store.TimeRange{{Days: []string{"mon", "tue", "wed", "thu", "fri"}, Start: "09:00", End: "17:00"}, {Days: []string{"sat"}, Start: "10:00", End: "12:00"}},
+		Open:   store.Dest{Type: "ivr", Target: mainMenu.ID}, Closed: store.Dest{Type: "voicemail", Target: e1.ID}}
+	st.TimeRules = []store.TimeRule{hours}
+	st.InboundRoutes[0].Dest = store.Dest{Type: "timerule", Target: hours.ID}
 	return st
 }
 
@@ -54,7 +75,9 @@ func TestRenderSample(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"[100]", "type=registration", "PJSIP_HEADER(add,X-Agent-Id)=concierge-1", "sort=random", "100 => 4321,Kitchen"} {
+	for _, want := range []string{"[100]", "type=registration", "PJSIP_HEADER(add,X-Agent-Id)=concierge-1", "sort=random", "100 => 4321,Kitchen",
+		"GotoIfTime(09:00-17:00,mon&tue&wed&thu&fri,*,*?open)", "exten => 700,1,Goto(sipdeck-ivr-", "include => sipdeck-local",
+		"exten => *,1,NoOp(Menu key)", "Background(/var/lib/asterisk/sounds/sipdeck/", "WaitExten(5)", "IVR_TRIES} < 3]?again"} {
 		found := false
 		for _, c := range files {
 			if strings.Contains(c, want) {
@@ -107,6 +130,19 @@ func TestValidationRejectsInjection(t *testing.T) {
 		func(s *store.State) {
 			s.InboundRoutes[0].Dest = store.Dest{Type: "extension", Target: "0000000000000000"}
 		},
+		func(s *store.State) { s.IVRs[0].Options[0].Digit = "12" },
+		func(s *store.State) { s.IVRs[0].Options[1].Digit = "1" }, // duplicate key
+		func(s *store.State) { s.IVRs[0].Options[0].Label = "a)b,c" },
+		func(s *store.State) { s.IVRs[0].Number = "600" },              // ring group's number
+		func(s *store.State) { s.IVRs[1].Options[1].Dest.Target = "" }, // dangling
+		func(s *store.State) { s.IVRs[0].Options[0].Dest = store.Dest{Type: "wakeup"} },
+		func(s *store.State) { s.IVRs[0].Timeout = 0 },
+		func(s *store.State) { s.TimeRules[0].Ranges[0].Days = []string{"mon,1,System(id)"} },
+		func(s *store.State) { s.TimeRules[0].Ranges[0].Start = "18:00" }, // after end
+		func(s *store.State) { s.TimeRules[0].Override = "maybe" },
+		func(s *store.State) { // schedule loop
+			s.TimeRules[0].Closed = store.Dest{Type: "timerule", Target: s.TimeRules[0].ID}
+		},
 	}
 	for i, mut := range cases {
 		st := Sample()
@@ -114,5 +150,38 @@ func TestValidationRejectsInjection(t *testing.T) {
 		if err := st.Validate(); err == nil {
 			t.Errorf("case %d: invalid state accepted", i)
 		}
+	}
+}
+
+func TestTimeRuleOpenAt(t *testing.T) {
+	r := Sample().TimeRules[0]
+	at := func(s string) time.Time { tm, _ := time.ParseInLocation("2006-01-02 15:04", s, time.Local); return tm }
+	for when, want := range map[string]bool{
+		"2026-12-07 09:00": true,  // Monday
+		"2026-12-07 17:00": true,  // end minute included
+		"2026-12-07 17:01": false, //
+		"2026-12-12 11:00": true,  // Saturday morning
+		"2026-12-13 11:00": false, // Sunday
+	} {
+		if got := r.OpenAt(at(when)); got != want {
+			t.Errorf("%s: open=%v, want %v", when, got, want)
+		}
+	}
+	r.Override = "closed"
+	if r.OpenAt(at("2026-12-07 10:00")) {
+		t.Error("override closed ignored")
+	}
+}
+
+func TestMenuOverrideRendersFixedBranch(t *testing.T) {
+	st := Sample()
+	st.TimeRules[0].Override = "closed"
+	files, err := Render(st, Paths{SoundsDir: "/s", AGIAddr: "127.0.0.1:4573"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ext := files["sipdeck_extensions.conf"]
+	if strings.Contains(ext, "GotoIfTime") || !strings.Contains(ext, "same => n,Goto(closed)") {
+		t.Error("override did not force the closed branch")
 	}
 }

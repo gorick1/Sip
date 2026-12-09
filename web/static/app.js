@@ -1,13 +1,14 @@
 import { h, clear, api, setCSRF, toast, attempt, modal, confirmBox, fmtTime, fmtSecs, pill, field, form, table, icon, tile, busy, onReauth } from './ui.js';
 import { accountsPage, reauthSheet, inviteScreen, installHint, installCard, isStandalone, initial } from './accounts.js';
 import { ttsSheet, voicePage, voicePicker, playButton, voiceLabel } from './voice.js';
+import { flowPage } from './flow.js';
 
 const app = document.getElementById('app');
 let session = null;
 let status = null;
 
 // ---------------- lookups shared by forms ----------------
-const L = { extensions: [], trunks: [], media: [], moh: [], ringgroups: [], keyprofiles: [], settingprofiles: [], characters: [], menus: [] };
+const L = { extensions: [], trunks: [], media: [], moh: [], ringgroups: [], keyprofiles: [], settingprofiles: [], characters: [], menus: [], ivrs: [], timerules: [] };
 async function lookups(...names) {
   await Promise.all(names.map(async (n) => { L[n] = (await api('GET', '/' + n)) || []; }));
 }
@@ -28,6 +29,7 @@ const NAV = [
   ['', 'Key layouts', 'keyprofiles', 'keys', 'indigo'],
   ['', 'Phone settings', 'settingprofiles', 'sliders', 'gray'],
   ['Calls', null],
+  ['', 'Call flow', 'flow', 'tree', 'indigo'],
   ['', 'Ring groups', 'ringgroups', 'users', 'orange'],
   ['', 'Trunks', 'trunks', 'cloud', 'teal'],
   ['', 'Routes', 'routes', 'route', 'purple'],
@@ -68,7 +70,7 @@ function shell() {
         applyBtn,
         h('a', { class: 'user-chip', href: '#/accounts', title: 'Your account' }, h('span', { class: 'avatar' }, initial(session.username)), h('span', { class: 'name' }, session.username)),
         h('button', { class: 'btn icon plain logout-btn', title: 'Log out', 'aria-label': 'Log out', onclick: logout }, icon('logout'))),
-      content)), tabbar, installHint());
+      content)), tabbar, ...[installHint()].filter(Boolean));
 }
 let tabbar;
 
@@ -238,9 +240,9 @@ function crudPage({ title, lede, path, cols, fields, defaults = {}, empty, needs
 function destField(label, key, opts = {}) {
   return { key, label, type: 'custom', render: (v) => {
     v = v || { type: opts.allowNone ? '' : 'extension', target: '', number: '' };
-    const types = [['extension', 'Ring an extension'], ['ringgroup', 'Ring group'], ['voicemail', 'Voicemail box'], ['trunk', 'Trunk / AI agent / Home Assistant'],
+    const types = [['extension', 'Ring an extension'], ['ringgroup', 'Ring group'], ['ivr', 'Call menu'], ['timerule', 'Schedule (open hours)'], ['voicemail', 'Voicemail box'], ['trunk', 'Trunk / AI agent / Home Assistant'],
       ['playback', 'Play a recording'], ['moh', 'Hold music'], ['hangup', 'Hang up']];
-    if (opts.wakeup) types.splice(6, 0, ['wakeup', 'Wake-up call menu']);
+    if (opts.wakeup) types.splice(8, 0, ['wakeup', 'Wake-up call menu']);
     const typeSel = h('select', {}, opts.allowNone ? h('option', { value: '' }, 'None') : null, types.map(([a, b]) => h('option', { value: a }, b)));
     typeSel.value = v.type || '';
     const tgt = h('select');
@@ -248,7 +250,8 @@ function destField(label, key, opts = {}) {
     const draw = () => {
       const t = typeSel.value;
       const o = { extension: extOpts(), voicemail: L.extensions.filter((e) => e.voicemail).map((e) => [e.id, `${e.number} · ${e.name}`]),
-        ringgroup: L.ringgroups.map((g) => [g.id, `${g.number} · ${g.name}`]), trunk: trunkOpts(), playback: mediaOpts('*')(), moh: mohOpts() }[t];
+        ringgroup: L.ringgroups.map((g) => [g.id, `${g.number} · ${g.name}`]), trunk: trunkOpts(), playback: mediaOpts('*')(), moh: mohOpts(),
+        ivr: L.ivrs.map((m) => [m.id, m.name]), timerule: L.timerules.map((r) => [r.id, r.name]) }[t];
       clear(tgt);
       tgt.hidden = !o;
       if (o) o.forEach(([a, b]) => tgt.append(h('option', { value: a }, b)));
@@ -413,7 +416,7 @@ PAGES.extensions = crudPage({
 });
 
 PAGES.ringgroups = crudPage({
-  title: 'Ring groups', path: 'ringgroups', needs: ['extensions', 'trunks', 'media', 'moh', 'ringgroups'], editTitle: 'ring group',
+  title: 'Ring groups', path: 'ringgroups', needs: ['extensions', 'trunks', 'media', 'moh', 'ringgroups', 'ivrs', 'timerules'], editTitle: 'ring group',
   lede: 'Ring several phones at once from one number — e.g. “600 rings the whole house”.',
   defaults: () => ({ ring_seconds: 25, members: [] }),
   cols: [{ label: 'Number', get: (g) => h('b', {}, g.number) }, { label: 'Name', get: (g) => g.name },
@@ -485,7 +488,7 @@ PAGES.trunks = async (c) => {
 };
 
 PAGES.routes = async (c) => {
-  await lookups('extensions', 'trunks', 'ringgroups', 'media', 'moh');
+  await lookups('extensions', 'trunks', 'ringgroups', 'media', 'moh', 'ivrs', 'timerules');
   const tab = sessionStorage.getItem('routesTab') || 'outbound';
   c.append(h('div', { class: 'tabs' }, [['outbound', 'Outbound'], ['inbound', 'Inbound']].map(([k, l]) =>
     h('button', { class: k === tab ? 'active' : '', onclick: () => { sessionStorage.setItem('routesTab', k); route(); } }, l))));
@@ -514,12 +517,13 @@ function destLabel(d) {
   if (!d) return '—';
   const n = { extension: () => extName(d.target), voicemail: () => 'Voicemail ' + extName(d.target), ringgroup: () => 'Ring group ' + (L.ringgroups.find((g) => g.id === d.target)?.name || ''),
     trunk: () => `${L.trunks.find((t) => t.id === d.target)?.name || 'Trunk'} → ${d.number}`, playback: () => 'Play ' + (L.media.find((m) => m.id === d.target)?.name || ''),
-    moh: () => 'Hold music ' + (L.moh.find((m) => m.id === d.target)?.name || ''), wakeup: () => 'Wake-up menu', hangup: () => 'Hang up' }[d.type];
+    moh: () => 'Hold music ' + (L.moh.find((m) => m.id === d.target)?.name || ''), wakeup: () => 'Wake-up menu', hangup: () => 'Hang up',
+    ivr: () => 'Menu ' + (L.ivrs.find((m) => m.id === d.target)?.name || ''), timerule: () => 'Schedule ' + (L.timerules.find((r) => r.id === d.target)?.name || '') }[d.type];
   return n ? n() : d.type;
 }
 
 PAGES.featurecodes = async (c) => {
-  await lookups('extensions', 'trunks', 'ringgroups', 'media', 'moh');
+  await lookups('extensions', 'trunks', 'ringgroups', 'media', 'moh', 'ivrs', 'timerules');
   return crudPage({ title: 'Feature codes', path: 'featurecodes', needs: [], editTitle: 'feature code',
     lede: 'Star codes anyone can dial. Change the built-ins, or add your own — e.g. *200 to talk to your AI agent or *300 for Home Assistant.',
     defaults: { code: '*', enabled: true, dest: { type: 'trunk' } },
@@ -848,6 +852,8 @@ PAGES.wakeup = async (c) => {
 };
 
 PAGES.voice = (c) => voicePage(c, { header });
+
+PAGES.flow = async (c) => { await lookups('media'); return flowPage(c, { header, route, mediaSelect }); };
 
 PAGES.settings = async (c) => {
   const s = await api('GET', '/settings');

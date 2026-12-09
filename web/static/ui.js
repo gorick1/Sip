@@ -64,6 +64,15 @@ export const ICONS = {
   more: [C(5, 12, 1.2), C(12, 12, 1.2), C(19, 12, 1.2)],
   link: [P('M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7'), P('M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7')],
   lock: [R(4, 11, 16, 10, 2), P('M8 11V7a4 4 0 0 1 8 0v4')],
+  tree: [R(9, 2, 6, 5, 1), R(2, 17, 6, 5, 1), R(16, 17, 6, 5, 1), P('M12 7v5M5 17v-2.5a2.5 2.5 0 0 1 2.5-2.5h9a2.5 2.5 0 0 1 2.5 2.5V17')],
+  clock: [C(12, 12, 9), P('M12 7v5l3 2')],
+  hangup: [P('M3.7 14.6c-.6-.6-.6-1.6 0-2.2C6.3 9.8 9 8.5 12 8.5s5.7 1.3 8.3 3.9c.6.6.6 1.6 0 2.2l-1.6 1.6a1.5 1.5 0 0 1-2 .1l-1.9-1.5a1.5 1.5 0 0 1-.5-1.4l.3-1.5a9 9 0 0 0-5.2 0l.3 1.5a1.5 1.5 0 0 1-.5 1.4l-1.9 1.5a1.5 1.5 0 0 1-2-.1z')],
+  back: [P('M9 14 4 9l5-5'), P('M4 9h10.5a5.5 5.5 0 0 1 0 11H11')],
+  list: [P('M8 6h13M8 12h13M8 18h13'), C(3.5, 6, 1), C(3.5, 12, 1), C(3.5, 18, 1)],
+  target: [C(12, 12, 7), C(12, 12, 2.5), P('M12 2v3M12 19v3M2 12h3M19 12h3')],
+  minus: [P('M5 12h14')],
+  'chevron-down': [P('M6 9l6 6 6-6')],
+  'chevron-up': [P('M6 15l6-6 6 6')],
 };
 
 export function icon(name, cls = '') {
@@ -159,7 +168,7 @@ export function modal(title, body, { onSave, saveLabel = 'Save', wide = false, i
 }
 
 export function confirmBox(msg, label = 'Delete') {
-  return modal('Are you sure?', h('p', {}, msg), { saveLabel: label });
+  return modal('Are you sure?', h('p', {}, msg), { saveLabel: label, onSave: async () => true });
 }
 
 // ---- formatting ----

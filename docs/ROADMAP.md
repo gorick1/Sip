@@ -4,16 +4,17 @@ What exists today is in the README. These are ideas for what to build next,
 grouped by how much they'd help a home / small-office setup. Nothing here is
 committed; pick what you want.
 
+Done: call menus with submenus, schedules with force open/closed, and the
+Call flow map (see [CALLFLOW.md](CALLFLOW.md)).
+
 ## Strong candidates
 
 | Feature | Why | Size |
 |---|---|---|
 | **Call history (CDR) + live calls** | See who called, when, how long, which trunk; hang up or transfer a live call from the browser. Asterisk already writes CDRs (CSV or SQLite). | M |
-| **Time conditions / night mode** | “After 10 pm, send the main number to voicemail” or a one-tap Do-Not-Disturb-the-house toggle (also exposed to Home Assistant). | S |
-| **Auto-attendant (IVR)** | The wake-up menu builder generalised: “Press 1 for the kitchen, 2 for the office, 9 for the AI assistant”, with prompts written in Voice studio. | M |
 | **Spam / anonymous call blocking** | Block lists, “reject withheld numbers”, and a short challenge (“press 5 to be connected”) for unknown callers on the Telnyx line. | S |
 | **Backups & restore** | One-click download of `state.json` + sounds + voicemail as an encrypted archive; nightly copy to a share or the HA box. | S |
-| **Home Assistant integration (two-way)** | HA service calls to start a wake-up, page a phone, toggle DND/night mode; SipDeck sensors for missed calls and new voicemail (beyond today’s webhook). | M |
+| **Home Assistant integration (two-way)** | HA service calls to start a wake-up, page a phone, force a schedule open/closed (night mode); SipDeck sensors for missed calls and new voicemail (beyond today’s webhook). | M |
 
 ## Useful extras
 

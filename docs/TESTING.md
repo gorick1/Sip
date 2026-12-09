@@ -25,6 +25,8 @@ carrier and AI agent), real RTP, Piper and Whisper over Wyoming.
 | `test/security/sec.py` (48 checks: auth, CSRF, CSP, headers, lockout, IDOR, path traversal, upload validation, dialplan injection, TLS versions, file permissions) | 48/48 |
 | Accounts (Go tests): invites, single-use links, confirm-it's-you gate, session revoke, self-removal guard | pass |
 | Accounts in Chromium: setup, invite → password on an iPhone-sized screen, single-use link, sign out/in | pass |
+| Call menus & schedules in real Asterisk (Local channels sending DTMF): number → schedule → menu → key 1 rings the phone; submenu → `*` back → `0` ring group; wrong key replays; silence → fallback; direct-dial `101`; schedule follows the real clock and the `mon&tue` day syntax; Force closed renders a fixed branch | pass |
+| Call flow map in Chromium (`test/e2e/callflow.js`): search, add a key that builds a new submenu, change a schedule branch, force open, rename/remove keys, collapse dots, drag/zoom, add a catch-all number, list view, apply, iPhone layout | pass |
 | Phone layout & Home Screen app: tab bar, no sideways scrolling, manifest, service worker | pass |
 | `govulncheck ./...` | no vulnerabilities |
 | fail2ban filter vs. attack logs | matches |
@@ -60,6 +62,9 @@ SIPDECK_PASS='your admin password' python3 test/security/sec.py
 
 # Accounts / invites / phone layout in a real browser (fresh test install)
 SIPDECK_URL=https://127.0.0.1:8443 SIPDECK_SETUP_TOKEN_FILE=/var/lib/sipdeck/setup-token node test/e2e/accounts.js
+
+# Call flow map (another fresh test install: it adds sample menus)
+SIPDECK_URL=https://127.0.0.1:8443 SIPDECK_SETUP_TOKEN_FILE=/var/lib/sipdeck/setup-token node test/e2e/callflow.js
 
 # SIP scenarios (sipp): see comments at the top of each file in test/sip/
 sipp -sf test/sip/reg.xml -s 100 -au 100 -ap SECRET 127.0.0.1 -m 1

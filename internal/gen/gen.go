@@ -92,6 +92,8 @@ type renderer struct {
 	rgs    map[string]*store.RingGroup
 	media  map[string]*store.Media
 	mohs   map[string]*store.MOHClass
+	ivrs   map[string]*store.IVR
+	trs    map[string]*store.TimeRule
 }
 
 func (r *renderer) index() {
@@ -110,6 +112,14 @@ func (r *renderer) index() {
 	r.media = map[string]*store.Media{}
 	for i := range r.st.Media {
 		r.media[r.st.Media[i].ID] = &r.st.Media[i]
+	}
+	r.ivrs = map[string]*store.IVR{}
+	for i := range r.st.IVRs {
+		r.ivrs[r.st.IVRs[i].ID] = &r.st.IVRs[i]
+	}
+	r.trs = map[string]*store.TimeRule{}
+	for i := range r.st.TimeRules {
+		r.trs[r.st.TimeRules[i].ID] = &r.st.TimeRules[i]
 	}
 	r.mohs = map[string]*store.MOHClass{}
 	for i := range r.st.MOHClasses {
@@ -315,7 +325,14 @@ exten => s,1,NoOp(SipDeck dial ${ARG1})
 	for _, g := range r.st.RingGroups {
 		fmt.Fprintf(&b, "exten => %s,1,Goto(sipdeck-rg-%s,s,1)\n", strict(g.Number), strict(g.ID))
 	}
+	for _, m := range r.st.IVRs {
+		if m.Number != "" {
+			fmt.Fprintf(&b, "exten => %s,1,Goto(sipdeck-ivr-%s,s,1)\n", strict(m.Number), strict(m.ID))
+		}
+	}
 	b.WriteString("\n")
+	r.ivrContexts(&b, agi)
+	r.timeContexts(&b, agi)
 	for _, g := range r.st.RingGroups {
 		var targets []string
 		for _, m := range g.Members {
@@ -549,8 +566,119 @@ func (r *renderer) dest(d store.Dest, agi string) []string {
 		return []string{"Answer()", "AGI(" + agi + "/wakeup,${SIPDECK_EXT})"}
 	case "hangup":
 		return []string{"Hangup()"}
+	case "ivr":
+		if r.ivrs[d.Target] == nil {
+			return []string{"Congestion(5)"}
+		}
+		return []string{fmt.Sprintf("Goto(sipdeck-ivr-%s,s,1)", strict(d.Target))}
+	case "timerule":
+		if r.trs[d.Target] == nil {
+			return []string{"Congestion(5)"}
+		}
+		return []string{fmt.Sprintf("Goto(sipdeck-tr-%s,s,1)", strict(d.Target))}
 	}
 	return []string{"Congestion(5)"}
+}
+
+// maxHops caps how many menus and schedules one call can pass through, so a
+// menu that falls back to itself can't keep a silent call up forever.
+const maxHops = 40
+
+var hopGuard = " same => n,Set(SIPDECK_HOPS=$[0${SIPDECK_HOPS} + 1])\n" +
+	fmt.Sprintf(" same => n,GotoIf($[${SIPDECK_HOPS} > %d]?bye)\n", maxHops)
+
+// writeLines writes dest lines; the first one gets an optional label.
+func writeLines(b *strings.Builder, label string, lines []string) {
+	for i, l := range lines {
+		if i == 0 && label != "" {
+			fmt.Fprintf(b, " same => n(%s),%s\n", label, l)
+		} else {
+			fmt.Fprintf(b, " same => n,%s\n", l)
+		}
+	}
+}
+
+// ivrContexts renders call menus. Each menu answers, plays its greeting
+// (interruptible by a key), waits, and after Repeats tries goes to its
+// fallback. "i" = a key with no option, "t" = no key pressed.
+func (r *renderer) ivrContexts(b *strings.Builder, agi string) {
+	for _, m := range r.st.IVRs {
+		fmt.Fprintf(b, "[sipdeck-ivr-%s]\n; menu %s\n", strict(m.ID), v(m.Name))
+		if m.DirectDial {
+			b.WriteString("include => sipdeck-local\n")
+		}
+		b.WriteString("exten => s,1,NoOp(SipDeck menu)\n")
+		b.WriteString(hopGuard)
+		b.WriteString(" same => n,Answer()\n same => n,Wait(0.5)\n same => n,Set(IVR_TRIES=0)\n")
+		b.WriteString(" same => n(again),Set(IVR_TRIES=$[${IVR_TRIES} + 1])\n same => n,Set(TIMEOUT(digit)=3)\n")
+		if m.Greeting != "" && r.media[m.Greeting] != nil {
+			fmt.Fprintf(b, " same => n,Background(%s)\n", MediaPath(r.p.SoundsDir, m.Greeting))
+		}
+		fmt.Fprintf(b, " same => n,WaitExten(%d)\n", m.Timeout)
+		fmt.Fprintf(b, " same => n(next),GotoIf($[${IVR_TRIES} < %d]?again)\n", m.Repeats)
+		if m.Fallback != nil {
+			writeLines(b, "", r.dest(*m.Fallback, agi))
+		}
+		b.WriteString(" same => n,Hangup()\n same => n(bye),Hangup()\n")
+		for _, o := range m.Options {
+			if o.Label != "" {
+				fmt.Fprintf(b, "; %s\n", v(o.Label))
+			}
+			fmt.Fprintf(b, "exten => %s,1,NoOp(Menu key)\n", strict(o.Digit))
+			writeLines(b, "", r.dest(o.Dest, agi))
+			b.WriteString(" same => n,Hangup()\n")
+		}
+		b.WriteString("exten => i,1,Playback(pbx-invalid)\n same => n,Goto(s,next)\n")
+		b.WriteString("exten => t,1,Goto(s,next)\n\n")
+	}
+}
+
+// asteriskDays turns ["mon","tue"] into "mon&tue" for GotoIfTime.
+func asteriskDays(days []string) string {
+	out := make([]string, 0, len(days))
+	for _, d := range days {
+		if !dayRe.MatchString(d) {
+			panic(renderErr{fmt.Sprintf("unsafe day %q", d)})
+		}
+		out = append(out, d)
+	}
+	return strings.Join(out, "&")
+}
+
+var dayRe = regexp.MustCompile(`^(mon|tue|wed|thu|fri|sat|sun)$`)
+
+var hhmmRe = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
+
+func hhmm(s string) string {
+	if !hhmmRe.MatchString(s) {
+		panic(renderErr{fmt.Sprintf("unsafe time %q", s)})
+	}
+	return s
+}
+
+// timeContexts renders schedules: GotoIfTime per range (server local time),
+// or a fixed branch while an override is set.
+func (r *renderer) timeContexts(b *strings.Builder, agi string) {
+	for _, t := range r.st.TimeRules {
+		fmt.Fprintf(b, "[sipdeck-tr-%s]\n; schedule %s\n", strict(t.ID), v(t.Name))
+		b.WriteString("exten => s,1,NoOp(SipDeck schedule)\n")
+		b.WriteString(hopGuard)
+		switch t.Override {
+		case "open":
+			b.WriteString(" same => n,Goto(open)\n")
+		case "closed":
+			b.WriteString(" same => n,Goto(closed)\n")
+		default:
+			for _, rg := range t.Ranges {
+				fmt.Fprintf(b, " same => n,GotoIfTime(%s-%s,%s,*,*?open)\n", hhmm(rg.Start), hhmm(rg.End), asteriskDays(rg.Days))
+			}
+			b.WriteString(" same => n,Goto(closed)\n")
+		}
+		writeLines(b, "open", r.dest(t.Open, agi))
+		b.WriteString(" same => n,Hangup()\n")
+		writeLines(b, "closed", r.dest(t.Closed, agi))
+		b.WriteString(" same => n,Hangup()\n same => n(bye),Hangup()\n\n")
+	}
 }
 
 // ---------------- voicemail ----------------

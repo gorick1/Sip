@@ -162,6 +162,34 @@ func (s *Server) routes() {
 	})
 	crud[store.OutboundRoute](s, "outbound", func(st *store.State) *[]store.OutboundRoute { return &st.OutboundRoutes }, crudOpts[store.OutboundRoute]{dirty: true})
 	crud[store.InboundRoute](s, "inbound", func(st *store.State) *[]store.InboundRoute { return &st.InboundRoutes }, crudOpts[store.InboundRoute]{dirty: true})
+	crud[store.IVR](s, "ivrs", func(st *store.State) *[]store.IVR { return &st.IVRs }, crudOpts[store.IVR]{
+		dirty: true,
+		prepare: func(st *store.State, m *store.IVR, old *store.IVR) error {
+			if m.Timeout == 0 {
+				m.Timeout = 5
+			}
+			if m.Repeats == 0 {
+				m.Repeats = 2
+			}
+			if m.Fallback != nil && m.Fallback.Type == "" {
+				m.Fallback = nil
+			}
+			if m.Options == nil {
+				m.Options = []store.IVROption{}
+			}
+			return nil
+		},
+	})
+	crud[store.TimeRule](s, "timerules", func(st *store.State) *[]store.TimeRule { return &st.TimeRules }, crudOpts[store.TimeRule]{
+		dirty: true,
+		prepare: func(st *store.State, t *store.TimeRule, old *store.TimeRule) error {
+			if t.Ranges == nil {
+				t.Ranges = []store.TimeRange{}
+			}
+			return nil
+		},
+	})
+	s.mux.HandleFunc("GET /api/flow", a(s.handleFlow))
 	crud[store.FeatureCode](s, "featurecodes", func(st *store.State) *[]store.FeatureCode { return &st.FeatureCodes }, crudOpts[store.FeatureCode]{
 		dirty: true,
 		prepare: func(st *store.State, f *store.FeatureCode, old *store.FeatureCode) error {
@@ -1098,4 +1126,79 @@ func (s *Server) handleWakeupDelete(w http.ResponseWriter, r *http.Request, _ *a
 		return
 	}
 	jsonOut(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// handleFlow returns everything the call-flow map needs in one request:
+// where each number goes, every menu and schedule, and the names of the
+// things they point at. Secrets are never included.
+func (s *Server) handleFlow(w http.ResponseWriter, r *http.Request, _ *auth.Session) {
+	type named struct {
+		ID     string `json:"id"`
+		Name   string `json:"name"`
+		Number string `json:"number,omitempty"`
+		Extra  bool   `json:"extra,omitempty"` // voicemail for extensions, enabled for trunks
+	}
+	type ringGroup struct {
+		named
+		Members     []string    `json:"members"`
+		RingSeconds int         `json:"ring_seconds"`
+		Failover    *store.Dest `json:"failover,omitempty"`
+	}
+	type feature struct {
+		ID   string     `json:"id"`
+		Code string     `json:"code"`
+		Name string     `json:"name"`
+		Dest store.Dest `json:"dest"`
+	}
+	out := map[string]any{}
+	now := time.Now()
+	s.Store.Read(func(st *store.State) {
+		var exts, trunks, media, moh []named
+		for _, e := range st.Extensions {
+			exts = append(exts, named{e.ID, e.Name, e.Number, e.Voicemail})
+		}
+		for _, t := range st.Trunks {
+			trunks = append(trunks, named{t.ID, t.Name, "", t.Enabled})
+		}
+		for _, m := range st.Media {
+			media = append(media, named{ID: m.ID, Name: m.Name})
+		}
+		for _, m := range st.MOHClasses {
+			moh = append(moh, named{ID: m.ID, Name: m.Name})
+		}
+		var rgs []ringGroup
+		for _, g := range st.RingGroups {
+			rgs = append(rgs, ringGroup{named{g.ID, g.Name, g.Number, false}, g.Members, g.RingSeconds, g.Failover})
+		}
+		var feats []feature
+		for _, f := range st.FeatureCodes {
+			if f.Enabled && f.Action == "dest" && f.Dest != nil {
+				feats = append(feats, feature{f.ID, f.Code, f.Name, *f.Dest})
+			}
+		}
+		open := map[string]bool{}
+		for i := range st.TimeRules {
+			open[st.TimeRules[i].ID] = st.TimeRules[i].OpenAt(now)
+		}
+		out["inbound"] = orEmpty(st.InboundRoutes)
+		out["ivrs"] = orEmpty(st.IVRs)
+		out["timerules"] = orEmpty(st.TimeRules)
+		out["ringgroups"] = orEmpty(rgs)
+		out["extensions"] = orEmpty(exts)
+		out["trunks"] = orEmpty(trunks)
+		out["media"] = orEmpty(media)
+		out["moh"] = orEmpty(moh)
+		out["features"] = orEmpty(feats)
+		out["open_now"] = open
+		out["server_time"] = now.Format("Mon 15:04")
+		out["ring_seconds"] = st.Settings.RingSeconds
+	})
+	jsonOut(w, http.StatusOK, out)
+}
+
+func orEmpty[T any](l []T) []T {
+	if l == nil {
+		return []T{}
+	}
+	return l
 }
