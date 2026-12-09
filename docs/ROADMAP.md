@@ -13,7 +13,8 @@ on the phones with two-way talk, door unlock, the visitor's picture on colour sc
 video on Yealink T58/VP59, and a visit log with live transcripts
 ([DOORBELL.md](DOORBELL.md)); call history and live calls with transfer and hang-up
 ([CALLS.md](CALLS.md)); configuration history with roll-back, and encrypted nightly backups
-with restore ([BACKUPS.md](BACKUPS.md)).
+with restore ([BACKUPS.md](BACKUPS.md)); voicemail to e-mail with transcript and recording
+([EMAIL.md](EMAIL.md)).
 
 ## Strong candidates
 
@@ -29,7 +30,6 @@ with restore ([BACKUPS.md](BACKUPS.md)).
 | **Conference bridge** | `*500` meet-me room with optional PIN (ConfBridge). | S |
 | **Call parking UI** | Show parked calls and which BLF key lights up. | S |
 | **SMS via Telnyx** | Send/receive texts on your number from the web UI or forward to e-mail/HA. | M |
-| **Voicemail to e-mail with transcript** | Already transcribed — add SMTP settings and attach audio + text. | S |
 | **AI receptionist hand-off** | Route unknown callers to your AI agent first with caller context headers; the agent can transfer back to an extension. | M |
 
 ## Hardening & operations

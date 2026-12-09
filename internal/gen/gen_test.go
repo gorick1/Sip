@@ -249,3 +249,21 @@ func TestMenuOverrideRendersFixedBranch(t *testing.T) {
 		t.Error("override did not force the closed branch")
 	}
 }
+
+// SipDeck e-mails voicemail itself: Asterisk must never get an address
+// (it would run sendmail, and a second copy could go out).
+func TestVoicemailHasNoEmail(t *testing.T) {
+	st := Sample()
+	st.Settings.VMFromEmail = "pbx@example.com"
+	files, err := Render(st, Paths{SoundsDir: "/s", AGIAddr: "127.0.0.1:4573", AudioAddr: "127.0.0.1:4574"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vm := files["sipdeck_voicemail.conf"]
+	if strings.Contains(vm, "@") || strings.Contains(vm, "serveremail") || strings.Contains(vm, "attach=yes") {
+		t.Fatalf("voicemail.conf has e-mail settings:\n%s", vm)
+	}
+	if !strings.Contains(vm, "=> 4321,") {
+		t.Fatalf("mailbox missing:\n%s", vm)
+	}
+}

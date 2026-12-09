@@ -260,6 +260,15 @@ func fillDefaults(st *State) {
 		st.Backup.Hour = 3
 		st.Backup.Voicemail = true
 	}
+	if st.Mail.Port == 0 {
+		st.Mail.Port = 587
+		st.Mail.Security = "starttls"
+		st.Mail.Attach = true
+		st.Mail.MaxAttachMB = 10
+		if st.Mail.From == "" {
+			st.Mail.From = s.VMFromEmail
+		}
+	}
 	sp := &st.Speech
 	if sp.PiperPort == 0 {
 		sp.PiperPort = 10200

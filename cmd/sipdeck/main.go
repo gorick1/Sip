@@ -33,6 +33,7 @@ import (
 	"github.com/gorick1/Sip/internal/discovery"
 	"github.com/gorick1/Sip/internal/gen"
 	"github.com/gorick1/Sip/internal/ha"
+	"github.com/gorick1/Sip/internal/mail"
 	"github.com/gorick1/Sip/internal/media"
 	"github.com/gorick1/Sip/internal/mobile"
 	"github.com/gorick1/Sip/internal/pbx"
@@ -214,8 +215,19 @@ func run(log *slog.Logger) error {
 				"duration": m.Duration, "transcript": m.Transcript, "time": m.Time.Format(time.RFC3339)}, log)
 		}}
 	go tr.Run(ctx)
+	vmMail := &voicemail.Mailer{Store: st, Spool: cfg.VoicemailDir, StateFile: filepath.Join(cfg.DataDir, "voicemail-mailed.json"),
+		Log: log, TZ: cfg.TimeZone, Transcript: tr.Transcript,
+		Transcribe: func() bool {
+			on := false
+			st.Read(func(s *store.State) { on = s.Speech.Transcribe && s.Speech.WhisperHost != "" })
+			return on
+		},
+		Send: func(ctx context.Context, c store.MailSettings, m mail.Message) error {
+			return (&mail.Sender{Settings: c, Hostname: host}).Send(ctx, m)
+		}}
+	go vmMail.Run(ctx)
 
-	webSrv := &web.Server{Cfg: cfg, Store: st, PBX: p, Media: conv, Wakeup: wk, Log: log, Static: webui.FS(), SetupToken: setupToken, Transcriber: tr, HA: haButtons, Pictures: pics, Mobile: appLinks, Door: doors, Calls: history,
+	webSrv := &web.Server{Cfg: cfg, Store: st, PBX: p, Media: conv, Wakeup: wk, Log: log, Static: webui.FS(), SetupToken: setupToken, Transcriber: tr, Mailer: vmMail, HA: haButtons, Pictures: pics, Mobile: appLinks, Door: doors, Calls: history,
 		Versions: &backup.Versions{Dir: filepath.Join(cfg.DataDir, "versions")}, Backups: backups,
 		OnRestore: func() { history.Load(); doors.Visits.Reload() }}
 	adminHTTP := &http.Server{

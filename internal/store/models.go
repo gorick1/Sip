@@ -38,6 +38,7 @@ type State struct {
 	Provisioning    Provisioning     `json:"provisioning"`
 	Speech          Speech           `json:"speech"`
 	Backup          BackupSettings   `json:"backup"`
+	Mail            MailSettings     `json:"mail"`
 	Dirty           bool             `json:"dirty"`
 	AppliedAt       *time.Time       `json:"applied_at,omitempty"`
 }
@@ -571,4 +572,19 @@ type BackupSettings struct {
 	Keep      int    `json:"keep"`      // backups kept in each folder, 1-60
 	CopyDir   string `json:"copy_dir"`  // optional second folder, e.g. a mounted share
 	Voicemail bool   `json:"voicemail"` // include voicemail messages
+}
+
+// MailSettings is the outgoing (SMTP) mail server SipDeck uses to e-mail
+// voicemail and alerts. SipDeck sends the mail itself: no local mail server
+// is needed.
+type MailSettings struct {
+	Enabled     bool   `json:"enabled"`
+	Host        string `json:"host"`
+	Port        int    `json:"port"`
+	Security    string `json:"security"` // starttls|tls|none
+	Username    string `json:"username"`
+	Password    string `json:"password,omitempty"`
+	From        string `json:"from"`
+	Attach      bool   `json:"attach"`        // attach the recording
+	MaxAttachMB int    `json:"max_attach_mb"` // bigger recordings are not attached
 }

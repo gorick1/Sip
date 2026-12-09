@@ -321,6 +321,34 @@ check(st==403, "restore upload needs the CSRF token -> %d"%st)
 st,_,_=req("POST","backups/restore/notatoken",{"accounts":True,"apply":False})
 check(st==404, "restore with a made-up token refused -> %d"%st)
 
+print("== 5h. outgoing e-mail")
+st,j,_=req("GET","mail")
+check(st==200 and isinstance(j,dict), "mail settings readable when signed in -> %d"%st)
+base=dict(j["settings"]) if st==200 else {}
+base.update(enabled=False,host="",username="",password="",from_="")
+base.pop("from_",None); base["from"]=""
+for k,v in [("host","smtp.example.com\r\nRCPT TO:<x@y.co>"),("host","a b"),("from","pbx@example.com\r\nBcc: x@y.co"),("from","Name <pbx@example.com>"),
+            ("username","u\r\nAUTH"),("password","p\r\nQUIT"),("security","ssl3"),("port",0),("port",70000),("max_attach_mb",500)]:
+    st,_,_=req("PUT","mail",dict(base,username="u",**{k:v}) if k=="password" else dict(base,**{k:v}))
+    check(st==422, "mail %s=%r refused -> %d"%(k,str(v)[:28],st))
+st,_,_=req("PUT","mail",dict(base,enabled=True))
+check(st==422, "e-mail can't be turned on without a server -> %d"%st)
+st,_,_=req("PUT","mail",dict(base,host="127.0.0.1",port=9,security="starttls",**{"from":"pbx@example.com"},username="u",password="sekret-pw-123"))
+check(st==200, "mail settings with a password saved -> %d"%st)
+st,j,_=req("GET","mail")
+check(st==200 and "sekret-pw-123" not in json.dumps(j), "mail password never returned")
+st,_,_=req("PUT","mail",dict(base),csrf_on=False)
+check(st==403, "changing mail settings needs the CSRF token -> %d"%st)
+st,_,_=req("POST","mail/test",{"to":"a@example.com"},csrf_on=False)
+check(st==403, "test e-mail needs the CSRF token -> %d"%st)
+for to in ["a@example.com\r\nRCPT TO:<b@example.com>","a@example.com, b@example.com","<a@example.com>",""]:
+    st,_,_=req("POST","mail/test",{"to":to})
+    check(st in (422,429), "test e-mail to %r refused -> %d"%(to[:24],st))
+st,_,_=req("POST","mail/test",{"to":"a@example.com","bcc":"b@example.com"})
+check(st==400, "test e-mail rejects unknown fields -> %d"%st)
+st,_,_=req("PUT","mail",dict(base))
+check(st==200, "mail settings reset -> %d"%st)
+
 print("== 6. request limits")
 st,_,_=req("POST","extensions",b'{"number":"1","name":"'+b"A"*(3<<20)+b'"}',raw=True)
 check(st in (400,413), "3 MB JSON body refused -> %d"%st)
@@ -330,7 +358,7 @@ st,_,_=req("POST","tts/preview",{"text":"a"*5000,"voice":"piper:en_US-lessac-hig
 check(st==422, "TTS text over 1500 chars refused -> %d"%st)
 
 print("== 7. stored XSS cannot execute (UI never uses innerHTML)")
-js="\n".join(l for f in ("app.js","ui.js","voice.js","flow.js","accounts.js","phonesettings.js","intercom.js","people.js","doors.js","calls.js","backups.js") for l in open(os.path.join(REPO,"web/static",f)).read().split("\n") if not l.strip().startswith("//"))
+js="\n".join(l for f in ("app.js","ui.js","voice.js","flow.js","accounts.js","phonesettings.js","intercom.js","people.js","doors.js","calls.js","backups.js","mail.js") for l in open(os.path.join(REPO,"web/static",f)).read().split("\n") if not l.strip().startswith("//"))
 check(not re.search(r"innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function", js), "no HTML-string sinks in the front-end")
 
 print("== 8. login brute force")

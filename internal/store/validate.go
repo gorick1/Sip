@@ -672,6 +672,15 @@ func (s *State) Validate() error {
 	if d := s.Backup.CopyDir; d != "" && (!strings.HasPrefix(d, "/") || len(d) > 200 || filepath.Clean(d) != d || strings.ContainsAny(d, "\x00\r\n")) {
 		v.add("backup copy folder must be a full path like /mnt/backups")
 	}
+	m := s.Mail
+	v.check(m.Host == "" || ValidHost(m.Host), "mail server name invalid")
+	v.check(m.Port >= 1 && m.Port <= 65535, "mail server port must be 1-65535")
+	v.check(m.Security == "starttls" || m.Security == "tls" || m.Security == "none", "mail security must be starttls, tls or none")
+	v.check(len(m.Username) <= 200 && !strings.ContainsAny(m.Username, "\x00\r\n"), "mail user name invalid")
+	v.check(len(m.Password) <= 200 && !strings.ContainsAny(m.Password, "\x00\r\n"), "mail password invalid")
+	v.check(m.From == "" || reEmail.MatchString(m.From), "mail sender is not a valid e-mail address")
+	v.check(m.MaxAttachMB >= 1 && m.MaxAttachMB <= 25, "largest attachment must be 1-25 MB")
+	v.check(!m.Enabled || (m.Host != "" && m.From != ""), "set the mail server and sender address to send e-mail")
 	return v.err()
 }
 

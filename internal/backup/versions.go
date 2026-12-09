@@ -58,6 +58,8 @@ func keepCurrent(dst, src *store.State) {
 	dst.ScreenList = src.ScreenList
 	dst.Media = src.Media
 	dst.Pictures = src.Pictures
+	dst.Backup = src.Backup
+	dst.Mail = src.Mail
 	dst.AppliedAt = src.AppliedAt
 	dst.Dirty = src.Dirty
 }

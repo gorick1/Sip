@@ -906,21 +906,17 @@ func (r *renderer) voicemail() string {
 	s := r.st.Settings
 	var b strings.Builder
 	b.WriteString(header)
-	b.WriteString("[general]\nformat=wav\nattach=yes\nmaxmsg=")
+	// SipDeck e-mails voicemail itself (internal/voicemail/email.go), so
+	// Asterisk is never given an address and never runs sendmail.
+	b.WriteString("[general]\nformat=wav\nattach=no\nmaxmsg=")
 	fmt.Fprintf(&b, "%d\nmaxsecs=%d\nminsecs=2\nmaxlogins=3\nreview=no\noperator=no\nsendvoicemail=no\n", s.VMMaxMessages, s.VMMaxSeconds)
-	b.WriteString("pbxskip=yes\nfromstring=SipDeck Voicemail\n")
-	if s.VMFromEmail != "" {
-		fmt.Fprintf(&b, "serveremail=%s\n", v(s.VMFromEmail))
-	}
-	b.WriteString("emailsubject=New voicemail from ${VM_CALLERID}\n")
-	b.WriteString("emailbody=You have a new ${VM_DUR} voicemail from ${VM_CALLERID} received ${VM_DATE}.\\n\n")
+	b.WriteString("pbxskip=yes\n")
 	b.WriteString("\n[zonemessages]\n\n[sipdeck]\n")
 	for _, e := range r.st.Extensions {
 		if !e.Voicemail {
 			continue
 		}
-		fmt.Fprintf(&b, "%s => %s,%s,%s,,attach=yes|delete=no\n", strict(e.Number), strict(e.VMPin),
-			vmName(e.Name), emailOrEmpty(e.Email))
+		fmt.Fprintf(&b, "%s => %s,%s,,,attach=no|delete=no\n", strict(e.Number), strict(e.VMPin), vmName(e.Name))
 	}
 	return b.String()
 }
@@ -940,18 +936,6 @@ func vmName(n string) string {
 		out = "User"
 	}
 	return strict(out)
-}
-
-var emailRe = regexp.MustCompile(`^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$`)
-
-func emailOrEmpty(e string) string {
-	if e == "" {
-		return ""
-	}
-	if !emailRe.MatchString(e) {
-		panic(renderErr{"unsafe e-mail"})
-	}
-	return e
 }
 
 // ---------------- music on hold ----------------

@@ -22,6 +22,7 @@ import (
 	"github.com/gorick1/Sip/internal/calls"
 	"github.com/gorick1/Sip/internal/config"
 	"github.com/gorick1/Sip/internal/ha"
+	"github.com/gorick1/Sip/internal/mail"
 	"github.com/gorick1/Sip/internal/media"
 	"github.com/gorick1/Sip/internal/mobile"
 	"github.com/gorick1/Sip/internal/pbx"
@@ -42,13 +43,16 @@ type Server struct {
 	SetupToken string
 
 	Transcriber *voicemail.Transcriber
-	HA          *ha.Buttons
-	Pictures    *pictures.Store
-	Mobile      *mobile.Tokens
-	Door        *door.Bridge
-	Calls       *calls.History
-	Versions    *backup.Versions
-	Backups     *backup.Scheduler
+	Mailer      *voicemail.Mailer
+	// SendMail overrides how mail is sent (tests); nil uses SMTP.
+	SendMail func(ctx context.Context, cfg store.MailSettings, m mail.Message) error
+	HA       *ha.Buttons
+	Pictures *pictures.Store
+	Mobile   *mobile.Tokens
+	Door     *door.Bridge
+	Calls    *calls.History
+	Versions *backup.Versions
+	Backups  *backup.Scheduler
 	// OnRestore reloads caches after files were restored from a backup.
 	OnRestore func()
 

@@ -8,6 +8,7 @@ import { contactsPage, screeningPage, followMePage, phoneAppSheet } from './peop
 import { doorsPage } from './doors.js';
 import { callsPage, liveCalls, callCols } from './calls.js';
 import { backupsPage } from './backups.js';
+import { mailCard } from './mail.js';
 
 const app = document.getElementById('app');
 let session = null;
@@ -432,7 +433,7 @@ PAGES.extensions = crudPage({
     { key: 'max_contacts', label: 'Devices on this extension', type: 'number', min: 1, max: 10, half: true },
     { key: 'voicemail', label: 'Voicemail', type: 'checkbox' },
     { key: 'vm_pin', label: 'Voicemail PIN', placeholder: 'blank = random', half: true },
-    { key: 'email', label: 'E-mail voicemail to', placeholder: 'optional', half: true },
+    { key: 'email', label: 'E-mail voicemail to', type: 'email', placeholder: 'optional', half: true, hint: 'Needs e-mail set up in Settings.' },
     { key: 'codecs', label: 'Codecs', type: 'multi', options: CODECS },
     { key: 'moh_class', label: 'Hold music', type: 'select', blank: 'System default', options: mohOpts, half: true },
     { key: 'pickup_group', label: 'Pickup group (0 = none)', type: 'number', min: 0, max: 63, half: true },
@@ -894,12 +895,12 @@ PAGES.settings = async (c) => {
     { key: 'ring_seconds', label: 'Ring time before voicemail (s)', type: 'number', half: true },
     { key: 'default_moh', label: 'Default hold music', type: 'select', blank: 'Asterisk default', options: mohOpts, half: true },
     { key: 'language', label: 'Prompt language', placeholder: 'en', half: true },
-    { key: 'vm_from_email', label: 'Voicemail e-mail sender', placeholder: 'pbx@example.com', half: true },
     { key: 'vm_max_messages', label: 'Max messages per mailbox', type: 'number', half: true },
     { key: 'vm_max_seconds', label: 'Max message length (s)', type: 'number', half: true },
     { key: 'ha_webhook_url', label: 'Home Assistant webhook (wake-up & voicemail events)', placeholder: 'http://homeassistant.local:8123/api/webhook/sipdeck', hint: 'Optional. Wake-up scheduled / answered / missed and new-voicemail events (with transcript) are POSTed here so automations can turn on lights, announce messages, etc.' },
   ], s);
-  c.append(h('div', { class: 'card' }, f.el, h('div', { class: 'row mt' }, h('button', { class: 'btn primary', onclick: () => attempt(() => api('PUT', '/settings', f.values()), 'Saved — press Apply changes') }, 'Save'))));
+  c.append(h('div', { class: 'card' }, f.el, h('div', { class: 'row mt' }, h('button', { class: 'btn primary', onclick: () => attempt(() => api('PUT', '/settings', { ...s, ...f.values() }), 'Saved — press Apply changes') }, 'Save'))));
+  await mailCard(c);
 
   c.append(h('a', { class: 'card linkcard mt', href: '#/accounts' }, tile('shield', 'blue'),
     h('div', { class: 'gt' }, h('div', { class: 't' }, 'Accounts & sign-in'), h('div', { class: 'muted small-text' }, 'Your password, the people who can sign in, and signed-in devices.')),
