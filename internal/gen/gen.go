@@ -281,6 +281,9 @@ func (r *renderer) pjsip() string {
 		}
 		b.WriteString("\n")
 	}
+	// Addresses blocked for failed sign-ins (internal/sipguard). #tryinclude:
+	// Asterisk starts fine before SipDeck has written the file.
+	b.WriteString("; Addresses blocked for failed sign-ins (Security page).\n#tryinclude sipdeck_acl.conf\n")
 	return b.String()
 }
 

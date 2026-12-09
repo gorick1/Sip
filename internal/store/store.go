@@ -260,6 +260,12 @@ func fillDefaults(st *State) {
 		st.Backup.Hour = 3
 		st.Backup.Voicemail = true
 	}
+	if st.SIPGuard.MaxFailures == 0 {
+		st.SIPGuard = SIPGuard{Enabled: true, MaxFailures: 5, WindowMinutes: 10, BlockMinutes: 60, TrustLAN: true, Trusted: st.SIPGuard.Trusted}
+	}
+	if st.SIPGuard.Trusted == nil {
+		st.SIPGuard.Trusted = []string{}
+	}
 	if st.Mail.Port == 0 {
 		st.Mail.Port = 587
 		st.Mail.Security = "starttls"

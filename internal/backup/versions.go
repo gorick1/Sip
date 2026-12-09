@@ -60,6 +60,7 @@ func keepCurrent(dst, src *store.State) {
 	dst.Pictures = src.Pictures
 	dst.Backup = src.Backup
 	dst.Mail = src.Mail
+	dst.SIPGuard = src.SIPGuard
 	dst.AppliedAt = src.AppliedAt
 	dst.Dirty = src.Dirty
 }

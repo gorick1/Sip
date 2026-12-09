@@ -39,6 +39,7 @@ type State struct {
 	Speech          Speech           `json:"speech"`
 	Backup          BackupSettings   `json:"backup"`
 	Mail            MailSettings     `json:"mail"`
+	SIPGuard        SIPGuard         `json:"sip_guard"`
 	Dirty           bool             `json:"dirty"`
 	AppliedAt       *time.Time       `json:"applied_at,omitempty"`
 }
@@ -587,4 +588,15 @@ type MailSettings struct {
 	From        string `json:"from"`
 	Attach      bool   `json:"attach"`        // attach the recording
 	MaxAttachMB int    `json:"max_attach_mb"` // bigger recordings are not attached
+}
+
+// SIPGuard blocks addresses that keep failing SIP sign-in (password
+// guessing). Blocks themselves live in DataDir/sip-blocks.json.
+type SIPGuard struct {
+	Enabled       bool     `json:"enabled"`
+	MaxFailures   int      `json:"max_failures"`   // failures within the window that trigger a block
+	WindowMinutes int      `json:"window_minutes"` //
+	BlockMinutes  int      `json:"block_minutes"`  // first block; repeat offenders get 4× longer each time (max 7 days)
+	TrustLAN      bool     `json:"trust_lan"`      // never block private (LAN) addresses
+	Trusted       []string `json:"trusted"`        // addresses or networks never blocked
 }

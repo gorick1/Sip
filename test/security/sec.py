@@ -349,6 +349,26 @@ check(st==400, "test e-mail rejects unknown fields -> %d"%st)
 st,_,_=req("PUT","mail",dict(base))
 check(st==200, "mail settings reset -> %d"%st)
 
+print("== 5i. SIP blocking")
+for bad in ["1.2.3.4\ndeny=0.0.0.0/0", "0.0.0.0/0", "10.0.0.0/8", "127.0.0.1", "::1", "1.2.3.4]", "1.2.3.4;x", "fe80::1%eth0", ""]:
+    st,_,_=req("POST","security/sip/blocks",{"prefix":bad,"minutes":0,"note":""})
+    check(st==422, "block %r refused -> %d"%(bad[:24],st))
+st,_,_=req("POST","security/sip/blocks",{"prefix":"203.0.113.0/24","minutes":0,"note":"a\nb"})
+check(st==422, "multi-line block note refused -> %d"%st)
+st,_,_=req("POST","security/sip/blocks",{"prefix":"203.0.113.1","minutes":-5,"note":""})
+check(st==422, "negative block time refused -> %d"%st)
+st,_,_=req("POST","security/sip/blocks",{"prefix":"203.0.113.1","minutes":10,"note":""},csrf_on=False)
+check(st==403, "blocking needs the CSRF token -> %d"%st)
+st,_,_=req("DELETE","security/sip/blocks?prefix=203.0.113.1",csrf_on=False)
+check(st==403, "unblocking needs the CSRF token -> %d"%st)
+st,j,_=req("GET","security/sip")
+g=j["settings"] if st==200 else {}
+for k,v in [("max_failures",1),("max_failures",1000),("window_minutes",0),("block_minutes",999999),("trusted",["x; rm -rf /"]),("trusted",["1.2.3.4\nx"])]:
+    st,_,_=req("PUT","security/sip/settings",dict(g,**{k:v}))
+    check(st==422, "SIP blocking %s=%r refused -> %d"%(k,str(v)[:20],st))
+st,_,_=req("PUT","security/sip/settings",dict(g,extra=1))
+check(st==400, "SIP blocking settings reject unknown fields -> %d"%st)
+
 print("== 6. request limits")
 st,_,_=req("POST","extensions",b'{"number":"1","name":"'+b"A"*(3<<20)+b'"}',raw=True)
 check(st in (400,413), "3 MB JSON body refused -> %d"%st)
@@ -358,7 +378,7 @@ st,_,_=req("POST","tts/preview",{"text":"a"*5000,"voice":"piper:en_US-lessac-hig
 check(st==422, "TTS text over 1500 chars refused -> %d"%st)
 
 print("== 7. stored XSS cannot execute (UI never uses innerHTML)")
-js="\n".join(l for f in ("app.js","ui.js","voice.js","flow.js","accounts.js","phonesettings.js","intercom.js","people.js","doors.js","calls.js","backups.js","mail.js") for l in open(os.path.join(REPO,"web/static",f)).read().split("\n") if not l.strip().startswith("//"))
+js="\n".join(l for f in ("app.js","ui.js","voice.js","flow.js","accounts.js","phonesettings.js","intercom.js","people.js","doors.js","calls.js","backups.js","mail.js","security.js") for l in open(os.path.join(REPO,"web/static",f)).read().split("\n") if not l.strip().startswith("//"))
 check(not re.search(r"innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function", js), "no HTML-string sinks in the front-end")
 
 print("== 8. login brute force")

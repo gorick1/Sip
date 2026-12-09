@@ -9,6 +9,7 @@ import { doorsPage } from './doors.js';
 import { callsPage, liveCalls, callCols } from './calls.js';
 import { backupsPage } from './backups.js';
 import { mailCard } from './mail.js';
+import { securityPage } from './security.js';
 
 const app = document.getElementById('app');
 let session = null;
@@ -54,7 +55,8 @@ const NAV = [
   ['', 'Wake-up calls', 'wakeup', 'alarm', 'orange'],
   ['System', null],
   ['', 'Home Assistant', 'homeassistant', 'bolt', 'teal'],
-  ['', 'Accounts', 'accounts', 'shield', 'blue'],
+  ['', 'Accounts', 'accounts', 'person', 'blue'],
+  ['', 'Security', 'security', 'shield', 'red'],
   ['', 'Backups & history', 'backups', 'refresh', 'green'],
   ['', 'Settings', 'settings', 'gear', 'gray'],
 ];
@@ -579,6 +581,7 @@ PAGES.followme = (c) => followMePage(c, { header, route });
 PAGES.doors = (c) => doorsPage(c, { header, route });
 PAGES.calls = (c) => callsPage(c, { header });
 PAGES.backups = (c) => backupsPage(c, { header, route });
+PAGES.security = (c) => securityPage(c, { header, route });
 
 PAGES.phones = async (c) => {
   await lookups('extensions', 'keyprofiles', 'settingprofiles', 'pagegroups', 'haactions');

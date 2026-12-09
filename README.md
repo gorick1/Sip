@@ -174,6 +174,9 @@ domain. See [docs/ACCOUNTS.md](docs/ACCOUNTS.md).
   data, audio) and time-limited; cloud APIs are called without following
   redirects and responses are size-capped. API keys are write-only in the UI.
   Generated previews live in a private temp folder and expire after 30 minutes.
+* **Password guessers**: addresses that keep failing SIP sign-in are blocked in
+  Asterisk (5 in 10 minutes → 1 hour, 4× longer for repeat offenders, up to 7 days);
+  your LAN and chosen addresses are never blocked. See [docs/SECURITY.md](docs/SECURITY.md).
 * **Firewall**: expose only SIP (5060/udp) and RTP (10000–20000/udp) to the
   networks that need them. Keep 8443, 8088 and 5038 on the LAN.
 

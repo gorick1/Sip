@@ -672,6 +672,18 @@ func (s *State) Validate() error {
 	if d := s.Backup.CopyDir; d != "" && (!strings.HasPrefix(d, "/") || len(d) > 200 || filepath.Clean(d) != d || strings.ContainsAny(d, "\x00\r\n")) {
 		v.add("backup copy folder must be a full path like /mnt/backups")
 	}
+	g := s.SIPGuard
+	v.check(g.MaxFailures >= 2 && g.MaxFailures <= 100, "failures before blocking must be 2-100")
+	v.check(g.WindowMinutes >= 1 && g.WindowMinutes <= 1440, "failure window must be 1-1440 minutes")
+	v.check(g.BlockMinutes >= 1 && g.BlockMinutes <= 10080, "block time must be 1-10080 minutes")
+	v.check(len(g.Trusted) <= 50, "at most 50 trusted addresses")
+	for _, t := range g.Trusted {
+		if _, err := netip.ParsePrefix(t); err != nil {
+			if _, err := netip.ParseAddr(t); err != nil {
+				v.add("trusted address %q isn't an address or network like 203.0.113.0/24", t[:min(len(t), 40)])
+			}
+		}
+	}
 	m := s.Mail
 	v.check(m.Host == "" || ValidHost(m.Host), "mail server name invalid")
 	v.check(m.Port >= 1 && m.Port <= 65535, "mail server port must be 1-65535")

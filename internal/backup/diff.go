@@ -27,7 +27,7 @@ type FieldChange struct {
 // Sections that are not compared: runtime data or kept on rollback.
 var skipSections = map[string]bool{"version": true, "dirty": true, "applied_at": true, "users": true, "discovered": true,
 	"screen_log": true, "wakeup_calls": true, "provisioning": true, "contacts": true, "screen_list": true, "media": true, "pictures": true,
-	"backup": true, "mail": true}
+	"backup": true, "mail": true, "sip_guard": true}
 
 var sectionNames = map[string]string{
 	"settings": "Settings", "extensions": "Extensions", "ring_groups": "Ring groups", "phones": "Phones",

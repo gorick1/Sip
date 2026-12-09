@@ -635,3 +635,5 @@ code.wrap { white-space: normal; }
 .changes .to { font-weight: 600; }
 ul.plain { list-style: none; padding: 0; margin: 4px 0; }
 ul.plain li { padding: 2px 0; }
+.section-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.section-head h2 { margin: 0; }

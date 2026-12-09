@@ -114,7 +114,7 @@ const b64parts = (eml) => [...eml.matchAll(/\r\n\r\n([A-Za-z0-9+/=\r\n]+?)\r\n(?
   await card.getByRole('switch', { name: /E-mail voicemail/ }).check();
   await card.getByRole('button', { name: 'Save' }).click();
   await p.getByText('Saved').first().waitFor();
-  check(await card.getByText('1 mailbox has no address').isVisible(), 'warns about mailboxes without an address');
+  check(await card.getByText('1 mailbox has no address').waitFor({ timeout: 5000 }).then(() => true, () => false), 'warns about mailboxes without an address');
   const wav = Buffer.concat([Buffer.from('RIFF\x24\x00\x00\x00WAVEfmt '), Buffer.alloc(2000, 7)]);
   write('100', 1, '1765000001-0b', '"Alice <b>" <5551234>', 5, wav);
   write('101', 0, '1765000002-0c', '"Bob" <5550000>', 5, Buffer.from('RIFFbob'));

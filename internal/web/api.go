@@ -42,6 +42,7 @@ func (s *Server) routes() {
 	s.callRoutes()
 	s.backupRoutes()
 	s.mailRoutes()
+	s.securityRoutes()
 	s.mux.HandleFunc("GET /api/phones/screens", a(func(w http.ResponseWriter, r *http.Request, _ *auth.Session) {
 		out := map[string]string{}
 		s.Store.Read(func(st *store.State) {

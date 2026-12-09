@@ -27,6 +27,7 @@ import (
 	"github.com/gorick1/Sip/internal/mobile"
 	"github.com/gorick1/Sip/internal/pbx"
 	"github.com/gorick1/Sip/internal/pictures"
+	"github.com/gorick1/Sip/internal/sipguard"
 	"github.com/gorick1/Sip/internal/store"
 	"github.com/gorick1/Sip/internal/voicemail"
 	"github.com/gorick1/Sip/internal/wakeup"
@@ -44,6 +45,7 @@ type Server struct {
 
 	Transcriber *voicemail.Transcriber
 	Mailer      *voicemail.Mailer
+	SIPGuard    *sipguard.Guard
 	// SendMail overrides how mail is sent (tests); nil uses SMTP.
 	SendMail func(ctx context.Context, cfg store.MailSettings, m mail.Message) error
 	HA       *ha.Buttons

@@ -40,6 +40,7 @@ import (
 	"github.com/gorick1/Sip/internal/pictures"
 	"github.com/gorick1/Sip/internal/provision"
 	"github.com/gorick1/Sip/internal/screen"
+	"github.com/gorick1/Sip/internal/sipguard"
 	"github.com/gorick1/Sip/internal/speech"
 	"github.com/gorick1/Sip/internal/store"
 	"github.com/gorick1/Sip/internal/voicemail"
@@ -102,6 +103,26 @@ func run(log *slog.Logger) error {
 		}
 		go discovery.Record(st, "security", ip.String(), discovery.LookupMAC(ip.String()), "")
 	})
+
+	// Addresses that keep failing SIP sign-in are blocked in Asterisk.
+	guard := &sipguard.Guard{Store: st, File: filepath.Join(cfg.DataDir, "sip-blocks.json"),
+		ACLPath: filepath.Join(cfg.AsteriskDir, "sipdeck_acl.conf"), Log: log,
+		Reload: func(ctx context.Context) error {
+			if !amiClient.Connected() {
+				return nil // loaded when Asterisk starts (#tryinclude)
+			}
+			_, err := amiClient.Command(ctx, "module reload res_pjsip.so")
+			return err
+		},
+		OnBlock: func(b sipguard.Block) {
+			var url string
+			st.Read(func(s *store.State) { url = s.Settings.HAWebhookURL })
+			voicemail.PostWebhook(url, map[string]any{"event": "sip_blocked", "address": b.Prefix, "failures": b.Failures,
+				"account": b.Account, "until": b.Until}, log)
+		}}
+	guard.Load()
+	go guard.Run(ctx)
+	amiClient.Subscribe(func(m ami.Message) { guard.OnAMI(m) })
 
 	haButtons := &ha.Buttons{Store: st, Log: log}
 	pics := &pictures.Store{Dir: filepath.Join(cfg.DataDir, "pictures")}
@@ -227,7 +248,7 @@ func run(log *slog.Logger) error {
 		}}
 	go vmMail.Run(ctx)
 
-	webSrv := &web.Server{Cfg: cfg, Store: st, PBX: p, Media: conv, Wakeup: wk, Log: log, Static: webui.FS(), SetupToken: setupToken, Transcriber: tr, Mailer: vmMail, HA: haButtons, Pictures: pics, Mobile: appLinks, Door: doors, Calls: history,
+	webSrv := &web.Server{Cfg: cfg, Store: st, PBX: p, Media: conv, Wakeup: wk, Log: log, Static: webui.FS(), SetupToken: setupToken, Transcriber: tr, Mailer: vmMail, SIPGuard: guard, HA: haButtons, Pictures: pics, Mobile: appLinks, Door: doors, Calls: history,
 		Versions: &backup.Versions{Dir: filepath.Join(cfg.DataDir, "versions")}, Backups: backups,
 		OnRestore: func() { history.Load(); doors.Visits.Reload() }}
 	adminHTTP := &http.Server{
