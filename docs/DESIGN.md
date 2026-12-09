@@ -117,6 +117,23 @@ malicious uploads, and config injection into Asterisk.
     the `asterisk` group) under systemd with `NoNewPrivileges`,
     `ProtectSystem=strict`, `PrivateTmp`, explicit `ReadWritePaths`.
 
+## 4b. UI conventions
+
+- **Times** read the way people say them: "Today 11:24 AM", "Yesterday 9:02 PM",
+  "Tomorrow 7:00 AM", a weekday within a week, "Dec 2, 10:28 AM" this year.
+- **Lists** are tables on a computer. On a phone each row becomes a card whose
+  first two cells ("100 Kitchen") share a title line; call lists become two-line
+  rows like the iPhone's Recents (who and result, then where and when).
+- **Empty lists** show an icon and say what to do next ("Press Add to create the first one").
+- **Long forms** are split into titled sections (Settings: Network, Calls & voicemail, Home Assistant).
+- **Warnings that block everything** (Asterisk offline, changes waiting) go at the top of the Overview.
+- **Navigation:** each page sets the tab title; a page that takes more than 0.2 s
+  shows a slim bar at the top; a page that fails shows the reason and a Try again
+  button; moving on before a slow page finishes never mixes two pages.
+- **Request errors** are sentences ("“port” should be a whole number"), never raw Go errors.
+- `test/e2e/tour.js` opens every page on desktop and iPhone in light and dark and
+  fails loudly on page errors, console errors and sideways scrolling.
+
 ## 5. Delivery plan
 
 1. Core: config, store, validation, auth, web server, static UI shell.

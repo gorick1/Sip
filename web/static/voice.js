@@ -83,7 +83,7 @@ export function voicePicker(value, { allowDefault = true, onChange } = {}) {
     if (!voices.length) {
       note.hidden = false;
       note.replaceChildren(errs.length ? `Voice server problem: ${errs.map(([k, m]) => `${PROVIDER[k] || k}: ${m}`).join('; ')}. ` : 'No voices yet. ',
-        h('a', { href: '#/voice' }, 'Connect Piper in Voice studio →'));
+        h('a', { href: '#/voice', onclick: () => { sessionStorage.setItem('voiceTab', 'servers'); if (location.hash === '#/voice') window.dispatchEvent(new HashChangeEvent('hashchange')); } }, 'Connect a voice server →'));
     } else if (errs.length) {
       note.hidden = false;
       note.replaceChildren(errs.map(([k, m]) => `${PROVIDER[k] || k}: ${m}`).join('; '));

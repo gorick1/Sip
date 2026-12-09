@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/gorick1/Sip/internal/door"
 	"io"
 	"io/fs"
@@ -13,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -247,18 +249,65 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 		return false
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		jsonErr(w, http.StatusBadRequest, "invalid request: trailing data")
+		jsonErr(w, http.StatusBadRequest, "invalid request: extra data after the JSON")
 		return false
 	}
 	return true
 }
 
+// cleanJSONErr turns a decoding error into a sentence a person can act on,
+// without echoing request bytes back.
 func cleanJSONErr(err error) string {
+	var syn *json.SyntaxError
+	var typ *json.UnmarshalTypeError
+	var big *http.MaxBytesError
+	switch {
+	case errors.Is(err, io.EOF):
+		return "the request was empty"
+	case errors.Is(err, io.ErrUnexpectedEOF), errors.As(err, &syn):
+		return "the request isn't valid JSON"
+	case errors.As(err, &big):
+		return "the request is too large"
+	case errors.As(err, &typ):
+		field := typ.Field
+		if field == "" {
+			return "the request has the wrong shape"
+		}
+		return fmt.Sprintf("“%s” should be %s", shortField(field), kindName(typ.Type.Kind()))
+	}
 	msg := err.Error()
+	if f, ok := strings.CutPrefix(msg, "json: unknown field "); ok {
+		return "unknown field " + shortField(strings.Trim(f, `"`))
+	}
 	if len(msg) > 120 {
 		msg = msg[:120]
 	}
-	return msg
+	return strings.TrimPrefix(msg, "json: ")
+}
+
+func shortField(f string) string {
+	if len(f) > 60 {
+		f = f[:60] + "…"
+	}
+	return f
+}
+
+func kindName(k reflect.Kind) string {
+	switch k {
+	case reflect.String:
+		return "text"
+	case reflect.Bool:
+		return "true or false"
+	case reflect.Slice, reflect.Array:
+		return "a list"
+	case reflect.Map, reflect.Struct:
+		return "an object"
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64, reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return "a whole number"
+	case reflect.Float32, reflect.Float64:
+		return "a number"
+	}
+	return "a different type"
 }
 
 // fail maps an error to a response. Validation messages are shown; other

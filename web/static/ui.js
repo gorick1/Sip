@@ -188,7 +188,24 @@ export function confirmBox(msg, label = 'Delete') {
 }
 
 // ---- formatting ----
-export const fmtTime = (t) => t ? new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '—';
+// fmtTime gives a friendly local time: "Today 11:24 AM", "Yesterday 9:02 PM",
+// "Tomorrow 7:00 AM", "Mon 8:15 AM" within a week, "Dec 2, 10:28 AM" this year,
+// otherwise the full date.
+export const fmtTime = (t) => {
+  if (!t) return '—';
+  const d = new Date(t);
+  if (isNaN(d)) return '—';
+  const now = new Date();
+  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const day = (x) => Math.round((new Date(x.getFullYear(), x.getMonth(), x.getDate()) - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 864e5);
+  const diff = day(d);
+  if (diff === 0) return 'Today ' + time;
+  if (diff === -1) return 'Yesterday ' + time;
+  if (diff === 1) return 'Tomorrow ' + time;
+  if (diff > -7 && diff < 7) return d.toLocaleDateString([], { weekday: 'short' }) + ' ' + time;
+  if (d.getFullYear() === now.getFullYear()) return d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ', ' + time;
+  return d.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+};
 export const fmtSecs = (s) => { s = Math.round(s || 0); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 export function pill(text, kind = '') { return h('span', { class: 'pill ' + kind }, text); }
 
@@ -264,19 +281,22 @@ export function field(spec, value) {
 
 // Build a form from specs; returns {el, values()}.
 export function form(specs, obj = {}) {
-  const fs = specs.filter((s) => !s.when || s.when(obj)).map((s) => [s, field(s, obj[s.key])]);
+  // A spec with `section` (and no key) is a heading that splits a long form.
+  const fs = specs.filter((s) => !s.when || s.when(obj)).map((s) => [s, s.section ? null : field(s, obj[s.key])]);
   const layout = [];
   for (let i = 0; i < fs.length; i++) {
     const [s, f] = fs[i];
-    if (s.half && fs[i + 1]?.[0].half) { layout.push(h('div', { class: 'two' }, f.el, fs[i + 1][1].el)); i++; }
+    if (s.section) { layout.push(h('div', { class: 'form-section' }, h('h3', {}, s.section), s.hint ? h('div', { class: 'muted small-text' }, s.hint) : null)); continue; }
+    if (s.half && fs[i + 1]?.[0].half && !fs[i + 1][0].section) { layout.push(h('div', { class: 'two' }, f.el, fs[i + 1][1].el)); i++; }
     else layout.push(f.el);
   }
-  return { el: h('div', { class: 'form' }, layout), values: () => Object.fromEntries(fs.map(([s, f]) => [s.key, f.get()])) };
+  return { el: h('div', { class: 'form' }, layout), values: () => Object.fromEntries(fs.filter(([, f]) => f).map(([s, f]) => [s.key, f.get()])) };
 }
 
-export function table(cols, rows, empty = 'Nothing here yet.') {
-  if (!rows.length) return h('div', { class: 'table-wrap' }, h('div', { class: 'empty' }, empty));
-  return h('div', { class: 'table-wrap' }, h('table', {},
+export function table(cols, rows, empty = 'Nothing here yet.', opts = {}) {
+  const cls = 'table-wrap' + (opts.class ? ' ' + opts.class : '');
+  if (!rows.length) return h('div', { class: cls }, h('div', { class: 'empty' }, h('span', { class: 'empty-ic' }, icon(opts.icon || 'list')), h('div', {}, empty)));
+  return h('div', { class: cls }, h('table', {},
     h('thead', {}, h('tr', {}, cols.map((c) => h('th', {}, c.label)))),
     h('tbody', {}, rows.map((r) => h('tr', {}, cols.map((c) => h('td', { class: c.class, 'data-label': typeof c.label === 'string' && c.label ? c.label : null }, c.get(r))))))));
 }

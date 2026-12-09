@@ -22,13 +22,13 @@ export function resultPill(r) { const [t, k] = RESULT[r.disposition] || [r.dispo
 
 export function callCols(short) {
   return [
-    { label: 'When', get: (r) => fmtTime(r.start) },
-    { label: 'Type', get: (r) => h('span', { class: 'dir dir-' + r.direction }, DIR[r.direction] || r.direction) },
-    { label: 'From', get: callFrom },
-    { label: 'To', get: callTo },
-    { label: 'Result', get: resultPill },
-    short ? null : { label: 'Talk', get: (r) => r.talk ? fmtDur(r.talk) : h('span', { class: 'muted' }, '—') },
-    short ? null : { label: 'Line', get: (r) => h('span', { class: 'muted' }, r.trunk_label || '') },
+    { label: 'When', class: 'c-when', get: (r) => fmtTime(r.start) },
+    { label: 'Type', class: 'c-type', get: (r) => h('span', { class: 'dir dir-' + r.direction }, DIR[r.direction] || r.direction) },
+    { label: 'From', class: 'c-from', get: callFrom },
+    { label: 'To', class: 'c-to', get: callTo },
+    { label: 'Result', class: 'c-res', get: resultPill },
+    short ? null : { label: 'Talk', class: 'c-talk', get: (r) => r.talk ? fmtDur(r.talk) : h('span', { class: 'muted' }, '—') },
+    short ? null : { label: 'Line', class: 'c-line', get: (r) => h('span', { class: 'muted' }, r.trunk_label || '') },
   ].filter(Boolean);
 }
 
@@ -72,7 +72,7 @@ export async function callsPage(c, { header }) {
     try { r = await api('GET', '/calls?' + p); } catch (e) { clear(body).append(h('div', { class: 'err' }, e.message)); return; }
     rows = append ? rows.concat(r.calls) : r.calls;
     summary.textContent = r.total === 1 ? '1 call' : `${r.total} calls`;
-    clear(body).append(table(callCols(false), rows, 'No calls match. Calls show up here as soon as they end.'));
+    clear(body).append(table(callCols(false), rows, 'No calls match. Calls show up here as soon as they end.', { class: 'calls', icon: 'phone' }));
     more.hidden = rows.length >= r.total;
   }
   q.oninput = () => { clearTimeout(timer); timer = setTimeout(() => load(false), 250); };

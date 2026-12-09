@@ -82,6 +82,7 @@ function shell() {
     h('a', { href: '#/' + r, 'data-route': r }, icon(ic), h('span', {}, label))));
   app.replaceChildren(h('div', { class: 'shell' }, side,
     h('div', { class: 'main' },
+      h('div', { class: 'loadbar', id: 'loadbar', role: 'progressbar', 'aria-label': 'Loading' }),
       h('div', { class: 'top' },
         h('span', { class: 'brand-mini' }, h('span', { class: 'brand-mark' }, icon('phone'))),
         h('span', { class: 'status-chip' }, astDot, h('span', { id: 'astlabel' }, 'Asterisk')),
@@ -237,10 +238,25 @@ async function route() {
   const inMore = !TABS.some(([r]) => r === name);
   for (const a of tabbar.querySelectorAll('a')) a.classList.toggle('active', a.dataset.route === name || (inMore && a.dataset.route === 'more'));
   window.scrollTo(0, 0);
-  const c = document.getElementById('content');
-  clear(c);
-  try { await page(c); } catch (e) { c.append(h('div', { class: 'err' }, e.message)); }
+  const label = NAV.find((n) => n[2] === name)?.[1] || (name === 'more' ? 'More' : null);
+  document.title = label && name !== 'dashboard' ? `${label} · SipDeck` : 'SipDeck';
+  // Each visit renders into its own view: if you move on before a slow page
+  // finishes, its late output lands in a detached element, not on top of the
+  // page you went to.
+  const view = h('div', { class: 'view' });
+  document.getElementById('content').replaceChildren(view);
+  const token = ++routeToken;
+  const bar = document.getElementById('loadbar');
+  const slow = setTimeout(() => { if (token === routeToken) bar.classList.add('on'); }, 200);
+  try { await page(view); } catch (e) {
+    view.append(h('div', { class: 'card page-error' }, tile('bolt', 'orange'), h('div', {}, h('h3', {}, 'This page couldn’t load'),
+      h('p', { class: 'muted' }, e.message), h('button', { class: 'btn small', onclick: route }, icon('refresh'), 'Try again'))));
+  } finally {
+    clearTimeout(slow);
+    if (token === routeToken) bar.classList.remove('on');
+  }
 }
+let routeToken = 0;
 
 function header(c, title, lede, ...actions) {
   c.append(h('div', { class: 'page-head' }, h('div', { class: 'titles' }, h('h1', {}, title), lede ? h('p', { class: 'lede' }, lede) : null),
@@ -272,7 +288,8 @@ function crudPage({ title, lede, path, cols, fields, defaults = {}, empty, needs
       h('button', { class: 'btn small', onclick: () => edit(r) }, 'Edit'),
       r.builtin ? null : h('button', { class: 'btn small danger', onclick: async () => {
         if (await confirmBox(`Delete “${r.name || r.number || r.code}”?`)) { await attempt(() => api('DELETE', `/${path}/${r.id}`), 'Deleted'); route(); }
-      } }, 'Delete')] }], items, empty));
+      } }, 'Delete')] }], items, empty || `No ${title.toLowerCase()} yet. Press Add to create the first one.`,
+    { icon: NAV.find((n) => n[2] === location.hash.slice(2).split('?')[0])?.[3] }));
     if (below) await below(c, items);
   };
 }
@@ -399,6 +416,8 @@ PAGES.dashboard = async (c) => {
     ['Connect natural voices', 'Point SipDeck at Piper on your Home Assistant box', !!speech.piper_host, 'voice'],
     ['Apply your changes', 'Push everything to Asterisk', !s.dirty && s.asterisk, null],
   ];
+  if (!s.asterisk) c.append(h('div', { class: 'note warn mb' }, h('b', {}, 'Asterisk is offline. '), 'SipDeck cannot reach the Asterisk Manager Interface. Check that Asterisk is running and that the AMI secret matches.'));
+  if (s.dirty) c.append(h('div', { class: 'note mb' }, h('b', {}, 'Changes waiting. '), 'Press “Apply changes” at the top to make them live.'));
   const done = steps.filter((x) => x[2]).length;
   if (done < steps.length) {
     c.append(h('div', { class: 'card mb' }, h('div', { class: 'row' }, h('h3', {}, 'Get set up'), h('span', { class: 'spacer' }), h('span', { class: 'muted small-text' }, `${done} of ${steps.length} done`)),
@@ -406,7 +425,7 @@ PAGES.dashboard = async (c) => {
       h('div', { class: 'checklist' }, steps.map(([t, sub, ok, r]) => h(r ? 'a' : 'div', { class: 'step' + (ok ? ' done' : ''), href: r ? '#/' + r : undefined, onclick: r || ok ? undefined : applyChanges },
         h('span', { class: 'tick' }, ok ? icon('check') : null), h('div', {}, h('div', { class: 't' }, t), h('div', { class: 'muted small-text' }, sub)), h('span', { class: 'go' }, icon('chevron')))))));
   }
-  c.append(h('div', { class: 'grid' },
+  c.append(h('div', { class: 'grid stats5' },
     [['Extensions', s.counts.extensions, 'extensions', 'person', 'blue'], ['Phones online', reg.size, 'phones', 'phone', 'green'], ['Trunks', s.counts.trunks, 'trunks', 'cloud', 'teal'],
       ['New devices found', s.counts.discovered, 'phones', 'radar', 'orange'], ['Audio files', s.counts.media, 'media', 'music', 'red']].map(([l, n, r, ic, col]) =>
       h('a', { class: 'card stat', href: '#/' + r }, tile(ic, col), h('div', { class: 'n' }, String(n)), h('div', { class: 'l' }, l)))));
@@ -419,10 +438,8 @@ PAGES.dashboard = async (c) => {
       ['Talk time', fmtSecs(t.talk_seconds), 'clock', 'green'], ['Outgoing', t.outbound, 'forward', 'teal']].map(([l, n, ic, col]) =>
       h('a', { class: 'card stat', href: '#/calls' }, tile(ic, col), h('div', { class: 'n' }, String(n)), h('div', { class: 'l' }, l)))));
     c.append(h('h2', {}, 'Recent calls'));
-    c.append(table(callCols(true), s.recent_calls || [], 'No calls yet.'));
+    c.append(table(callCols(true), s.recent_calls || [], 'No calls yet.', { class: 'calls', icon: 'phone' }));
   }
-  if (!s.asterisk) c.append(h('div', { class: 'note warn mt' }, h('b', {}, 'Asterisk is offline. '), 'SipDeck cannot reach the Asterisk Manager Interface. Check that Asterisk is running and that the AMI secret matches.'));
-  if (s.dirty) c.append(h('div', { class: 'note mt' }, h('b', {}, 'Changes waiting. '), 'Press “Apply changes” at the top to make them live.'));
 
   c.append(h('h2', {}, 'Extensions'));
   c.append(table([
@@ -490,6 +507,7 @@ const TRUNK_PRESETS = {
 PAGES.trunks = async (c) => {
   await lookups('trunks');
   const items = L.trunks;
+  const st = await api('GET', '/status').catch(() => ({}));
   const edit = async (item, kind) => {
     const obj = item ? structuredClone(item) : { kind, name: KIND[kind], enabled: true, match: [], headers: [], ...TRUNK_PRESETS[kind] };
     const k = obj.kind;
@@ -529,7 +547,12 @@ PAGES.trunks = async (c) => {
   header(c, 'Trunks', 'Connections to the outside world: Telnyx for phone numbers, your AI voice agent, and Home Assistant Assist.',
     Object.entries(KIND).map(([k, l]) => h('button', { class: 'btn' + (k === 'telnyx' ? ' primary' : ''), onclick: () => edit(null, k) }, '+ ' + l)));
   c.append(table([{ label: 'Name', get: (t) => h('b', {}, t.name) }, { label: 'Type', get: (t) => KIND[t.kind] }, { label: 'Server', get: (t) => h('span', { class: 'mono' }, `${t.host}:${t.port}/${t.transport}`) },
-    { label: '', get: (t) => t.enabled ? pill('Enabled', 'ok') : pill('Disabled') },
+    { label: 'Status', get: (t) => {
+      if (!t.enabled) return pill('Off');
+      if (!t.register) return pill('Ready', 'ok');
+      const r = st.registrations?.['trunk-' + t.id];
+      return r === 'Registered' ? pill('Registered', 'ok') : pill(r || (st.asterisk ? 'Not registered' : 'Unknown'), 'warn');
+    } },
     { label: '', class: 'actions', get: (t) => [h('button', { class: 'btn small', onclick: () => edit(t) }, 'Edit'), ' ',
       h('button', { class: 'btn small danger', onclick: async () => { if (await confirmBox(`Delete trunk “${t.name}”?`)) { await attempt(() => api('DELETE', '/trunks/' + t.id), 'Deleted'); route(); } } }, 'Delete')] }],
   items, 'No trunks yet.'));
@@ -542,8 +565,8 @@ PAGES.trunks = async (c) => {
 PAGES.routes = async (c) => {
   await lookups('extensions', 'trunks', 'ringgroups', 'media', 'moh', 'ivrs', 'timerules', 'pagegroups');
   const tab = sessionStorage.getItem('routesTab') || 'outbound';
-  c.append(h('div', { class: 'tabs' }, [['outbound', 'Outbound'], ['inbound', 'Inbound']].map(([k, l]) =>
-    h('button', { class: k === tab ? 'active' : '', onclick: () => { sessionStorage.setItem('routesTab', k); route(); } }, l))));
+  const tabs = h('div', { class: 'tabs mb' }, [['outbound', 'Outbound'], ['inbound', 'Inbound']].map(([k, l]) =>
+    h('button', { class: k === tab ? 'active' : '', onclick: () => { sessionStorage.setItem('routesTab', k); route(); } }, l)));
   const inner = h('div'); c.append(inner);
   if (tab === 'outbound') {
     await crudPage({ title: 'Outbound routes', path: 'outbound', needs: [], editTitle: 'outbound route',
@@ -564,6 +587,8 @@ PAGES.routes = async (c) => {
         { key: 'skip_screening', label: 'Skip spam screening', type: 'checkbox', hint: 'For calls you trust, e.g. your AI agent transferring back or Home Assistant. Caller names from contacts are skipped too.' }],
     })(inner);
   }
+  const head = inner.querySelector('.page-head');
+  if (head) head.after(tabs); else inner.prepend(tabs);
 };
 
 function destLabel(d) {
@@ -682,8 +707,8 @@ PAGES.phones = async (c) => {
     { label: all, get: (p) => h('input', { type: 'checkbox', 'data-phone': p.id, onchange: (e) => { e.target.checked ? selected.add(p.id) : selected.delete(p.id); updateBar(); } }) },
     { label: 'Phone', get: (p) => [h('b', {}, p.name || `${p.vendor} ${p.model}`), h('div', { class: 'muted mono' }, p.mac)] },
     { label: 'Extension', get: (p) => extName(p.extension_id) },
-    { label: 'Layout', get: (p) => [L.keyprofiles.find((k) => k.id === p.key_profile_id)?.name || '—', p.key_overrides?.length ? pill('custom keys', 'warn') : null] },
-    { label: 'Settings', get: (p) => L.settingprofiles.find((k) => k.id === p.setting_profile_id)?.name || '—' },
+    { label: 'Layout', get: (p) => [L.keyprofiles.find((k) => k.id === p.key_profile_id)?.name || h('span', { class: 'muted' }, 'Standard'), p.key_overrides?.length ? pill('custom keys', 'warn') : null] },
+    { label: 'Settings', get: (p) => L.settingprofiles.find((k) => k.id === p.setting_profile_id)?.name || h('span', { class: 'muted' }, 'Defaults') },
     { label: 'Last provisioned', get: (p) => p.last_provisioned ? fmtTime(p.last_provisioned) : pill('never', 'warn') },
     { label: '', class: 'actions', get: (p) => [
       h('button', { class: 'btn small', onclick: async () => { await attempt(() => api('POST', `/phones/${p.id}/resync`), 'Re-sync sent'); } }, 'Re-sync'), ' ',
@@ -800,7 +825,7 @@ PAGES.voicemail = async (c) => {
     { label: 'Length', get: (m) => fmtSecs(m.duration) }, { label: 'Folder', get: (m) => pill(m.folder === 'INBOX' ? 'New' : m.folder, m.folder === 'INBOX' ? 'ok' : '') },
     { label: '', class: 'actions', get: (m) => h('button', { class: 'btn small danger', onclick: async () => {
       if (await confirmBox('Delete this message?')) { await attempt(() => api('DELETE', `/voicemail/${sel.value}/${m.folder}/${m.id}`), 'Deleted'); route(); }
-    } }, 'Delete') }], msgs || [], 'No messages.'));
+    } }, 'Delete') }], msgs || [], 'No messages in this mailbox.', { icon: 'voicemail' }));
 };
 
 PAGES.wakeup = async (c) => {
@@ -913,19 +938,22 @@ PAGES.flow = async (c) => { await lookups('media'); return flowPage(c, { header,
 PAGES.settings = async (c) => {
   const s = await api('GET', '/settings');
   await lookups('moh');
-  header(c, 'Settings');
+  header(c, 'Settings', 'How phones reach SipDeck, how voicemail behaves, and where events go.');
   const f = form([
+    { section: 'Network', hint: 'Phones register to this address. Change these only if your network changes.' },
     { key: 'pbx_host', label: 'PBX address phones register to', placeholder: '192.168.1.10', half: true, hint: 'This server’s LAN IP or DNS name.' },
     { key: 'sip_port', label: 'SIP port', type: 'number', half: true },
     { key: 'enable_tcp', label: 'Also listen on TCP', type: 'checkbox' },
     { key: 'external_address', label: 'Public address (for calls through NAT)', placeholder: 'optional', half: true },
     { key: 'local_nets', label: 'Local networks', type: 'list', half: true },
+    { section: 'Calls & voicemail' },
     { key: 'ring_seconds', label: 'Ring time before voicemail (s)', type: 'number', half: true },
     { key: 'default_moh', label: 'Default hold music', type: 'select', blank: 'Asterisk default', options: mohOpts, half: true },
     { key: 'language', label: 'Prompt language', placeholder: 'en', half: true },
     { key: 'vm_max_messages', label: 'Max messages per mailbox', type: 'number', half: true },
     { key: 'vm_max_seconds', label: 'Max message length (s)', type: 'number', half: true },
-    { key: 'ha_webhook_url', label: 'Home Assistant webhook (wake-up & voicemail events)', placeholder: 'http://homeassistant.local:8123/api/webhook/sipdeck', hint: 'Optional. Wake-up scheduled / answered / missed and new-voicemail events (with transcript) are POSTed here so automations can turn on lights, announce messages, etc.' },
+    { section: 'Home Assistant' },
+    { key: 'ha_webhook_url', label: 'Webhook URL', placeholder: 'http://homeassistant.local:8123/api/webhook/sipdeck', hint: 'Optional. Wake-up scheduled / answered / missed and new-voicemail events (with transcript) are POSTed here so automations can turn on lights, announce messages, etc.' },
   ], s);
   c.append(h('div', { class: 'card' }, f.el, h('div', { class: 'row mt' }, h('button', { class: 'btn primary', onclick: () => attempt(() => api('PUT', '/settings', { ...s, ...f.values() }), 'Saved — press Apply changes') }, 'Save'))));
   await mailCard(c);
