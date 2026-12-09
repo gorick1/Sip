@@ -37,6 +37,8 @@ CapabilityBoundingSet=
 AmbientCapabilities=
 UMask=0027
 ReadWritePaths=/var/lib/sipdeck /etc/asterisk /var/lib/asterisk/sounds/sipdeck /var/spool/asterisk/voicemail
+# Optional second folder for nightly backups (mount a share here); ignored if missing.
+ReadWritePaths=-/mnt/sipdeck-backup
 ReadOnlyPaths=/etc/sipdeck
 
 [Install]

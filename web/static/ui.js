@@ -125,7 +125,10 @@ export async function api(method, path, body, opts = {}) {
   if (body instanceof FormData) init.body = body;
   else if (body instanceof Blob) { init.headers['Content-Type'] = body.type || 'application/octet-stream'; init.body = body; }
   else if (body !== undefined) { init.headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(body); }
+  Object.assign(init.headers, opts.headers || {});
   const res = await fetch('/api' + path, init);
+  // opts.raw: hand back the response itself (file downloads).
+  if (opts.raw && res.ok) return res;
   if (res.status === 401 && !opts.allow401) { window.dispatchEvent(new Event('sipdeck:logout')); throw new ApiError('Please log in again'); }
   const data = res.headers.get('Content-Type')?.includes('json') ? await res.json() : null;
   if (res.status === 403 && data?.reauth && reauthHandler && !opts.retried) {

@@ -626,3 +626,10 @@ code.wrap { white-space: normal; }
 .livehead { display: flex; align-items: center; gap: 10px; }
 .livehead .mono { margin-left: auto; font-size: 15px; }
 .parties { font-weight: 600; overflow-wrap: anywhere; }
+
+/* Configuration history diffs */
+.changes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.changes > li { padding: 8px 10px; border-radius: 10px; background: var(--fill); overflow-wrap: anywhere; }
+.changes .fields { list-style: none; margin: 4px 0 0; padding: 0; font-size: 13px; }
+.changes .from { text-decoration: line-through; color: var(--muted); }
+.changes .to { font-weight: 600; }

@@ -54,6 +54,20 @@ func Open(dir string) (*Store, error) {
 	return s, nil
 }
 
+// ParseState reads a state.json (from a backup or a saved version) the way
+// Open does: defaults filled in, then validated.
+func ParseState(b []byte) (*State, error) {
+	st := &State{}
+	if err := json.Unmarshal(b, st); err != nil {
+		return nil, err
+	}
+	fillDefaults(st)
+	if err := st.Validate(); err != nil {
+		return nil, err
+	}
+	return st, nil
+}
+
 // Read gives fn a read-only view of the state. fn must not retain or modify it.
 func (s *Store) Read(fn func(*State)) {
 	s.mu.RLock()
@@ -241,6 +255,11 @@ func fillDefaults(st *State) {
 	if s.LocalNets == nil {
 		s.LocalNets = []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"}
 	}
+	if st.Backup.Keep == 0 {
+		st.Backup.Keep = 7
+		st.Backup.Hour = 3
+		st.Backup.Voicemail = true
+	}
 	sp := &st.Speech
 	if sp.PiperPort == 0 {
 		sp.PiperPort = 10200
@@ -317,3 +336,6 @@ func ensureBuiltin(st *State, f FeatureCode) {
 	}
 	st.FeatureCodes = append(st.FeatureCodes, f)
 }
+
+// Snapshot returns a deep copy of st.
+func Snapshot(st *State) *State { return clone(st) }

@@ -12,13 +12,13 @@ directory, spam screening, follow-me and iPhone QR setup ([PEOPLE.md](PEOPLE.md)
 on the phones with two-way talk, door unlock, the visitor's picture on colour screens, live
 video on Yealink T58/VP59, and a visit log with live transcripts
 ([DOORBELL.md](DOORBELL.md)); call history and live calls with transfer and hang-up
-([CALLS.md](CALLS.md)).
+([CALLS.md](CALLS.md)); configuration history with roll-back, and encrypted nightly backups
+with restore ([BACKUPS.md](BACKUPS.md)).
 
 ## Strong candidates
 
 | Feature | Why | Size |
 |---|---|---|
-| **Backups & restore** | One-click download of `state.json` + sounds + voicemail as an encrypted archive; nightly copy to a share or the HA box. | S |
 | **Home Assistant integration (two-way)** | HA service calls to start a wake-up, page a phone, force a schedule open/closed (night mode); SipDeck sensors for missed calls and new voicemail (beyond today’s webhook). | M |
 
 ## Useful extras

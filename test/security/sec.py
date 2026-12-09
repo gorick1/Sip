@@ -286,6 +286,41 @@ for to in ["10a","1\r\nx","","1"*30,"${SHELL}"]:
 st,_,_=req("POST","live/transfer",{"channel":"PJSIP/101-00000001","to":"102","extra":1})
 check(st==400, "transfer rejects unknown fields -> %d"%st)
 
+print("== 5g. versions and backups")
+for bad in ["..%2F..%2Fstate", "0000000000000000-zzzzzz", "1"*16+"-abcdef/../x", "%2e%2e"]:
+    # 307: Go's router redirects a path with ../ to its cleaned form, which then 404s.
+    st,_,_=req("GET","versions/"+bad)
+    check(st in (307,400,404), "version id %r refused -> %d"%(bad[:24],st))
+    st,_,_=req("POST","versions/"+bad+"/restore",{"apply":False})
+    check(st in (307,400,404), "roll back to %r refused -> %d"%(bad[:24],st))
+st,_,_=req("POST","versions/0000000000000000-abcdef/restore",{"apply":False},csrf_on=False)
+check(st==403, "roll-back needs the CSRF token -> %d"%st)
+for bad in ["..%2Fstate.json", "%2e%2e%2fstate.json", "state.json", "backup-passphrase", "sipdeck-20261209-101450.sdbackup%2F..%2F..%2Fstate.json", "last.json"]:
+    st,_,_=req("GET","backups/files/"+bad)
+    check(st in (400,404), "backup file %r refused -> %d"%(bad[:30],st))
+st,_,_=req("PUT","backups/passphrase",{"passphrase":"short"})
+check(st==422, "short backup passphrase refused -> %d"%st)
+st,_,_=req("PUT","backups/passphrase",{"passphrase":"long enough\nwith a newline"})
+check(st==422, "passphrase with a line break refused -> %d"%st)
+st,_,_=req("PUT","backups/passphrase",{"passphrase":"long enough passphrase"},csrf_on=False)
+check(st==403, "setting the passphrase needs the CSRF token -> %d"%st)
+st,_,_=req("POST","backups/download",{"passphrase":"short","voicemail":False})
+check(st==422, "download with a short passphrase refused -> %d"%st)
+for cfg in [{"enabled":False,"hour":99,"keep":7,"copy_dir":"","voicemail":True},{"enabled":False,"hour":3,"keep":0,"copy_dir":"","voicemail":True},
+            {"enabled":False,"hour":3,"keep":7,"copy_dir":"relative/dir","voicemail":True},{"enabled":False,"hour":3,"keep":7,"copy_dir":"/mnt/../etc","voicemail":True}]:
+    st,_,_=req("PUT","backups/settings",cfg)
+    check(st==422, "backup settings %s refused -> %d"%({k:cfg[k] for k in ("hour","keep","copy_dir")},st))
+st,j,_=req("POST","backups/restore",b"definitely not a backup",raw=True,ctype="application/octet-stream",headers={"X-Backup-Passphrase":"whatever passphrase"})
+check(st==422 and "isn't a SipDeck backup" in str(j), "restore of a random file refused -> %d"%st)
+st,_,_=req("POST","backups/restore",b"SDBACKv1"+b"\0"*16+b"x"*100,raw=True,ctype="application/octet-stream",headers={"X-Backup-Passphrase":"whatever passphrase"})
+check(st==422, "restore of a forged header refused -> %d"%st)
+st,_,_=req("POST","backups/restore",b"SDBACKv1",raw=True,ctype="application/octet-stream")
+check(st==422, "restore without a passphrase refused -> %d"%st)
+st,_,_=req("POST","backups/restore",b"x",raw=True,ctype="application/octet-stream",headers={"X-Backup-Passphrase":"whatever passphrase"},csrf_on=False)
+check(st==403, "restore upload needs the CSRF token -> %d"%st)
+st,_,_=req("POST","backups/restore/notatoken",{"accounts":True,"apply":False})
+check(st==404, "restore with a made-up token refused -> %d"%st)
+
 print("== 6. request limits")
 st,_,_=req("POST","extensions",b'{"number":"1","name":"'+b"A"*(3<<20)+b'"}',raw=True)
 check(st in (400,413), "3 MB JSON body refused -> %d"%st)
@@ -295,7 +330,7 @@ st,_,_=req("POST","tts/preview",{"text":"a"*5000,"voice":"piper:en_US-lessac-hig
 check(st==422, "TTS text over 1500 chars refused -> %d"%st)
 
 print("== 7. stored XSS cannot execute (UI never uses innerHTML)")
-js="\n".join(l for f in ("app.js","ui.js","voice.js","flow.js","accounts.js","phonesettings.js","intercom.js","people.js","doors.js","calls.js") for l in open(os.path.join(REPO,"web/static",f)).read().split("\n") if not l.strip().startswith("//"))
+js="\n".join(l for f in ("app.js","ui.js","voice.js","flow.js","accounts.js","phonesettings.js","intercom.js","people.js","doors.js","calls.js","backups.js") for l in open(os.path.join(REPO,"web/static",f)).read().split("\n") if not l.strip().startswith("//"))
 check(not re.search(r"innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function", js), "no HTML-string sinks in the front-end")
 
 print("== 8. login brute force")

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/gorick1/Sip/internal/auth"
+	"github.com/gorick1/Sip/internal/backup"
 	"github.com/gorick1/Sip/internal/calls"
 	"github.com/gorick1/Sip/internal/config"
 	"github.com/gorick1/Sip/internal/ha"
@@ -46,6 +47,10 @@ type Server struct {
 	Mobile      *mobile.Tokens
 	Door        *door.Bridge
 	Calls       *calls.History
+	Versions    *backup.Versions
+	Backups     *backup.Scheduler
+	// OnRestore reloads caches after files were restored from a backup.
+	OnRestore func()
 
 	prevOnce  sync.Once
 	prev      *previewStore

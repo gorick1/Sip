@@ -37,6 +37,7 @@ type State struct {
 	WakeupCalls     []WakeupCall     `json:"wakeup_calls"`
 	Provisioning    Provisioning     `json:"provisioning"`
 	Speech          Speech           `json:"speech"`
+	Backup          BackupSettings   `json:"backup"`
 	Dirty           bool             `json:"dirty"`
 	AppliedAt       *time.Time       `json:"applied_at,omitempty"`
 }
@@ -560,4 +561,14 @@ func (d Doorbell) VideoKey() string {
 	}
 	h := sha256.Sum256([]byte("sipdeck-door-video|" + d.HookKey))
 	return hex.EncodeToString(h[:16])
+}
+
+// BackupSettings controls the nightly encrypted backup. The passphrase is
+// kept outside state.json (DataDir/backup-passphrase).
+type BackupSettings struct {
+	Enabled   bool   `json:"enabled"`
+	Hour      int    `json:"hour"`      // local hour of day, 0-23
+	Keep      int    `json:"keep"`      // backups kept in each folder, 1-60
+	CopyDir   string `json:"copy_dir"`  // optional second folder, e.g. a mounted share
+	Voicemail bool   `json:"voicemail"` // include voicemail messages
 }

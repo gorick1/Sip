@@ -40,6 +40,7 @@ func (s *Server) routes() {
 	s.doorRoutes()
 	s.visitRoutes()
 	s.callRoutes()
+	s.backupRoutes()
 	s.mux.HandleFunc("GET /api/phones/screens", a(func(w http.ResponseWriter, r *http.Request, _ *auth.Session) {
 		out := map[string]string{}
 		s.Store.Read(func(st *store.State) {
@@ -406,6 +407,7 @@ func (s *Server) handleApply(w http.ResponseWriter, r *http.Request, sess *auth.
 		return
 	}
 	s.Log.Info("configuration applied", "user", sess.Username, "changed", res.Changed)
+	s.saveVersion(sess.Username, "", nil)
 	jsonOut(w, http.StatusOK, res)
 }
 

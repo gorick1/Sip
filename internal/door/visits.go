@@ -103,6 +103,18 @@ func (vs *Visits) load() {
 	vs.prune()
 }
 
+// Reload re-reads the visit files (after a restore from backup).
+func (vs *Visits) Reload() {
+	vs.mu.Lock()
+	defer vs.mu.Unlock()
+	subs := vs.subs
+	vs.loaded = false
+	vs.load()
+	if subs != nil {
+		vs.subs = subs
+	}
+}
+
 func (vs *Visits) path(id, ext string) string { return filepath.Join(vs.Dir, id+ext) }
 
 func (vs *Visits) save(v *Visit) {

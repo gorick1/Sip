@@ -7,6 +7,7 @@ import { intercomPage, haPage } from './intercom.js';
 import { contactsPage, screeningPage, followMePage, phoneAppSheet } from './people.js';
 import { doorsPage } from './doors.js';
 import { callsPage, liveCalls, callCols } from './calls.js';
+import { backupsPage } from './backups.js';
 
 const app = document.getElementById('app');
 let session = null;
@@ -53,6 +54,7 @@ const NAV = [
   ['System', null],
   ['', 'Home Assistant', 'homeassistant', 'bolt', 'teal'],
   ['', 'Accounts', 'accounts', 'shield', 'blue'],
+  ['', 'Backups & history', 'backups', 'refresh', 'green'],
   ['', 'Settings', 'settings', 'gear', 'gray'],
 ];
 
@@ -575,6 +577,7 @@ PAGES.screening = (c) => screeningPage(c, { header, route });
 PAGES.followme = (c) => followMePage(c, { header, route });
 PAGES.doors = (c) => doorsPage(c, { header, route });
 PAGES.calls = (c) => callsPage(c, { header });
+PAGES.backups = (c) => backupsPage(c, { header, route });
 
 PAGES.phones = async (c) => {
   await lookups('extensions', 'keyprofiles', 'settingprofiles', 'pagegroups', 'haactions');

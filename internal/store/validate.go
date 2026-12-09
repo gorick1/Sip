@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"unicode"
@@ -665,6 +666,12 @@ func (s *State) Validate() error {
 
 	v.check(reProvUser.MatchString(s.Provisioning.Username) && reProvPass.MatchString(s.Provisioning.Password),
 		"provisioning credentials invalid")
+	if b := s.Backup; b.Hour < 0 || b.Hour > 23 || b.Keep < 1 || b.Keep > 60 {
+		v.add("backup time must be 0-23 and copies kept 1-60")
+	}
+	if d := s.Backup.CopyDir; d != "" && (!strings.HasPrefix(d, "/") || len(d) > 200 || filepath.Clean(d) != d || strings.ContainsAny(d, "\x00\r\n")) {
+		v.add("backup copy folder must be a full path like /mnt/backups")
+	}
 	return v.err()
 }
 
