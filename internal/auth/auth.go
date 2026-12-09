@@ -10,6 +10,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -96,13 +98,25 @@ const (
 	CookieNameHTTP  = "sipdeck" // used only when TLS is terminated by a local proxy
 )
 
+// ReauthWindow is how long after signing in (or confirming it's you) a
+// session may change sign-in methods, users and sign-in settings.
+const ReauthWindow = 10 * time.Minute
+
 type Session struct {
+	ID       string // public identifier (not the token)
 	UserID   string
 	Username string
 	CSRF     string
 	Created  time.Time
 	LastSeen time.Time
+	AuthAt   time.Time // last time the user proved who they are
+	Method   string    // password | passkey | google | apple | invite
+	IP       string
+	Agent    string
 }
+
+// Recent reports whether the user authenticated within ReauthWindow.
+func (s *Session) Recent() bool { return time.Since(s.AuthAt) < ReauthWindow }
 
 type Sessions struct {
 	mu sync.Mutex
@@ -115,7 +129,9 @@ func NewSessions() *Sessions {
 	return s
 }
 
-func tokenKey(tok string) string {
+// TokenKey is the map key for a token (its SHA-256). Handlers may keep it to
+// find the session again later without holding the token itself.
+func TokenKey(tok string) string {
 	h := sha256.Sum256([]byte(tok))
 	return hex.EncodeToString(h[:])
 }
@@ -128,15 +144,27 @@ func randToken() string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
+// RandomToken returns 32 random bytes, base64url-encoded.
+func RandomToken() string { return randToken() }
+
 // Create returns a new session token (to put in the cookie).
-func (s *Sessions) Create(userID, username string) (string, *Session) {
+func (s *Sessions) Create(userID, username, method, ip, agent string) (string, *Session) {
 	tok := randToken()
 	now := time.Now()
-	sess := &Session{UserID: userID, Username: username, CSRF: randToken(), Created: now, LastSeen: now}
+	if len(agent) > 200 {
+		agent = agent[:200]
+	}
+	sess := &Session{ID: randToken()[:16], UserID: userID, Username: username, CSRF: randToken(), Created: now, LastSeen: now,
+		AuthAt: now, Method: method, IP: ip, Agent: agent}
 	s.mu.Lock()
-	s.m[tokenKey(tok)] = sess
+	s.m[TokenKey(tok)] = sess
 	s.mu.Unlock()
-	return tok, sess
+	cp := *sess
+	return tok, &cp
+}
+
+func (s *Sessions) valid(sess *Session, now time.Time) bool {
+	return now.Sub(sess.LastSeen) <= IdleTimeout && now.Sub(sess.Created) <= AbsoluteTimeout
 }
 
 // Get validates a token and refreshes its idle timer.
@@ -144,7 +172,11 @@ func (s *Sessions) Get(tok string) *Session {
 	if len(tok) < 20 || len(tok) > 100 {
 		return nil
 	}
-	k := tokenKey(tok)
+	return s.GetKey(TokenKey(tok), true)
+}
+
+// GetKey looks a session up by TokenKey.
+func (s *Sessions) GetKey(k string, touch bool) *Session {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sess, ok := s.m[k]
@@ -152,26 +184,78 @@ func (s *Sessions) Get(tok string) *Session {
 		return nil
 	}
 	now := time.Now()
-	if now.Sub(sess.LastSeen) > IdleTimeout || now.Sub(sess.Created) > AbsoluteTimeout {
+	if !s.valid(sess, now) {
 		delete(s.m, k)
 		return nil
 	}
-	sess.LastSeen = now
+	if touch {
+		sess.LastSeen = now
+	}
 	cp := *sess
 	return &cp
 }
 
-func (s *Sessions) Delete(tok string) {
+// MarkAuth records that the session's user just proved who they are.
+func (s *Sessions) MarkAuth(k string) {
 	s.mu.Lock()
-	delete(s.m, tokenKey(tok))
+	if sess, ok := s.m[k]; ok {
+		sess.AuthAt = time.Now()
+	}
 	s.mu.Unlock()
 }
 
-// DeleteUser revokes every session of a user (password change, removal).
-func (s *Sessions) DeleteUser(userID string) {
+// ForgetAuth makes all of a user's sessions confirm who they are again
+// before sensitive changes.
+func (s *Sessions) ForgetAuth(userID string) {
+	s.mu.Lock()
+	for _, v := range s.m {
+		if v.UserID == userID || userID == "" {
+			v.AuthAt = time.Time{}
+		}
+	}
+	s.mu.Unlock()
+}
+
+func (s *Sessions) Delete(tok string) {
+	s.mu.Lock()
+	delete(s.m, TokenKey(tok))
+	s.mu.Unlock()
+}
+
+// List returns copies of a user's live sessions, newest activity first.
+func (s *Sessions) List(userID string) []Session {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	var out []Session
+	for _, v := range s.m {
+		if v.UserID == userID && s.valid(v, now) {
+			out = append(out, *v)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].LastSeen.After(out[j].LastSeen) })
+	return out
+}
+
+// DeleteID revokes one of a user's sessions by its public ID.
+func (s *Sessions) DeleteID(userID, id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k, v := range s.m {
+		if v.UserID == userID && v.ID == id {
+			delete(s.m, k)
+			return true
+		}
+	}
+	return false
+}
+
+// DeleteUser revokes every session of a user (password change, removal),
+// except the session IDs listed in keep.
+func (s *Sessions) DeleteUser(userID string, keep ...string) {
 	s.mu.Lock()
 	for k, v := range s.m {
-		if v.UserID == userID {
+		if v.UserID == userID && !slices.Contains(keep, v.ID) {
 			delete(s.m, k)
 		}
 	}
@@ -183,7 +267,7 @@ func (s *Sessions) gc() {
 		now := time.Now()
 		s.mu.Lock()
 		for k, v := range s.m {
-			if now.Sub(v.LastSeen) > IdleTimeout || now.Sub(v.Created) > AbsoluteTimeout {
+			if !s.valid(v, now) {
 				delete(s.m, k)
 			}
 		}

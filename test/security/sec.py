@@ -38,7 +38,9 @@ src="".join(open(os.path.join(REPO,"internal/web",f)).read() for f in os.listdir
 routes=[m.split(" ",1) for m in sorted(set(re.findall(r'HandleFunc\("([A-Z]+ /api/[^"]+)"',src)))]
 for n in re.findall(r'crud\[store\.\w+\]\(s, "([a-z]+)"',src):
     routes += [["GET","/api/"+n],["POST","/api/"+n],["PUT","/api/"+n+"/{id}"],["DELETE","/api/"+n+"/{id}"]]
-public={"/api/session","/api/login","/api/setup"}
+public={"/api/session","/api/login","/api/setup","/api/passkey/login/begin","/api/passkey/login/finish",
+        "/api/invite/check","/api/invite/password","/api/invite/passkey/begin","/api/invite/passkey/finish",
+        "/api/oauth/{provider}/start","/api/oauth/{provider}/callback"}
 def fill(p): return re.sub(r"\{[a-z]+\}", lambda m: {"{ext}":"100","{folder}":"INBOX"}.get(m.group(0),"0123456789abcdef"), p)
 
 print("== 1. every API route requires a session")
@@ -63,6 +65,14 @@ for m,p in routes:
     if st!=403: bad2.append((m,p,st))
 check(not bad, "no CSRF token -> 403 on all %d mutating routes %s"%(len([r for r in routes if r[0]!="GET" and r[1] not in public]),bad))
 check(not bad2, "foreign Origin -> 403 on all mutating routes %s"%bad2)
+bad3=[]
+for m,p in routes:
+    if p in public and m=="POST" and p not in ("/api/login","/api/setup"):
+        st,_,_=req(m,fill(p),{"token":"x"*30},headers={"Origin":"https://evil.example"})
+        if st!=403: bad3.append((p,st))
+check(not bad3, "public sign-in endpoints refuse foreign Origin %s"%bad3)
+st,_,_=req("POST","invite/check",{"token":"A"*43})
+check(st in (404,429), "unknown invite token -> 404 (%d)"%st)
 st,_,_=req("POST","login",{"username":USER,"password":"x"},headers={"Origin":"https://evil.example"})
 check(st==403, "login from a foreign origin refused (login CSRF)")
 

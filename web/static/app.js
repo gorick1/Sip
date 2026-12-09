@@ -1,4 +1,6 @@
-import { h, clear, api, setCSRF, toast, attempt, modal, confirmBox, fmtTime, fmtSecs, pill, field, form, table, icon, tile, busy } from './ui.js';
+import { h, clear, api, setCSRF, toast, attempt, modal, confirmBox, fmtTime, fmtSecs, pill, field, form, table, icon, tile, busy, onReauth } from './ui.js';
+import { accountsPage, reauthSheet, inviteScreen, providerButton, takeHashMessage, installHint, installCard, isStandalone, initial } from './accounts.js';
+import { passkeySupported, conditionalSupported, getPasskey, passkeyError } from './webauthn.js';
 import { ttsSheet, voicePage, voicePicker, playButton, voiceLabel } from './voice.js';
 
 const app = document.getElementById('app');
@@ -37,8 +39,12 @@ const NAV = [
   ['', 'Voicemail', 'voicemail', 'voicemail', 'cyan'],
   ['', 'Wake-up calls', 'wakeup', 'alarm', 'orange'],
   ['System', null],
+  ['', 'Accounts', 'accounts', 'shield', 'blue'],
   ['', 'Settings', 'settings', 'gear', 'gray'],
 ];
+
+// Bottom tab bar on phones (the sidebar is hidden there).
+const TABS = [['dashboard', 'Overview', 'home'], ['extensions', 'Extensions', 'person'], ['phones', 'Phones', 'phone'], ['voicemail', 'Voicemail', 'voicemail'], ['more', 'More', 'more']];
 
 let applyBtn, astDot, side;
 
@@ -52,17 +58,20 @@ function shell() {
   applyBtn = h('button', { class: 'btn', onclick: applyChanges }, 'Apply changes');
   astDot = h('span', { class: 'dot', title: 'Asterisk connection' });
   const content = h('div', { class: 'content', id: 'content' });
+  tabbar = h('nav', { class: 'tabbar', 'aria-label': 'Sections' }, TABS.map(([r, label, ic]) =>
+    h('a', { href: '#/' + r, 'data-route': r }, icon(ic), h('span', {}, label))));
   app.replaceChildren(h('div', { class: 'shell' }, side,
     h('div', { class: 'main' },
       h('div', { class: 'top' },
-        h('button', { class: 'btn icon menu-btn', 'aria-label': 'Menu', onclick: () => side.classList.toggle('open') }, icon('menu')),
+        h('span', { class: 'brand-mini' }, h('span', { class: 'brand-mark' }, icon('phone'))),
         h('span', { class: 'status-chip' }, astDot, h('span', { id: 'astlabel' }, 'Asterisk')),
         h('span', { class: 'spacer' }),
         applyBtn,
-        h('span', { class: 'user-chip' }, h('span', { class: 'avatar' }, (session.username || '?').slice(0, 1)), h('span', { class: 'name' }, session.username)),
-        h('button', { class: 'btn icon plain', title: 'Log out', 'aria-label': 'Log out', onclick: logout }, icon('logout'))),
-      content)));
+        h('a', { class: 'user-chip', href: '#/accounts', title: 'Your account' }, h('span', { class: 'avatar' }, initial(session.username)), h('span', { class: 'name' }, session.username)),
+        h('button', { class: 'btn icon plain logout-btn', title: 'Log out', 'aria-label': 'Log out', onclick: logout }, icon('logout'))),
+      content)), tabbar, installHint());
 }
+let tabbar;
 
 // Spotlight-style quick search over pages and common actions (⌘K).
 function palette() {
@@ -100,6 +109,7 @@ document.addEventListener('keydown', (e) => {
 });
 
 async function refreshStatus() {
+  if (!session) return;
   try {
     status = await api('GET', '/status');
     astDot.className = 'dot' + (status.asterisk ? ' ok' : '');
@@ -125,30 +135,67 @@ async function logout() {
 }
 
 // ---------------- auth screens ----------------
-function loginScreen(setup) {
+let conditionalAbort = null;
+
+function loginScreen(setup, info = {}) {
+  conditionalAbort?.abort();
   const err = h('div', { class: 'err', hidden: true });
-  const specs = setup
-    ? [{ key: 'token', label: 'Setup token', hint: 'Printed in the SipDeck log on first start, and saved in the data folder as setup-token.' },
+  const showErr = (m) => { err.textContent = m; err.hidden = !m; };
+  const signedIn = (r) => { conditionalAbort?.abort(); session = r; setCSRF(r.csrf); start(); };
+  const brandEl = h('div', { class: 'brand' }, h('span', { class: 'brand-mark' }, icon('phone')), 'SipDeck');
+  const msg = takeHashMessage();
+  if (msg) showErr(msg.bad ? msg.text : '');
+
+  if (setup) {
+    const f = form([{ key: 'token', label: 'Setup token', hint: 'Printed in the SipDeck log on first start, and saved in the data folder as setup-token.' },
       { key: 'username', label: 'Admin username', placeholder: 'admin' },
-      { key: 'password', label: 'Password', type: 'secret', hint: 'At least 12 characters.' }]
-    : [{ key: 'username', label: 'Username' }, { key: 'password', label: 'Password', type: 'secret' }];
-  const f = form(specs);
-  const btn = h('button', { class: 'btn primary', type: 'submit' }, setup ? 'Create admin' : 'Sign in');
-  app.replaceChildren(h('div', { class: 'login' }, h('form', { class: 'card', onsubmit: async (e) => {
-    e.preventDefault(); btn.disabled = true; err.hidden = true;
-    try {
-      const r = await api('POST', setup ? '/setup' : '/login', f.values(), { allow401: true });
-      session = r; setCSRF(r.csrf); start();
-    } catch (ex) { err.textContent = ex.message; err.hidden = false; btn.disabled = false; }
-  } }, h('div', { class: 'brand' }, h('span', { class: 'brand-mark' }, icon('phone')), 'SipDeck'),
-  h('h1', {}, setup ? 'Welcome! Create your admin account.' : 'Sign in to your phone system'), h('div', { class: 'form' }, err, f.el, btn))));
+      { key: 'password', label: 'Password', type: 'secret', hint: 'At least 12 characters. You can add Face ID / passkeys after signing in.' }]);
+    const btn = h('button', { class: 'btn primary wide', type: 'submit' }, 'Create admin');
+    app.replaceChildren(h('div', { class: 'login' }, h('form', { class: 'card', onsubmit: async (e) => {
+      e.preventDefault(); showErr('');
+      try { signedIn(await busy(btn, () => api('POST', '/setup', f.values(), { allow401: true }))); } catch (ex) { showErr(ex.message); }
+    } }, brandEl, h('h1', {}, 'Welcome! Create your admin account.'), h('div', { class: 'form' }, err, f.el, btn))));
+    return;
+  }
+
+  const m = info.methods || {};
+  const pk = m.passkey && passkeySupported();
+  const user = h('input', { type: 'text', id: 'login-user', autocomplete: pk ? 'username webauthn' : 'username', autocapitalize: 'none', spellcheck: 'false', placeholder: 'Username', 'aria-label': 'Username' });
+  const pw = h('input', { type: 'password', autocomplete: 'current-password', placeholder: 'Password', 'aria-label': 'Password' });
+  const btn = h('button', { class: 'btn' + (pk ? '' : ' primary') + ' wide', type: 'submit' }, 'Sign in');
+  const passkeyLogin = async (conditional) => {
+    if (!conditional) conditionalAbort?.abort();
+    conditionalAbort = conditional ? new AbortController() : null;
+    const begin = await api('POST', '/passkey/login/begin', {}, { allow401: true });
+    const cred = await getPasskey(begin.options, { conditional, signal: conditionalAbort?.signal });
+    signedIn(await api('POST', '/passkey/login/finish', { ceremony: begin.ceremony, credential: cred }, { allow401: true }));
+  };
+  const pkBtn = pk ? h('button', { class: 'btn primary big wide', type: 'button' }, icon('faceid'), 'Sign in with passkey') : null;
+  if (pkBtn) pkBtn.onclick = () => busy(pkBtn, async () => { showErr(''); try { await passkeyLogin(false); } catch (e) { const t = passkeyError(e); if (t) showErr(t); } });
+  const providers = [m.google ? providerButton('google') : null, m.apple ? providerButton('apple') : null].filter(Boolean);
+  const elsewhere = !info.host_ok && info.public_url
+    ? h('p', { class: 'muted small-text center' }, 'Face ID, Google and Apple sign-in work at ', h('a', { href: info.public_url }, info.public_url.replace(/^https:\/\//, '')), '.') : null;
+
+  app.replaceChildren(h('div', { class: 'login' }, h('div', { class: 'card' }, brandEl, h('h1', {}, 'Sign in to your phone system'),
+    h('div', { class: 'form' }, err, pkBtn, providers, (pkBtn || providers.length) ? h('div', { class: 'or' }, 'or use your password') : null,
+      h('form', { class: 'form', onsubmit: async (e) => {
+        e.preventDefault(); showErr('');
+        try { signedIn(await busy(btn, () => api('POST', '/login', { username: user.value.trim(), password: pw.value }, { allow401: true }))); } catch (ex) { showErr(ex.message); }
+      } }, user, pw, btn), elsewhere))));
+
+  // Passkey autofill: suggestions appear in the username field's keyboard bar.
+  if (pk) conditionalSupported().then((ok) => { if (ok) passkeyLogin(true).catch(() => {}); });
 }
 
 async function boot() {
+  const inv = location.hash.match(/^#\/invite\/([A-Za-z0-9_-]{20,100})$/);
+  if (inv) return inviteScreen(app, inv[1], (r) => { session = r; start(); });
   const s = await api('GET', '/session', undefined, { allow401: true });
-  if (!s.authenticated) return loginScreen(s.setup_required);
+  if (!s.authenticated) return loginScreen(s.setup_required, s);
   session = s; setCSRF(s.csrf); start();
 }
+onReauth(reauthSheet);
+if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/sw.js').catch(() => { /* untrusted certificate: no offline support */ });
 
 function start() {
   shell();
@@ -164,10 +211,15 @@ setInterval(() => { if (session && document.visibilityState === 'visible') refre
 const PAGES = {};
 async function route() {
   if (!session) return;
-  const name = (location.hash.replace(/^#\/?/, '') || 'dashboard').split('/')[0];
+  const name = (location.hash.replace(/^#\/?/, '') || 'dashboard').split(/[/?]/)[0];
   const page = PAGES[name] || PAGES.dashboard;
+  const msg = takeHashMessage();
+  if (msg) toast(msg.text, msg.bad);
   side.classList.remove('open');
   for (const a of side.querySelectorAll('a')) a.classList.toggle('active', a.dataset.route === name);
+  const inMore = !TABS.some(([r]) => r === name);
+  for (const a of tabbar.querySelectorAll('a')) a.classList.toggle('active', a.dataset.route === name || (inMore && a.dataset.route === 'more'));
+  window.scrollTo(0, 0);
   const c = document.getElementById('content');
   clear(c);
   try { await page(c); } catch (e) { c.append(h('div', { class: 'err' }, e.message)); }
@@ -843,12 +895,24 @@ PAGES.settings = async (c) => {
   ], s);
   c.append(h('div', { class: 'card' }, f.el, h('div', { class: 'row mt' }, h('button', { class: 'btn primary', onclick: () => attempt(() => api('PUT', '/settings', f.values()), 'Saved — press Apply changes') }, 'Save'))));
 
-  c.append(h('h2', {}, 'Change your password'));
-  const pf = form([{ key: 'current', label: 'Current password', type: 'secret' }, { key: 'new', label: 'New password (12+ characters)', type: 'secret' }]);
-  c.append(h('div', { class: 'card' }, pf.el, h('div', { class: 'row mt' }, h('button', { class: 'btn', onclick: async () => {
-    const r = await attempt(() => api('POST', '/password', pf.values()), 'Password changed; other sessions were signed out');
-    setCSRF(r.csrf);
-  } }, 'Change password'))));
+  c.append(h('a', { class: 'card linkcard mt', href: '#/accounts' }, tile('shield', 'blue'),
+    h('div', { class: 'gt' }, h('div', { class: 't' }, 'Accounts & sign-in'), h('div', { class: 'muted small-text' }, 'Password, Face ID passkeys, Google and Apple sign-in, people and devices.')),
+    h('span', { class: 'go' }, icon('chevron'))));
+};
+
+PAGES.accounts = (c) => accountsPage(c, { header, route });
+
+// "More" on phones: every section as an iOS-style grouped list.
+PAGES.more = (c) => {
+  header(c, 'More');
+  let group = null;
+  for (const [sect, label, r, ic, color] of NAV) {
+    if (label === null) { c.append(h('div', { class: 'group-label' }, sect)); group = h('div', { class: 'group' }); c.append(group); continue; }
+    if (!group) { group = h('div', { class: 'group' }); c.append(group); }
+    group.append(h('a', { class: 'group-row link', href: '#/' + r }, tile(ic, color), h('div', { class: 'gt' }, h('div', { class: 't' }, label)), h('span', { class: 'go' }, icon('chevron'))));
+  }
+  c.append(h('div', { class: 'group mt' }, h('button', { class: 'group-row link danger', type: 'button', onclick: logout }, tile('logout', 'red'), h('div', { class: 'gt' }, h('div', { class: 't' }, 'Sign out')))));
+  if (!isStandalone()) c.append(installCard());
 };
 
 boot().catch((e) => { app.replaceChildren(h('div', { class: 'boot' }, 'Could not load SipDeck: ' + e.message)); });

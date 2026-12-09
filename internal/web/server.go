@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"mime"
 	"net"
 	"net/http"
 	"net/netip"
@@ -36,12 +37,24 @@ type Server struct {
 
 	Transcriber *voicemail.Transcriber
 
-	prevOnce  sync.Once
-	prev      *previewStore
-	sessions  *auth.Sessions
-	limiter   *auth.Limiter
-	uploadSem chan struct{}
-	mux       *http.ServeMux
+	// HTTPClient is used for Google / Apple sign-in (tests replace it).
+	HTTPClient *http.Client
+
+	prevOnce   sync.Once
+	prev       *previewStore
+	sessions   *auth.Sessions
+	limiter    *auth.Limiter
+	ceremonies *ceremonies
+	oauth      *oauthStates
+	oidcMu     sync.Mutex
+	oidcCache  map[string]*oidcProvider
+	uploadSem  chan struct{}
+	mux        *http.ServeMux
+}
+
+func init() {
+	// Go's table doesn't know the web app manifest type everywhere.
+	_ = mime.AddExtensionType(".webmanifest", "application/manifest+json")
 }
 
 type ctxKey int
@@ -51,6 +64,12 @@ const sessKey ctxKey = 1
 func (s *Server) Handler() http.Handler {
 	s.sessions = auth.NewSessions()
 	s.limiter = auth.NewLimiter()
+	s.ceremonies = &ceremonies{m: map[string]*ceremony{}}
+	s.oauth = &oauthStates{m: map[string]*oauthState{}}
+	s.oidcCache = map[string]*oidcProvider{}
+	if s.HTTPClient == nil {
+		s.HTTPClient = &http.Client{Timeout: 15 * time.Second}
+	}
 	s.uploadSem = make(chan struct{}, 2)
 	s.mux = http.NewServeMux()
 
@@ -58,6 +77,14 @@ func (s *Server) Handler() http.Handler {
 	s.mux.HandleFunc("GET /api/session", s.handleSession)
 	s.mux.HandleFunc("POST /api/login", s.handleLogin)
 	s.mux.HandleFunc("POST /api/setup", s.handleSetup)
+	s.mux.HandleFunc("POST /api/passkey/login/begin", s.handlePasskeyLoginBegin)
+	s.mux.HandleFunc("POST /api/passkey/login/finish", s.handlePasskeyLoginFinish)
+	s.mux.HandleFunc("POST /api/invite/check", s.handleInviteCheck)
+	s.mux.HandleFunc("POST /api/invite/password", s.handleInvitePassword)
+	s.mux.HandleFunc("POST /api/invite/passkey/begin", s.handleInvitePasskeyBegin)
+	s.mux.HandleFunc("POST /api/invite/passkey/finish", s.handleInvitePasskeyFinish)
+	s.mux.HandleFunc("GET /api/oauth/{provider}/start", s.handleOAuthStart)
+	s.mux.HandleFunc("GET /api/oauth/{provider}/callback", s.handleOAuthCallback)
 
 	s.routes()
 
@@ -81,7 +108,7 @@ func (s *Server) secure(next http.Handler) http.Handler {
 	csp := strings.Join([]string{
 		"default-src 'self'", "script-src 'self'", "style-src 'self'", "img-src 'self' data:",
 		"media-src 'self' blob:", "connect-src 'self'", "font-src 'self'", "object-src 'none'",
-		"base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",
+		"base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'", "manifest-src 'self'", "worker-src 'self'",
 	}, "; ")
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !s.adminAllowed(r) {
@@ -131,6 +158,7 @@ func (s *Server) authed(h handlerFunc) http.HandlerFunc {
 			jsonErr(w, http.StatusUnauthorized, "session expired")
 			return
 		}
+		r = r.WithContext(context.WithValue(r.Context(), sessKey, auth.TokenKey(c.Value)))
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			if !s.sameOrigin(r) || !auth.ConstantEqual(r.Header.Get("X-CSRF-Token"), sess.CSRF) {
 				jsonErr(w, http.StatusForbidden, "request blocked (CSRF check failed); reload the page")
@@ -244,182 +272,6 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 }
 
 var errNotFound = errors.New("not found")
-
-// ---- session endpoints ----
-
-func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
-	needsSetup := false
-	s.Store.Read(func(st *store.State) { needsSetup = len(st.Users) == 0 })
-	resp := map[string]any{"setup_required": needsSetup, "authenticated": false}
-	if c, err := r.Cookie(auth.CookieName); err == nil {
-		if sess := s.sessions.Get(c.Value); sess != nil {
-			resp["authenticated"] = true
-			resp["username"] = sess.Username
-			resp["csrf"] = sess.CSRF
-		}
-	}
-	jsonOut(w, http.StatusOK, resp)
-}
-
-func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
-	if !s.sameOrigin(r) {
-		jsonErr(w, http.StatusForbidden, "cross-site request blocked")
-		return
-	}
-	var req struct {
-		Username string `json:"username"`
-		Password string `json:"password"`
-	}
-	if !readJSON(w, r, &req) {
-		return
-	}
-	req.Username = strings.ToLower(strings.TrimSpace(req.Username))
-	if len(req.Username) > 64 || len(req.Password) > 256 {
-		jsonErr(w, http.StatusBadRequest, "invalid credentials")
-		return
-	}
-	keys := []string{"ip:" + s.clientIP(r), "user:" + req.Username}
-	if ok, wait := s.limiter.Allowed(keys...); !ok {
-		jsonErr(w, http.StatusTooManyRequests, "too many failed attempts; try again in "+wait.String())
-		return
-	}
-	var user store.User
-	s.Store.Read(func(st *store.State) {
-		for _, u := range st.Users {
-			if u.Username == req.Username {
-				user = u
-			}
-		}
-	})
-	// Always run a hash so timing doesn't reveal valid usernames.
-	ok := auth.VerifyPassword(user.PasswordHash, req.Password) && user.ID != ""
-	if !ok {
-		s.limiter.Fail(keys...)
-		s.Log.Warn("login failed", "ip", s.clientIP(r))
-		jsonErr(w, http.StatusUnauthorized, "invalid username or password")
-		return
-	}
-	s.limiter.Success(keys...)
-	tok, sess := s.sessions.Create(user.ID, user.Username)
-	s.setCookie(w, tok, int(auth.AbsoluteTimeout.Seconds()))
-	s.Log.Info("login", "user", user.Username, "ip", s.clientIP(r))
-	jsonOut(w, http.StatusOK, map[string]any{"authenticated": true, "username": user.Username, "csrf": sess.CSRF})
-}
-
-func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request, _ *auth.Session) {
-	if c, err := r.Cookie(auth.CookieName); err == nil {
-		s.sessions.Delete(c.Value)
-	}
-	s.setCookie(w, "", -1)
-	jsonOut(w, http.StatusOK, map[string]bool{"ok": true})
-}
-
-func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
-	if !s.sameOrigin(r) {
-		jsonErr(w, http.StatusForbidden, "cross-site request blocked")
-		return
-	}
-	var req struct {
-		Token    string `json:"token"`
-		Username string `json:"username"`
-		Password string `json:"password"`
-	}
-	if !readJSON(w, r, &req) {
-		return
-	}
-	keys := []string{"ip:" + s.clientIP(r)}
-	if ok, wait := s.limiter.Allowed(keys...); !ok {
-		jsonErr(w, http.StatusTooManyRequests, "too many attempts; try again in "+wait.String())
-		return
-	}
-	if s.SetupToken == "" || !auth.ConstantEqual(strings.TrimSpace(req.Token), s.SetupToken) {
-		s.limiter.Fail(keys...)
-		jsonErr(w, http.StatusForbidden, "setup token is wrong (see the SipDeck log or setup-token file)")
-		return
-	}
-	req.Username = strings.ToLower(strings.TrimSpace(req.Username))
-	if err := auth.CheckPasswordPolicy(req.Password, req.Username); err != nil {
-		jsonErr(w, http.StatusUnprocessableEntity, err.Error())
-		return
-	}
-	hash, err := auth.HashPassword(req.Password)
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	u := store.User{ID: store.NewID(), Username: req.Username, PasswordHash: hash, CreatedAt: time.Now(), PasswordAt: time.Now()}
-	err = s.Store.Update(false, func(st *store.State) error {
-		if len(st.Users) > 0 {
-			return &store.ValidationError{Msg: "setup already completed"}
-		}
-		st.Users = append(st.Users, u)
-		return nil
-	})
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	s.SetupToken = ""
-	tok, sess := s.sessions.Create(u.ID, u.Username)
-	s.setCookie(w, tok, int(auth.AbsoluteTimeout.Seconds()))
-	s.Log.Info("initial admin created", "user", u.Username)
-	jsonOut(w, http.StatusOK, map[string]any{"authenticated": true, "username": u.Username, "csrf": sess.CSRF})
-}
-
-func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
-	var req struct {
-		Current string `json:"current"`
-		New     string `json:"new"`
-	}
-	if !readJSON(w, r, &req) {
-		return
-	}
-	keys := []string{"ip:" + s.clientIP(r), "user:" + sess.Username}
-	if ok, wait := s.limiter.Allowed(keys...); !ok {
-		jsonErr(w, http.StatusTooManyRequests, "too many attempts; try again in "+wait.String())
-		return
-	}
-	var hash string
-	s.Store.Read(func(st *store.State) {
-		for _, u := range st.Users {
-			if u.ID == sess.UserID {
-				hash = u.PasswordHash
-			}
-		}
-	})
-	if !auth.VerifyPassword(hash, req.Current) || hash == "" {
-		s.limiter.Fail(keys...)
-		jsonErr(w, http.StatusForbidden, "current password is wrong")
-		return
-	}
-	if err := auth.CheckPasswordPolicy(req.New, sess.Username); err != nil {
-		jsonErr(w, http.StatusUnprocessableEntity, err.Error())
-		return
-	}
-	nh, err := auth.HashPassword(req.New)
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	err = s.Store.Update(false, func(st *store.State) error {
-		for i := range st.Users {
-			if st.Users[i].ID == sess.UserID {
-				st.Users[i].PasswordHash = nh
-				st.Users[i].PasswordAt = time.Now()
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	// Revoke all sessions (including this one) and issue a fresh one.
-	s.sessions.DeleteUser(sess.UserID)
-	tok, ns := s.sessions.Create(sess.UserID, sess.Username)
-	s.setCookie(w, tok, int(auth.AbsoluteTimeout.Seconds()))
-	jsonOut(w, http.StatusOK, map[string]any{"ok": true, "csrf": ns.CSRF})
-}
 
 func withTimeout(r *http.Request, d time.Duration) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(r.Context(), d)

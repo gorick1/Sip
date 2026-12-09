@@ -38,7 +38,7 @@ func TestPolicy(t *testing.T) {
 
 func TestSessions(t *testing.T) {
 	s := &Sessions{m: map[string]*Session{}}
-	tok, sess := s.Create("u1", "admin")
+	tok, sess := s.Create("u1", "admin", "password", "127.0.0.1", "test")
 	if got := s.Get(tok); got == nil || got.CSRF != sess.CSRF {
 		t.Fatal("session lookup failed")
 	}

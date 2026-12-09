@@ -25,7 +25,7 @@ var telnyxMatch = []string{"192.76.120.0/24", "64.16.250.0/24", "185.246.41.0/24
 func (s *Server) routes() {
 	a := s.authed
 	s.mux.HandleFunc("POST /api/logout", a(s.handleLogout))
-	s.mux.HandleFunc("POST /api/password", a(s.handlePassword))
+	s.accountRoutes()
 	s.mux.HandleFunc("GET /api/status", a(s.handleStatus))
 	s.mux.HandleFunc("POST /api/apply", a(s.handleApply))
 	s.mux.HandleFunc("GET /api/settings", a(s.handleGetSettings))

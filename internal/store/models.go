@@ -1,6 +1,9 @@
 package store
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // State is the whole configuration. It is persisted as one JSON document.
 type State struct {
@@ -23,6 +26,7 @@ type State struct {
 	WakeupCalls     []WakeupCall     `json:"wakeup_calls"`
 	Provisioning    Provisioning     `json:"provisioning"`
 	Speech          Speech           `json:"speech"`
+	Auth            AuthSettings     `json:"auth"`
 	Dirty           bool             `json:"dirty"`
 	AppliedAt       *time.Time       `json:"applied_at,omitempty"`
 }
@@ -43,12 +47,58 @@ type Settings struct {
 }
 
 type User struct {
-	ID           string    `json:"id"`
-	Username     string    `json:"username"`
-	PasswordHash string    `json:"password_hash"`
-	CreatedAt    time.Time `json:"created_at"`
-	PasswordAt   time.Time `json:"password_at"`
+	ID           string     `json:"id"`
+	Username     string     `json:"username"`
+	Name         string     `json:"name,omitempty"`
+	PasswordHash string     `json:"password_hash,omitempty"` // empty: signs in with a passkey or Google/Apple only
+	CreatedAt    time.Time  `json:"created_at"`
+	PasswordAt   time.Time  `json:"password_at"`
+	LastLogin    *time.Time `json:"last_login,omitempty"`
+	// Handle is the WebAuthn user handle (random, base64url), created with
+	// the first passkey. It is what a passkey says it belongs to.
+	Handle     string     `json:"handle,omitempty"`
+	Passkeys   []Passkey  `json:"passkeys,omitempty"`
+	Identities []Identity `json:"identities,omitempty"`
+	// A pending invite / sign-in link: sha256 of the token, never the token.
+	InviteHash    string     `json:"invite_hash,omitempty"`
+	InviteExpires *time.Time `json:"invite_expires,omitempty"`
 }
+
+// Passkey is a WebAuthn credential. Credential holds the library's JSON
+// record (public key, sign count, flags); CredID is its base64url ID.
+type Passkey struct {
+	ID         string          `json:"id"`
+	Name       string          `json:"name"`
+	CredID     string          `json:"cred_id"`
+	Credential json.RawMessage `json:"credential"`
+	Synced     bool            `json:"synced"` // backed up, e.g. iCloud Keychain
+	CreatedAt  time.Time       `json:"created_at"`
+	LastUsed   *time.Time      `json:"last_used,omitempty"`
+}
+
+// Identity links a Google or Apple account (by its stable subject ID) to a user.
+type Identity struct {
+	Provider string    `json:"provider"` // google | apple
+	Subject  string    `json:"subject"`
+	Email    string    `json:"email,omitempty"` // for display only; never used to match
+	LinkedAt time.Time `json:"linked_at"`
+}
+
+// AuthSettings configures passkeys and Google / Apple sign-in.
+type AuthSettings struct {
+	// PublicURL is the https address SipDeck is opened at, e.g.
+	// https://sipdeck.example.com:8443. Passkeys and Google/Apple need a
+	// real host name (not an IP) with a trusted certificate.
+	PublicURL          string `json:"public_url"`
+	GoogleClientID     string `json:"google_client_id"`
+	GoogleClientSecret string `json:"google_client_secret,omitempty"`
+	AppleServicesID    string `json:"apple_services_id"`
+	AppleTeamID        string `json:"apple_team_id"`
+	AppleKeyID         string `json:"apple_key_id"`
+	ApplePrivateKey    string `json:"apple_private_key,omitempty"` // .p8 PEM
+}
+
+var Providers = []string{"google", "apple"}
 
 type Extension struct {
 	ID          string   `json:"id"`
