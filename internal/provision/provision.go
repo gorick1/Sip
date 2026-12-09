@@ -536,6 +536,12 @@ type Server struct {
 		RingPicture(ctx context.Context, token string) ([]byte, bool)
 		ServeVideoByKey(w http.ResponseWriter, r *http.Request, key string) bool
 	}
+	// CA is SipDeck's local certificate authority (DER), offered at
+	// /sipdeck-ca.crt and /sipdeck-ca.mobileconfig so a phone can trust
+	// SipDeck before it can open the HTTPS page without a warning. Nil = off.
+	CA func() []byte
+	// CAProfile wraps the CA in an iOS configuration profile.
+	CAProfile func(der []byte) []byte
 }
 
 var (
@@ -599,6 +605,23 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			time.Sleep(500 * time.Millisecond)
 			http.NotFound(w, r)
 		}
+		return
+	}
+	if s.CA != nil && (r.URL.Path == "/sipdeck-ca.crt" || r.URL.Path == "/sipdeck-ca.mobileconfig") {
+		der := s.CA()
+		if der == nil {
+			http.NotFound(w, r)
+			return
+		}
+		if r.URL.Path == "/sipdeck-ca.crt" {
+			w.Header().Set("Content-Type", "application/x-x509-ca-cert")
+			w.Header().Set("Content-Disposition", `attachment; filename="sipdeck-ca.crt"`)
+			w.Write(der)
+			return
+		}
+		w.Header().Set("Content-Type", "application/x-apple-aspen-config")
+		w.Header().Set("Content-Disposition", `attachment; filename="sipdeck.mobileconfig"`)
+		w.Write(s.CAProfile(der))
 		return
 	}
 	path := r.URL.Path

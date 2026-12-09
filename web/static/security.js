@@ -6,9 +6,11 @@ const EVENTS = { ChallengeResponseFailed: 'Wrong password', InvalidAccountID: 'U
 const until = (b) => b.until ? fmtTime(b.until) : 'Until removed';
 
 export async function securityPage(c, { header }) {
-  header(c, 'Security', 'SipDeck watches for anyone guessing SIP passwords and blocks their address in Asterisk for a while.');
+  header(c, 'Security', 'A trusted connection to this box, and automatic blocking of anyone guessing SIP passwords.');
+  const tlsBox = h('div', { id: 'tls-card' });
   const box = h('div', { id: 'sip-guard' });
-  c.append(box);
+  c.append(tlsBox, box);
+  quiet(api('GET', '/tls')).then((t) => t && drawTLS(tlsBox, t));
   const draw = (v) => {
     clear(box);
     const s = v.settings;
@@ -55,6 +57,70 @@ export async function securityPage(c, { header }) {
     }) }, 'Save'))));
   };
   draw(await api('GET', '/security/sip'));
+}
+
+// Trusted HTTPS: SipDeck's own certificate authority, trusted once per device.
+const STEPS = [
+  ['iPhone and iPad', [
+    'Scan the code with the Camera, or open the profile link in Safari.',
+    'Open Settings → Profile Downloaded → Install.',
+    'Then Settings → General → About → Certificate Trust Settings, and turn on SipDeck.',
+  ]],
+  ['Mac', [
+    'Download the certificate and open it. Keychain Access adds it to the System keychain.',
+    'Double-click “SipDeck…”, open Trust, and set “When using this certificate” to Always Trust.',
+  ]],
+  ['Windows', [
+    'Download the certificate and open it, then choose Install Certificate.',
+    'Pick Local Machine, then “Place all certificates in the following store” → Trusted Root Certification Authorities.',
+  ]],
+  ['Android', [
+    'Download the certificate.',
+    'Settings → Security → More security settings → Encryption & credentials → Install a certificate → CA certificate.',
+  ]],
+  ['Linux and Firefox', [
+    'Firefox: Settings → Privacy & Security → Certificates → View Certificates → Authorities → Import, and tick “Trust this CA to identify websites”.',
+    'Linux: copy the file to /usr/local/share/ca-certificates/ and run sudo update-ca-certificates.',
+  ]],
+];
+
+function drawTLS(box, t) {
+  clear(box);
+  box.append(h('h2', {}, 'Secure connection'));
+  if (t.mode === 'proxy') {
+    box.append(h('div', { class: 'card' }, h('p', { class: 'muted' }, 'SipDeck is behind your own HTTPS proxy, which looks after the certificate.')));
+    return;
+  }
+  if (t.mode === 'custom') {
+    box.append(h('div', { class: 'card' }, h('p', { class: 'muted' }, 'SipDeck is using the certificate you set with SIPDECK_TLS_CERT.')));
+    return;
+  }
+  if (t.mode !== 'local' || !t.info) return;
+  const i = t.info;
+  const days = Math.round((new Date(i.cert_expires) - Date.now()) / 86400000);
+  const names = [...(i.names || []), ...(i.addresses || [])];
+  const left = h('div', { class: 'tls-main' },
+    h('p', {}, 'SipDeck made its own certificate authority so your browser can trust this box with no warning. Trust it once on each device — it can only vouch for addresses on your home network, never for real websites.'),
+    h('dl', { class: 'facts' },
+      h('dt', {}, 'Fingerprint'), h('dd', {}, h('code', { class: 'fp', id: 'tls-fp' }, i.ca_fingerprint)),
+      h('dt', {}, 'Works for'), h('dd', { id: 'tls-names', class: 'chips' }, names.map((n) => h('code', { class: 'chip' }, n))),
+      h('dt', {}, 'Certificate'), h('dd', {}, `Renews by itself · good for ${days} more days`),
+      h('dt', {}, 'Authority'), h('dd', {}, `${i.ca_name} · until ${fmtTime(i.ca_expires)}`)),
+    h('div', { class: 'row mt' },
+      h('a', { class: 'btn primary', href: '/api/tls/ca.crt', download: 'sipdeck-ca.crt', id: 'tls-download' }, icon('lock'), 'Download certificate'),
+      h('a', { class: 'btn', href: '/api/tls/ca.mobileconfig', download: 'sipdeck.mobileconfig' }, 'iPhone profile'),
+      h('button', { class: 'btn', type: 'button', id: 'tls-renew', onclick: (e) => busy(e.currentTarget, async () => {
+        if (!await confirmBox('Make a new certificate for this box now? Devices that trust SipDeck keep working.', 'Renew')) return;
+        const r = await quiet(attempt(() => api('POST', '/tls/renew'), 'New certificate made'));
+        if (r) drawTLS(box, { ...t, info: r.info });
+      }) }, 'Renew now')));
+  const right = t.profile_qr ? h('div', { class: 'tls-qr' },
+    h('img', { src: t.profile_qr, alt: 'Code for the iPhone profile', width: 150, height: 150 }),
+    h('div', { class: 'muted small-text' }, 'Scan with an iPhone camera'),
+    h('code', { class: 'small-text' }, t.profile_url)) : null;
+  const steps = h('div', { class: 'tls-steps mt' }, STEPS.map(([name, list]) =>
+    h('details', {}, h('summary', {}, name), h('ol', {}, list.map((x) => h('li', {}, x))))));
+  box.append(h('div', { class: 'card tls-card' }, h('div', { class: 'tls-grid' }, left, right), steps));
 }
 
 function addBlock(v, draw) {

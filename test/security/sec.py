@@ -3,14 +3,14 @@
 deletes items, and deliberately triggers the login lockout at the end).
 
   SIPDECK_HOST=127.0.0.1 SIPDECK_PORT=8443 SIPDECK_USER=admin SIPDECK_PASS='...' \
-  SIPDECK_CA=/var/lib/sipdeck/tls/cert.pem SIPDECK_PROV=http://127.0.0.1:8088 python3 test/security/sec.py
+  SIPDECK_CA=/var/lib/sipdeck/tls/ca.pem SIPDECK_PROV=http://127.0.0.1:8088 python3 test/security/sec.py
 """
 import json, ssl, http.client, sys, re, time, uuid, os
 HOST=os.environ.get("SIPDECK_HOST","127.0.0.1"); PORT=int(os.environ.get("SIPDECK_PORT","8443"))
 USER=os.environ.get("SIPDECK_USER","admin"); PASS=os.environ["SIPDECK_PASS"]
 REPO=os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 ASTDIR=os.environ.get("SIPDECK_ASTERISK_DIR","/etc/asterisk")
-ctx = ssl.create_default_context(cafile=os.environ.get("SIPDECK_CA","/var/lib/sipdeck/tls/cert.pem"))
+ctx = ssl.create_default_context(cafile=os.environ.get("SIPDECK_CA","/var/lib/sipdeck/tls/ca.pem"))
 ctx.check_hostname = False
 cookie=None; csrf=None
 def req(method, path, body=None, headers=None, raw=False, ctype="application/json", origin=True, csrf_on=True, ck=True):
@@ -413,6 +413,45 @@ st,_,_=req("POST","health/test",{},headers={"Origin":"https://evil.example"})
 check(st==403, "test alert from a foreign origin refused -> %d"%st)
 st,j2,_=req("POST","health/check",{})
 check(st==200, "check now -> %d"%st)
+
+print("== 5l. trusted HTTPS (local certificate authority)")
+import subprocess, urllib.request
+st,t,_=req("GET","tls")
+check(st==200 and t.get("mode") in ("local","custom","proxy"), "tls status -> %d %s"%(st,t.get("mode") if isinstance(t,dict) else t))
+check("PRIVATE KEY" not in json.dumps(t) and "BEGIN" not in json.dumps(t), "tls status has no keys or PEM")
+if t.get("mode")=="local":
+    strict=ssl.create_default_context(cafile=os.environ.get("SIPDECK_CA","/var/lib/sipdeck/tls/ca.pem"))
+    try:
+        c=http.client.HTTPSConnection(HOST,PORT,context=strict,timeout=10); c.request("GET","/api/session"); c.getresponse().read(); ok=True
+    except Exception as e: ok=False; print("   ",e)
+    check(ok, "browser-style check passes: certificate chains to the SipDeck CA and names %s"%HOST)
+    def x509txt(der): return subprocess.run(["openssl","x509","-inform","DER","-noout","-text"],input=der,capture_output=True).stdout.decode()
+    st,der,r=req("GET","tls/ca.crt")
+    check(st==200 and r.getheader("Content-Type")=="application/x-x509-ca-cert", "CA download -> %d"%st)
+    ca=x509txt(der)
+    check("CA:TRUE" in ca and "pathlen:0" in ca, "CA can't sign other CAs (pathlen 0)")
+    check("Name Constraints" in ca and "critical" in ca.split("Name Constraints")[1][:20] and "192.168.0.0" in ca, "CA is name-constrained to home-network addresses")
+    leaf=ssl.get_server_certificate((HOST,PORT))
+    lt=subprocess.run(["openssl","x509","-noout","-text"],input=leaf.encode(),capture_output=True).stdout.decode()
+    check("CA:FALSE" in lt and "TLS Web Server Authentication" in lt, "served certificate is a leaf for servers only")
+    m=re.search(r"Not Before: (.*)\n\s*Not After : (.*)",lt)
+    if m:
+        days=(time.mktime(time.strptime(m.group(2).strip(),"%b %d %H:%M:%S %Y %Z"))-time.mktime(time.strptime(m.group(1).strip(),"%b %d %H:%M:%S %Y %Z")))/86400
+        check(days<=398, "leaf lasts %d days (browsers allow 398)"%days)
+    st,p,r=req("GET","tls/ca.mobileconfig")
+    check(st==200 and b"com.apple.security.root" in p and b"PRIVATE" not in p, "iPhone profile has only the public certificate")
+    st,_,_=req("POST","tls/renew",{},csrf_on=False)
+    check(st==403, "renew needs the CSRF token -> %d"%st)
+    PROV=os.environ.get("SIPDECK_PROV")
+    if PROV:
+        try: pd=urllib.request.urlopen(PROV+"/sipdeck-ca.crt",timeout=5).read()
+        except Exception as e: pd=b""
+        check(pd==der, "provisioning server hands out the same CA certificate")
+        for path in ["/ca-key.pem","/key.pem","/tls/ca-key.pem","/sipdeck-ca.crt/../ca-key.pem","/sipdeck-ca.key","/..%2fca-key.pem"]:
+            try: code=urllib.request.urlopen(PROV+path,timeout=5).status; body=b""
+            except urllib.error.HTTPError as e: code=e.code
+            except Exception: code=0
+            check(code in (400,403,404), "provisioning %s not served -> %d"%(path,code))
 
 print("== 6. request limits")
 st,_,_=req("POST","extensions",b'{"number":"1","name":"'+b"A"*(3<<20)+b'"}',raw=True)

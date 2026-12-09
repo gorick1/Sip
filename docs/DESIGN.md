@@ -86,8 +86,10 @@ malicious uploads, and config injection into Asterisk.
    absolute (12 h) expiry, rotated on login, revoked on logout/password change.
 3. **CSRF** — every state-changing request needs the per-session CSRF token
    in `X-CSRF-Token` *and* a same-origin `Origin`/`Sec-Fetch-Site`.
-4. **Transport** — HTTPS by default (self-signed cert generated on first run
-   if none is supplied); HSTS when TLS is on.
+4. **Transport** — HTTPS by default, from SipDeck's own name-constrained
+   local CA (private addresses and home names only, path length 0, 397-day
+   server certificates renewed automatically; see HTTPS.md) unless a
+   certificate is supplied; HSTS when TLS is on.
 5. **Headers** — strict CSP (`default-src 'self'`, no inline script/style,
    `frame-ancestors 'none'`), `X-Content-Type-Options`, `Referrer-Policy`,
    `Permissions-Policy`, `Cross-Origin-Opener-Policy`.

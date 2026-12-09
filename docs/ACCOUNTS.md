@@ -37,12 +37,13 @@ Extensions, Phones and Voicemail; **More** has everything else.
 again now and then, and the app won't keep its screens offline. Everything
 else still works.
 
-1. Download `/var/lib/sipdeck/tls/cert.pem` from the server and AirDrop or
-   email it to the iPhone.
-2. Install it under Settings → General → VPN & Device Management.
+1. On a computer, open Security → Secure connection and scan the QR code
+   with the iPhone camera (or open the profile link in Safari).
+2. Install it under Settings → Profile Downloaded.
 3. Turn it on under Settings → General → About → Certificate Trust Settings.
 
-The certificate is made for the server's name and its IP addresses.
+You only do this once; renewals and address changes keep working. See
+[HTTPS.md](HTTPS.md).
 
 ## How it stays secure
 

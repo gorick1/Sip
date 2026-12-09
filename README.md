@@ -38,6 +38,7 @@ See [`docs/DESIGN.md`](docs/DESIGN.md) for the full plan and security design.
 | **Voicemail** | Per-extension boxes; listen to and delete messages in the browser; MWI on phones. Optional **Whisper** transcription shown next to each message and sent to Home Assistant. **E-mail** each new message to its owner with the transcript and the recording attached, through Gmail, iCloud, Outlook or any SMTP server; no mail server on the box. See [docs/EMAIL.md](docs/EMAIL.md). |
 | **Wake-up calls** | Callers dial `*62`, pick a **character** from your **menus**, key in the time (HHMM; optional AM/PM and repeat prompts), and hear the character confirm. At wake time SipDeck calls the extension, plays that character’s wake-up recording, and offers “1 = I’m up, 2 = snooze”. Retries if unanswered, daily/weekday repeats, schedule from the web too, and optional **Home Assistant webhook** events (scheduled / done / missed) for automations. |
 | **Health and alerts** | One page that checks Asterisk, every trunk's registration, adopted desk phones, disk space, nightly backups, the web certificate, voicemail e-mail and the Piper/Whisper/Home Assistant servers every 30 seconds. When something stays broken you get a push on your phone through the Home Assistant app, a webhook event and/or an e-mail, and another when it's fixed. See [docs/HEALTH.md](docs/HEALTH.md). |
+| **Trusted HTTPS** | SipDeck makes its own certificate authority, locked to home-network addresses, so the admin page opens with a padlock once you trust it — scan a QR code on an iPhone, or download the certificate on a computer. It renews by itself and follows address changes. See [docs/HTTPS.md](docs/HTTPS.md). |
 
 ## Try it first with Docker (any Linux box, leaves FreePBX alone)
 
@@ -66,8 +67,11 @@ secret, builds SipDeck and starts it under a hardened systemd unit. It prints
 a one-time **setup token**; open `https://<server>:8443/`, enter the token and
 create your admin account (12+ character password).
 
-The first visit shows a certificate warning because SipDeck generates a
-self-signed certificate. To use your own, set `SIPDECK_TLS_CERT` and
+The very first visit shows a certificate warning. SipDeck makes its own
+small certificate authority that can only vouch for home-network addresses;
+trust it once on each device (Security → Secure connection has a QR code for
+iPhones) and the warning is gone for good — see [docs/HTTPS.md](docs/HTTPS.md).
+To use your own certificate instead, set `SIPDECK_TLS_CERT` and
 `SIPDECK_TLS_KEY`, or put SipDeck behind a TLS reverse proxy on the same host
 (`SIPDECK_LISTEN=127.0.0.1:8080`, `SIPDECK_DISABLE_TLS=1`, `SIPDECK_TRUSTED_PROXY=1`).
 
@@ -126,7 +130,7 @@ domain. See [docs/ACCOUNTS.md](docs/ACCOUNTS.md).
 | Variable | Default | Meaning |
 |---|---|---|
 | `SIPDECK_LISTEN` | `:8443` | Admin UI (HTTPS). |
-| `SIPDECK_TLS_CERT` / `SIPDECK_TLS_KEY` | self-signed | Certificate files. |
+| `SIPDECK_TLS_CERT` / `SIPDECK_TLS_KEY` | SipDeck's local CA | Certificate files. |
 | `SIPDECK_DISABLE_TLS` | — | `1` only behind a TLS proxy; requires a loopback `SIPDECK_LISTEN`. |
 | `SIPDECK_TRUSTED_PROXY` | — | `1` to read the client IP from `X-Forwarded-For` (loopback proxy only). |
 | `SIPDECK_ADMIN_ALLOW` | LAN + Tailscale | Comma-separated networks allowed to open the admin UI (default: loopback, 10/8, 172.16/12, 192.168/16, 100.64/10, fd00::/8, fe80::/10). `any` disables the check — don't. |

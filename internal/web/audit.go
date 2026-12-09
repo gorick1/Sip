@@ -95,6 +95,7 @@ var actions = map[string]string{
 	"POST /api/speech/test":                      "Tested the voice servers",
 	"PUT /api/health/alerts":                     "Changed alert settings",
 	"POST /api/health/test":                      "Sent a test alert",
+	"POST /api/tls/renew":                        "Made a new HTTPS certificate",
 }
 
 // quiet routes change nothing worth logging.

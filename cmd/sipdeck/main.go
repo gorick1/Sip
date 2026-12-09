@@ -3,18 +3,11 @@ package main
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/tls"
-	"crypto/x509"
-	"crypto/x509/pkix"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"github.com/gorick1/Sip/internal/door"
 	"log/slog"
-	"math/big"
 	"net"
 	"net/http"
 	"net/netip"
@@ -46,6 +39,7 @@ import (
 	"github.com/gorick1/Sip/internal/sipguard"
 	"github.com/gorick1/Sip/internal/speech"
 	"github.com/gorick1/Sip/internal/store"
+	"github.com/gorick1/Sip/internal/tlsca"
 	"github.com/gorick1/Sip/internal/voicemail"
 	"github.com/gorick1/Sip/internal/wakeup"
 	"github.com/gorick1/Sip/internal/web"
@@ -251,6 +245,21 @@ func run(log *slog.Logger) error {
 		}}
 	go vmMail.Run(ctx)
 
+	// Trusted HTTPS: SipDeck's own certificate authority, unless a
+	// certificate was configured or a TLS proxy sits in front.
+	var tlsMgr *tlsca.Manager
+	if !cfg.DisableTLS && cfg.TLSCert == "" {
+		tlsMgr = &tlsca.Manager{Dir: filepath.Join(cfg.DataDir, "tls"), Log: log, Names: func() []string {
+			names := []string{cfg.PBXHost}
+			st.Read(func(s *store.State) { names = append(names, s.Settings.PBXHost) })
+			return names
+		}}
+		if err := tlsMgr.Ensure(); err != nil {
+			return fmt.Errorf("setting up HTTPS: %w", err)
+		}
+		go tlsMgr.Run(ctx.Done())
+	}
+
 	// Health checks and alerts.
 	certPath := func() string {
 		if cfg.DisableTLS {
@@ -319,9 +328,17 @@ func run(log *slog.Logger) error {
 		}}
 	go monitor.Run(ctx)
 
-	webSrv := &web.Server{Health: monitor, Version: version, Cfg: cfg, Store: st, PBX: p, Media: conv, Wakeup: wk, Log: log, Static: webui.FS(), SetupToken: setupToken, Transcriber: tr, Mailer: vmMail, SIPGuard: guard, Audit: &audit.Log{Dir: filepath.Join(cfg.DataDir, "audit")}, HA: haButtons, Pictures: pics, Mobile: appLinks, Door: doors, Calls: history,
+	webSrv := &web.Server{Health: monitor, Version: version, TLS: tlsMgr, Cfg: cfg, Store: st, PBX: p, Media: conv, Wakeup: wk, Log: log, Static: webui.FS(), SetupToken: setupToken, Transcriber: tr, Mailer: vmMail, SIPGuard: guard, Audit: &audit.Log{Dir: filepath.Join(cfg.DataDir, "audit")}, HA: haButtons, Pictures: pics, Mobile: appLinks, Door: doors, Calls: history,
 		Versions: &backup.Versions{Dir: filepath.Join(cfg.DataDir, "versions")}, Backups: backups,
-		OnRestore: func() { history.Load(); doors.Visits.Reload() }}
+		OnRestore: func() {
+			history.Load()
+			doors.Visits.Reload()
+			if tlsMgr != nil {
+				if err := tlsMgr.Ensure(); err != nil {
+					log.Warn("reloading HTTPS certificate after restore failed", "err", err)
+				}
+			}
+		}}
 	adminHTTP := &http.Server{
 		Addr:              cfg.ListenAddr,
 		Handler:           webSrv.Handler(),
@@ -341,6 +358,10 @@ func run(log *slog.Logger) error {
 		})
 		return h
 	}}
+	if tlsMgr != nil {
+		provSrv.CA = tlsMgr.CADER
+		provSrv.CAProfile = func(der []byte) []byte { return tlsca.MobileConfig(der, tlsMgr.Info().CAName) }
+	}
 	provHTTP := &http.Server{Addr: cfg.ProvListenAddr, Handler: provSrv, ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10,
 		ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelDebug)}
@@ -352,14 +373,14 @@ func run(log *slog.Logger) error {
 			errc <- adminHTTP.ListenAndServe()
 			return
 		}
-		cert, key, err := ensureCert(cfg)
-		if err != nil {
-			errc <- err
+		log.Info("admin UI listening", "addr", "https://"+cfg.ListenAddr)
+		if tlsMgr != nil {
+			adminHTTP.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: tlsMgr.GetCertificate}
+			errc <- adminHTTP.ListenAndServeTLS("", "")
 			return
 		}
 		adminHTTP.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12}
-		log.Info("admin UI listening", "addr", "https://"+cfg.ListenAddr)
-		errc <- adminHTTP.ListenAndServeTLS(cert, key)
+		errc <- adminHTTP.ListenAndServeTLS(cfg.TLSCert, cfg.TLSKey)
 	}()
 	go func() {
 		log.Info("provisioning server listening", "addr", cfg.ProvListenAddr)
@@ -394,81 +415,4 @@ func hostPort(raw string) string {
 		return net.JoinHostPort(u.Hostname(), "443")
 	}
 	return net.JoinHostPort(u.Hostname(), "80")
-}
-
-// ensureCert returns the configured certificate or creates a self-signed one.
-func ensureCert(cfg *config.Config) (string, string, error) {
-	if cfg.TLSCert != "" && cfg.TLSKey != "" {
-		return cfg.TLSCert, cfg.TLSKey, nil
-	}
-	dir := filepath.Join(cfg.DataDir, "tls")
-	cert, key := filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem")
-	if certUsable(cert) {
-		return cert, key, nil
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", "", err
-	}
-	pk, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return "", "", err
-	}
-	serial, _ := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 126))
-	host, _ := os.Hostname()
-	tmpl := &x509.Certificate{
-		SerialNumber: serial,
-		Subject:      pkix.Name{CommonName: "SipDeck " + host},
-		NotBefore:    time.Now().Add(-time.Hour),
-		// iPhones reject TLS certificates valid for more than 825 days.
-		NotAfter:    time.Now().AddDate(0, 0, 800),
-		KeyUsage:    x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
-		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		// Marked as a CA so it can be trusted under iOS Certificate Trust
-		// Settings; MaxPathLenZero stops it from signing other CAs.
-		BasicConstraintsValid: true,
-		IsCA:                  true,
-		MaxPathLenZero:        true,
-		DNSNames:              []string{"localhost", host},
-	}
-	if addrs, err := net.InterfaceAddrs(); err == nil {
-		for _, a := range addrs {
-			if ipn, ok := a.(*net.IPNet); ok {
-				tmpl.IPAddresses = append(tmpl.IPAddresses, ipn.IP)
-			}
-		}
-	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &pk.PublicKey, pk)
-	if err != nil {
-		return "", "", err
-	}
-	kb, err := x509.MarshalECPrivateKey(pk)
-	if err != nil {
-		return "", "", err
-	}
-	if err := os.WriteFile(key, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kb}), 0o600); err != nil {
-		return "", "", err
-	}
-	if err := os.WriteFile(cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o644); err != nil {
-		return "", "", err
-	}
-	return cert, key, nil
-}
-
-// certUsable reports whether the generated certificate exists, can be
-// trusted on an iPhone and is not about to expire. Otherwise it is replaced.
-func certUsable(path string) bool {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return false
-	}
-	blk, _ := pem.Decode(b)
-	if blk == nil {
-		return false
-	}
-	c, err := x509.ParseCertificate(blk.Bytes)
-	if err != nil {
-		return false
-	}
-	return c.IsCA && c.NotAfter.Sub(c.NotBefore) <= 825*24*time.Hour &&
-		time.Until(c.NotAfter) > 30*24*time.Hour
 }

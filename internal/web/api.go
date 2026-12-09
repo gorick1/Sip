@@ -46,6 +46,7 @@ func (s *Server) routes() {
 	s.auditRoutes()
 	s.totpRoutes()
 	s.healthRoutes()
+	s.tlsRoutes()
 	s.mux.HandleFunc("GET /api/phones/screens", a(func(w http.ResponseWriter, r *http.Request, _ *auth.Session) {
 		out := map[string]string{}
 		s.Store.Read(func(st *store.State) {
@@ -446,6 +447,7 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request, _ *au
 		s.fail(w, err)
 		return
 	}
+	s.tlsNamesChanged()
 	if in.HAToken != "" {
 		in.HAToken = Mask
 	}

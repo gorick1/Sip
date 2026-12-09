@@ -33,6 +33,7 @@ import (
 	"github.com/gorick1/Sip/internal/pictures"
 	"github.com/gorick1/Sip/internal/sipguard"
 	"github.com/gorick1/Sip/internal/store"
+	"github.com/gorick1/Sip/internal/tlsca"
 	"github.com/gorick1/Sip/internal/voicemail"
 	"github.com/gorick1/Sip/internal/wakeup"
 )
@@ -64,6 +65,9 @@ type Server struct {
 	OnRestore func()
 	Health    *health.Monitor
 	Version   string
+	// TLS is SipDeck's own certificate authority (nil with a custom
+	// certificate or behind a TLS proxy).
+	TLS *tlsca.Manager
 
 	prevOnce    sync.Once
 	prev        *previewStore

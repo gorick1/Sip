@@ -19,7 +19,7 @@ func TestDeliver(t *testing.T) {
 	var hook map[string]any
 	var notified, mailed []string
 	d := &Destinations{Store: st, Host: "pbx",
-		HABase: func(store.Settings) string { return "http://ha.local:8123" },
+		HABase:  func(store.Settings) string { return "http://ha.local:8123" },
 		Webhook: func(_ context.Context, url string, b map[string]any) error { hook = b; return nil },
 		Notify: func(_ context.Context, base, token, svc, title, msg, tag string) error {
 			notified = []string{base, token, svc, title, msg, tag}

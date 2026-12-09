@@ -742,3 +742,21 @@ a.health-note { display: flex; align-items: center; gap: 6px; color: var(--text)
 a.health-note b { flex: 0 0 auto; }
 a.health-note .go { margin-left: auto; color: var(--muted); display: inline-flex; }
 a.health-note:hover { filter: brightness(.97); }
+
+/* Secure connection (Security page) */
+.tls-grid { display: grid; grid-template-columns: 1fr auto; gap: 24px; align-items: start; }
+.tls-main p { margin-top: 0; }
+.tls-qr { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; max-width: 190px; }
+.tls-qr img { background: #fff; padding: 8px; border-radius: 10px; image-rendering: pixelated; }
+.tls-qr code { overflow-wrap: anywhere; }
+code.fp { display: inline-block; font-size: 11.5px; overflow-wrap: anywhere; line-height: 1.5; }
+code.chip { background: var(--fill); padding: 2px 8px; border-radius: 999px; font-size: 12px; }
+.tls-steps details { border-top: 1px solid var(--line); padding: 10px 0; }
+.tls-steps summary { cursor: pointer; font-weight: 600; }
+.tls-steps ol { margin: 8px 0 2px; padding-left: 22px; color: var(--muted); }
+.tls-steps li { margin: 4px 0; }
+#tls-card { margin-bottom: 8px; }
+@media (max-width: 700px) {
+  .tls-grid { grid-template-columns: 1fr; }
+  .tls-qr { max-width: none; }
+}
