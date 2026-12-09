@@ -27,6 +27,7 @@ import (
 
 	"github.com/gorick1/Sip/internal/agi"
 	"github.com/gorick1/Sip/internal/ami"
+	"github.com/gorick1/Sip/internal/audit"
 	"github.com/gorick1/Sip/internal/backup"
 	"github.com/gorick1/Sip/internal/calls"
 	"github.com/gorick1/Sip/internal/config"
@@ -248,7 +249,7 @@ func run(log *slog.Logger) error {
 		}}
 	go vmMail.Run(ctx)
 
-	webSrv := &web.Server{Cfg: cfg, Store: st, PBX: p, Media: conv, Wakeup: wk, Log: log, Static: webui.FS(), SetupToken: setupToken, Transcriber: tr, Mailer: vmMail, SIPGuard: guard, HA: haButtons, Pictures: pics, Mobile: appLinks, Door: doors, Calls: history,
+	webSrv := &web.Server{Cfg: cfg, Store: st, PBX: p, Media: conv, Wakeup: wk, Log: log, Static: webui.FS(), SetupToken: setupToken, Transcriber: tr, Mailer: vmMail, SIPGuard: guard, Audit: &audit.Log{Dir: filepath.Join(cfg.DataDir, "audit")}, HA: haButtons, Pictures: pics, Mobile: appLinks, Door: doors, Calls: history,
 		Versions: &backup.Versions{Dir: filepath.Join(cfg.DataDir, "versions")}, Backups: backups,
 		OnRestore: func() { history.Load(); doors.Visits.Reload() }}
 	adminHTTP := &http.Server{

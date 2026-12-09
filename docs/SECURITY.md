@@ -63,3 +63,52 @@ password is wrong; check the extension and re-provision the phone.
   you do, also add your provider to the trusted list.
 - Extension passwords are 24 random characters, so guessing won't succeed.
   Blocking stops the noise and the CPU load.
+
+## Two-step sign-in
+
+Accounts → **Two-step sign-in** → **Turn on**. After your password, SipDeck
+then asks for a 6-digit code from an authenticator app: the iPhone's built-in
+Passwords app, Google Authenticator, 1Password, Authy and so on.
+
+1. Scan the QR code. On an iPhone, the camera offers to add it to Passwords,
+   which then fills the code in for you. You can also type the key shown under
+   the QR code into the app.
+2. Type the code the app shows. That turns it on.
+3. Save the **10 recovery codes** somewhere safe, such as your password
+   manager. Each one works once instead of a code, if you lose your phone.
+   They are shown only once, and stored only as hashes.
+
+Details:
+
+- A code works once and only for its 30 seconds, give or take 30 seconds for
+  clock drift. Keep the phone's clock automatic.
+- After the right password you have 5 minutes and 5 tries to enter a code, from
+  the same address. Wrong codes count towards the account lockout, just like
+  wrong passwords.
+- **New recovery codes** and **Turn off** need a current code or a recovery
+  code, and a recent sign-in.
+- **Lost phone and codes?** Another administrator can press **Turn off
+  two-step** next to your name in Accounts → People. You then sign in with
+  your password and can turn it on again. A sign-in link from another admin
+  (**Reset link**) also skips the code, because that admin could turn it off
+  anyway.
+- Each person turns it on for their own account. It's recommended for
+  everyone, especially if the admin page can be reached from outside your
+  home.
+
+## Activity log
+
+System → **Activity log** lists every change made in SipDeck and every
+sign-in: when, who, from which address, what (for example "Changed
+extension · 101 · Kitchen"), and whether it worked. If it failed, it shows why,
+such as "wrong two-step code" or the validation message.
+
+- Search, filter by person, type (changes, sign-ins, security) or **Failed
+  only**. **CSV** downloads what is shown.
+- Kept for 12 months in `/var/lib/sipdeck/audit/` (one file per month, mode
+  0600), and included in backups.
+- What was typed is never recorded: no passwords, keys or settings values.
+  Only which item changed. **Backups & history** shows what changed in the
+  configuration.
+- Sign-in attempts are recorded even when the user name doesn't exist, so
+  password guessing on the admin page shows up here too.

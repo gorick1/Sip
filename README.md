@@ -174,6 +174,9 @@ domain. See [docs/ACCOUNTS.md](docs/ACCOUNTS.md).
   data, audio) and time-limited; cloud APIs are called without following
   redirects and responses are size-capped. API keys are write-only in the UI.
   Generated previews live in a private temp folder and expire after 30 minutes.
+* **Two-step sign-in and activity log**: optional authenticator-app codes after
+  the password (codes work once, 10 hashed recovery codes), and a year-long log
+  of every change and sign-in with who, where and the result.
 * **Password guessers**: addresses that keep failing SIP sign-in are blocked in
   Asterisk (5 in 10 minutes → 1 hour, 4× longer for repeat offenders, up to 7 days);
   your LAN and chosen addresses are never blocked. See [docs/SECURITY.md](docs/SECURITY.md).

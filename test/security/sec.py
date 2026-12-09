@@ -38,7 +38,7 @@ src="".join(open(os.path.join(REPO,"internal/web",f)).read() for f in os.listdir
 routes=[m.split(" ",1) for m in sorted(set(re.findall(r'HandleFunc\("([A-Z]+ /api/[^"]+)"',src)))]
 for n in re.findall(r'crud\[store\.\w+\]\(s, "([a-z]+)"',src):
     routes += [["GET","/api/"+n],["POST","/api/"+n],["PUT","/api/"+n+"/{id}"],["DELETE","/api/"+n+"/{id}"]]
-public={"/api/session","/api/login","/api/setup","/api/invite/check","/api/invite/password"}
+public={"/api/session","/api/login","/api/login/totp","/api/setup","/api/invite/check","/api/invite/password"}
 def fill(p): return re.sub(r"\{[a-z]+\}", lambda m: {"{ext}":"100","{folder}":"INBOX"}.get(m.group(0),"0123456789abcdef"), p)
 
 print("== 1. every API route requires a session")
@@ -369,6 +369,32 @@ for k,v in [("max_failures",1),("max_failures",1000),("window_minutes",0),("bloc
 st,_,_=req("PUT","security/sip/settings",dict(g,extra=1))
 check(st==400, "SIP blocking settings reject unknown fields -> %d"%st)
 
+print("== 5j. two-step sign-in and activity log")
+for body in [{"ticket":"x"*40,"code":"123456"},{"ticket":"","code":""},{"ticket":"a","code":"1"*50}]:
+    st,_,_=req("POST","login/totp",body,ck=False)
+    check(st in (400,401), "made-up two-step ticket refused -> %d"%st)
+st,_,_=req("POST","login/totp",{"ticket":"x"*40,"code":"123456"},origin=False,ck=False,headers={"Origin":"https://evil.example","Sec-Fetch-Site":"cross-site"})
+check(st==403, "cross-site two-step code refused -> %d"%st)
+for path,body in [("totp/start",{}),("totp/enable",{"code":"123456"}),("totp/disable",{"code":"123456"}),("totp/recovery",{"code":"123456"})]:
+    st,_,_=req("POST",path,body,csrf_on=False)
+    check(st==403, "%s needs the CSRF token -> %d"%(path,st))
+st,_,_=req("POST","totp/enable",{"code":"123456"})
+check(st in (403,422), "enabling without a scanned secret refused -> %d"%st)
+st,_,_=req("POST","totp/disable",{"code":"123456"})
+check(st in (403,422), "turning off with a wrong code refused -> %d"%st)
+st,_,_=req("POST","users/notanid/totp/reset",{})
+check(st in (403,404), "reset for an unknown account refused -> %d"%st)
+st,j,_=req("GET","account")
+check(st==200 and "totp_secret" not in json.dumps(j) and "recovery\"" not in json.dumps(j), "account endpoint never returns the secret or codes")
+st,j,_=req("GET","audit?q=%3Cscript%3E&kind=bogus&offset=-5&limit=99999")
+check(st==200 and isinstance(j.get("entries"),list), "activity log query with odd values handled -> %d"%st)
+st,j,_=req("GET","audit")
+check(st==200 and j["total"]>0, "activity log records this run")
+txt=json.dumps(j)
+check(PASS not in txt, "no passwords in the activity log")
+st,_,body=req("GET","audit.csv")
+check(st==200, "activity CSV -> %d"%st)
+
 print("== 6. request limits")
 st,_,_=req("POST","extensions",b'{"number":"1","name":"'+b"A"*(3<<20)+b'"}',raw=True)
 check(st in (400,413), "3 MB JSON body refused -> %d"%st)
@@ -378,7 +404,7 @@ st,_,_=req("POST","tts/preview",{"text":"a"*5000,"voice":"piper:en_US-lessac-hig
 check(st==422, "TTS text over 1500 chars refused -> %d"%st)
 
 print("== 7. stored XSS cannot execute (UI never uses innerHTML)")
-js="\n".join(l for f in ("app.js","ui.js","voice.js","flow.js","accounts.js","phonesettings.js","intercom.js","people.js","doors.js","calls.js","backups.js","mail.js","security.js") for l in open(os.path.join(REPO,"web/static",f)).read().split("\n") if not l.strip().startswith("//"))
+js="\n".join(l for f in ("app.js","ui.js","voice.js","flow.js","accounts.js","phonesettings.js","intercom.js","people.js","doors.js","calls.js","backups.js","mail.js","security.js","activity.js") for l in open(os.path.join(REPO,"web/static",f)).read().split("\n") if not l.strip().startswith("//"))
 check(not re.search(r"innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function", js), "no HTML-string sinks in the front-end")
 
 print("== 8. login brute force")

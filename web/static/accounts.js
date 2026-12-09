@@ -3,7 +3,7 @@
 // you" sheet, the invite screen and the Home Screen install hints.
 import { h, clear, api, toast, attempt, modal, confirmBox, fmtTime, pill, form, icon, busy, setCSRF } from './ui.js';
 
-const METHOD = { password: 'Password', invite: 'Invite link' };
+const METHOD = { password: 'Password', invite: 'Invite link', setup: 'First setup', totp: 'Password + code', recovery: 'Recovery code' };
 
 // "Safari on iPhone" from a user-agent string (for the devices list).
 export function describeAgent(ua = '') {
@@ -45,6 +45,15 @@ export async function accountsPage(c, { header, route }) {
     h('div', { class: 'gt' }, h('div', { class: 't' }, 'Password'), h('div', { class: 'muted small-text' }, 'Changed ' + fmtTime(acct.password_at))),
     h('button', { class: 'btn small', onclick: () => passwordSheet(route) }, 'Change'))));
 
+  // --- two-step sign-in ---
+  c.append(h('div', { class: 'group', id: 'totp-group' }, h('div', { class: 'group-row' }, h('span', { class: 'ic-cell' }, icon('shield')),
+    h('div', { class: 'gt' }, h('div', { class: 't' }, 'Two-step sign-in ', acct.totp ? pill('On', 'ok') : pill('Off')),
+      h('div', { class: 'muted small-text' }, acct.totp ? `A code from your authenticator app is needed after your password. ${acct.recovery_left} recovery code${acct.recovery_left === 1 ? '' : 's'} left.` : 'Ask for a code from an authenticator app (iPhone Passwords, Google Authenticator, 1Password…) after your password.')),
+    acct.totp ? h('div', { class: 'row' },
+      h('button', { class: 'btn small', onclick: () => newRecovery(route) }, 'New recovery codes'),
+      h('button', { class: 'btn small danger', onclick: () => totpOff(route) }, 'Turn off'))
+      : h('button', { class: 'btn small primary', onclick: () => totpOn(route) }, 'Turn on'))));
+
   // --- devices ---
   c.append(h('h2', {}, 'Where you’re signed in'));
   const dev = h('div', { class: 'group' });
@@ -69,7 +78,11 @@ export async function accountsPage(c, { header, route }) {
     ppl.append(h('div', { class: 'group-row' }, avatar(u.name || u.username),
       h('div', { class: 'gt' }, h('div', { class: 't' }, u.name || u.username, u.you ? h('span', { class: 'muted' }, ' (you)') : null),
         h('div', { class: 'muted small-text' }, '@' + u.username + ' · ' + (u.last_login ? 'last signed in ' + fmtTime(u.last_login) : 'never signed in')),
-        u.invite_pending ? h('div', { class: 'chips mt-xs' }, pill('Invite pending', 'warn')) : null),
+        u.invite_pending || u.totp ? h('div', { class: 'chips mt-xs' }, u.invite_pending ? pill('Invite pending', 'warn') : null, u.totp ? pill('Two-step', 'ok') : null) : null),
+      u.totp && !u.you ? h('button', { class: 'btn small', title: 'For a lost phone: they sign in with just their password and can set it up again', onclick: async () => {
+        if (!await confirmBox(`Turn off two-step sign-in for ${u.name || u.username}? Use this if they lost their phone and their recovery codes.`, 'Turn off')) return;
+        await attempt(() => api('POST', `/users/${u.id}/totp/reset`, {}), 'Two-step sign-in turned off'); route();
+      } }, 'Turn off two-step') : null,
       h('button', { class: 'btn small', title: 'Create a link they can use to set a new password', onclick: async () => {
         const r = await attempt(() => api('POST', `/users/${u.id}/invite`, {}));
         await showLink(u.name || u.username, r.invite_url, false); route();
@@ -83,6 +96,44 @@ export async function accountsPage(c, { header, route }) {
 
   // --- install ---
   if (!isStandalone()) c.append(installCard());
+}
+
+async function totpOn(route) {
+  const st = await api('POST', '/totp/start', {});
+  const code = h('input', { type: 'text', id: 'totp-setup-code', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 6, placeholder: '123456' });
+  const body = h('div', { class: 'form' },
+    h('p', {}, '1. Scan this with your authenticator app. On an iPhone, the camera or Settings → Passwords can do it.'),
+    h('img', { class: 'qr', src: st.qr, alt: 'QR code for your authenticator app', width: 220, height: 220 }),
+    h('p', { class: 'muted small-text' }, 'Can’t scan? Enter this key by hand: ', h('code', { class: 'secret-key' }, st.secret)),
+    h('div', { class: 'field' }, h('label', { for: 'totp-setup-code' }, '2. Type the 6-digit code it shows'), code));
+  const r = await modal('Turn on two-step sign-in', body, { saveLabel: 'Turn on', onSave: () => api('POST', '/totp/enable', { code: code.value.trim() }) });
+  if (r) { await showRecovery(r.recovery_codes, true); route(); }
+}
+
+async function showRecovery(codes, first) {
+  const text = codes.join('\n');
+  const copy = h('button', { class: 'btn', type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(text); toast('Copied'); } catch { toast('Select the codes and copy them', true); } } }, 'Copy');
+  await modal('Recovery codes', h('div', { class: 'form' },
+    h('p', {}, first ? 'Two-step sign-in is on. ' : '', 'Keep these somewhere safe, like your password manager. Each one signs you in once if you lose your phone.'),
+    h('ul', { class: 'recovery', id: 'recovery-codes' }, codes.map((c) => h('li', {}, h('code', {}, c)))),
+    h('div', { class: 'row' }, copy),
+    h('p', { class: 'muted small-text' }, 'They won’t be shown again. Making new ones replaces these.')));
+}
+
+async function askCode(title, label, action) {
+  const code = h('input', { type: 'text', id: 'totp-confirm-code', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 12 });
+  return modal(title, h('div', { class: 'form' }, h('div', { class: 'field' }, h('label', { for: 'totp-confirm-code' }, 'Code from your authenticator app, or a recovery code'), code)),
+    { saveLabel: label, onSave: () => action(code.value.trim()) });
+}
+
+async function totpOff(route) {
+  const r = await askCode('Turn off two-step sign-in', 'Turn off', (code) => api('POST', '/totp/disable', { code }));
+  if (r) { toast('Two-step sign-in is off'); route(); }
+}
+
+async function newRecovery(route) {
+  const r = await askCode('New recovery codes', 'Make new codes', (code) => api('POST', '/totp/recovery', { code }));
+  if (r) { await showRecovery(r.recovery_codes, false); route(); }
 }
 
 async function passwordSheet(route) {

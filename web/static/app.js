@@ -10,6 +10,7 @@ import { callsPage, liveCalls, callCols } from './calls.js';
 import { backupsPage } from './backups.js';
 import { mailCard } from './mail.js';
 import { securityPage } from './security.js';
+import { activityPage } from './activity.js';
 
 const app = document.getElementById('app');
 let session = null;
@@ -57,6 +58,7 @@ const NAV = [
   ['', 'Home Assistant', 'homeassistant', 'bolt', 'teal'],
   ['', 'Accounts', 'accounts', 'person', 'blue'],
   ['', 'Security', 'security', 'shield', 'red'],
+  ['', 'Activity log', 'activity', 'list', 'gray'],
   ['', 'Backups & history', 'backups', 'refresh', 'green'],
   ['', 'Settings', 'settings', 'gear', 'gray'],
 ];
@@ -178,8 +180,30 @@ function loginScreen(setup) {
   const btn = h('button', { class: 'btn primary wide', type: 'submit' }, 'Sign in');
   app.replaceChildren(h('div', { class: 'login' }, h('form', { class: 'card', onsubmit: async (e) => {
     e.preventDefault(); showErr('');
-    try { signedIn(await busy(btn, () => api('POST', '/login', { username: user.value.trim(), password: pw.value }, { allow401: true }))); } catch (ex) { showErr(ex.message); }
+    try {
+      const r = await busy(btn, () => api('POST', '/login', { username: user.value.trim(), password: pw.value }, { allow401: true }));
+      if (r.totp_required) return codeScreen(r.ticket);
+      signedIn(r);
+    } catch (ex) { showErr(ex.message); }
   } }, brandEl, h('h1', {}, 'Sign in to your phone system'), h('div', { class: 'form' }, err, user, pw, btn))));
+
+  // Second step: a code from the authenticator app, or a recovery code.
+  function codeScreen(ticket) {
+    const code = h('input', { type: 'text', id: 'totp-code', inputmode: 'numeric', autocomplete: 'one-time-code', autocapitalize: 'none', spellcheck: 'false', maxlength: 12, placeholder: '123456' });
+    const go = h('button', { class: 'btn primary wide', type: 'submit' }, 'Continue');
+    app.replaceChildren(h('div', { class: 'login' }, h('form', { class: 'card', onsubmit: async (e) => {
+      e.preventDefault(); showErr('');
+      try {
+        const r = await busy(go, () => api('POST', '/login/totp', { ticket, code: code.value.trim() }, { allow401: true }));
+        if (r.recovery_left !== undefined) toast(`Signed in with a recovery code. ${r.recovery_left} left — make new ones in Accounts if you’re running low.`);
+        signedIn(r);
+      } catch (ex) { showErr(ex.message); if (/expired/.test(ex.message)) setTimeout(() => loginScreen(false), 1500); code.select(); }
+    } }, brandEl, h('h1', {}, 'Enter your sign-in code'),
+      h('div', { class: 'form' }, err, h('div', { class: 'field' }, h('label', { for: 'totp-code' }, 'Code from your authenticator app'), code,
+        h('div', { class: 'hint' }, 'Lost your phone? Type one of your recovery codes instead.')), go,
+        h('button', { class: 'btn plain', type: 'button', onclick: () => loginScreen(false) }, 'Back')))));
+    setTimeout(() => code.focus(), 30);
+  }
 }
 
 async function boot() {
@@ -582,6 +606,7 @@ PAGES.doors = (c) => doorsPage(c, { header, route });
 PAGES.calls = (c) => callsPage(c, { header });
 PAGES.backups = (c) => backupsPage(c, { header, route });
 PAGES.security = (c) => securityPage(c, { header, route });
+PAGES.activity = (c) => activityPage(c, { header, route });
 
 PAGES.phones = async (c) => {
   await lookups('extensions', 'keyprofiles', 'settingprofiles', 'pagegroups', 'haactions');

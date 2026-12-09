@@ -72,6 +72,13 @@ type User struct {
 	// A pending invite / sign-in link: sha256 of the token, never the token.
 	InviteHash    string     `json:"invite_hash,omitempty"`
 	InviteExpires *time.Time `json:"invite_expires,omitempty"`
+	// Two-step sign-in: authenticator-app secret (base32), the secret being
+	// set up, the last code step used (codes work once), and hashed
+	// one-time recovery codes.
+	TOTPSecret  string   `json:"totp_secret,omitempty"`
+	TOTPPending string   `json:"totp_pending,omitempty"`
+	TOTPStep    int64    `json:"totp_step,omitempty"`
+	Recovery    []string `json:"recovery,omitempty"`
 }
 
 type Extension struct {

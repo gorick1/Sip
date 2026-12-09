@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gorick1/Sip/internal/audit"
 	"github.com/gorick1/Sip/internal/auth"
 	"github.com/gorick1/Sip/internal/store"
 )
@@ -67,6 +68,8 @@ func (s *Server) requireRecent(w http.ResponseWriter, sess *auth.Session) bool {
 	return false
 }
 
+var signInText = map[string]string{"password": "Signed in", "invite": "Set a password from a sign-in link and signed in", "setup": "Created the first admin and signed in", "totp": "Signed in (password + code)", "recovery": "Signed in with a recovery code"}
+
 // issueSession signs the browser in as u.
 func (s *Server) issueSession(w http.ResponseWriter, r *http.Request, u store.User, method string) map[string]any {
 	tok, sess := s.sessions.Create(u.ID, u.Username, method, s.clientIP(r), r.UserAgent())
@@ -83,6 +86,7 @@ func (s *Server) issueSession(w http.ResponseWriter, r *http.Request, u store.Us
 		s.Log.Warn("could not record last login", "err", err)
 	}
 	s.Log.Info("login", "user", u.Username, "method", method, "ip", s.clientIP(r))
+	s.auditSignIn(r, u.Username, signInText[method], true, "")
 	return map[string]any{"authenticated": true, "username": u.Username, "csrf": sess.CSRF}
 }
 
@@ -152,6 +156,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	keys := []string{"ip:" + s.clientIP(r), "user:" + req.Username}
 	if ok, wait := s.limiter.Allowed(keys...); !ok {
+		s.auditSignIn(r, req.Username, "Sign-in refused", false, "too many failed attempts")
 		jsonErr(w, http.StatusTooManyRequests, "too many failed attempts; try again in "+wait.String())
 		return
 	}
@@ -169,7 +174,14 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		s.limiter.Fail(keys...)
 		s.Log.Warn("login failed", "ip", s.clientIP(r))
+		s.auditSignIn(r, req.Username, "Sign-in failed", false, "wrong user name or password")
 		jsonErr(w, http.StatusUnauthorized, "invalid username or password")
+		return
+	}
+	if user.TOTPSecret != "" {
+		// Password right; the code comes next. The limiter is cleared only
+		// once the code is right too.
+		jsonOut(w, http.StatusOK, map[string]any{"totp_required": true, "ticket": s.totpTickets.issue(user.ID, s.clientIP(r))})
 		return
 	}
 	s.limiter.Success(keys...)
@@ -204,6 +216,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.SetupToken == "" || !auth.ConstantEqual(strings.TrimSpace(req.Token), s.SetupToken) {
 		s.limiter.Fail(keys...)
+		s.auditSignIn(r, "", "First-run setup refused", false, "wrong setup token")
 		jsonErr(w, http.StatusForbidden, "setup token is wrong (see the SipDeck log or setup-token file)")
 		return
 	}
@@ -231,7 +244,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	s.SetupToken = ""
 	s.Log.Info("initial admin created", "user", u.Username)
-	jsonOut(w, http.StatusOK, s.issueSession(w, r, u, "password"))
+	jsonOut(w, http.StatusOK, s.issueSession(w, r, u, "setup"))
 }
 
 // ---- password ----
@@ -321,7 +334,8 @@ func (s *Server) handleAccount(w http.ResponseWriter, r *http.Request, sess *aut
 		return
 	}
 	jsonOut(w, http.StatusOK, map[string]any{"id": u.ID, "username": u.Username, "name": u.Name,
-		"password_at": u.PasswordAt, "created_at": u.CreatedAt, "recent": sess.Recent()})
+		"password_at": u.PasswordAt, "created_at": u.CreatedAt, "recent": sess.Recent(),
+		"totp": u.TOTPSecret != "", "recovery_left": len(u.Recovery)})
 }
 
 func (s *Server) handleAccountUpdate(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
@@ -379,7 +393,7 @@ func (s *Server) handleUsers(w http.ResponseWriter, r *http.Request, sess *auth.
 			pending := u.InviteHash != "" && u.InviteExpires != nil && time.Now().Before(*u.InviteExpires)
 			out = append(out, map[string]any{"id": u.ID, "username": u.Username, "name": u.Name, "you": u.ID == sess.UserID,
 				"password": u.PasswordHash != "", "invite_pending": pending, "invite_expires": u.InviteExpires,
-				"last_login": u.LastLogin, "created_at": u.CreatedAt})
+				"last_login": u.LastLogin, "created_at": u.CreatedAt, "totp": u.TOTPSecret != ""})
 		}
 	})
 	jsonOut(w, http.StatusOK, out)
@@ -489,6 +503,9 @@ func (s *Server) inviteGuard(w http.ResponseWriter, r *http.Request) ([]string, 
 
 func (s *Server) badInvite(w http.ResponseWriter, keys []string) {
 	s.limiter.Fail(keys...)
+	if s.Audit != nil && len(keys) > 0 {
+		s.Audit.Add(audit.Entry{IP: strings.TrimPrefix(keys[0], "ip:"), Action: "Sign-in link refused", Kind: "signin", Detail: "expired or already used"})
+	}
 	jsonErr(w, http.StatusNotFound, "this link has expired or was already used; ask for a new one")
 }
 

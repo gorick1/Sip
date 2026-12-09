@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gorick1/Sip/internal/audit"
 	"github.com/gorick1/Sip/internal/auth"
 	"github.com/gorick1/Sip/internal/backup"
 	"github.com/gorick1/Sip/internal/calls"
@@ -46,6 +47,7 @@ type Server struct {
 	Transcriber *voicemail.Transcriber
 	Mailer      *voicemail.Mailer
 	SIPGuard    *sipguard.Guard
+	Audit       *audit.Log
 	// SendMail overrides how mail is sent (tests); nil uses SMTP.
 	SendMail func(ctx context.Context, cfg store.MailSettings, m mail.Message) error
 	HA       *ha.Buttons
@@ -58,12 +60,13 @@ type Server struct {
 	// OnRestore reloads caches after files were restored from a backup.
 	OnRestore func()
 
-	prevOnce  sync.Once
-	prev      *previewStore
-	sessions  *auth.Sessions
-	limiter   *auth.Limiter
-	uploadSem chan struct{}
-	mux       *http.ServeMux
+	prevOnce    sync.Once
+	prev        *previewStore
+	sessions    *auth.Sessions
+	limiter     *auth.Limiter
+	totpTickets ticketStore
+	uploadSem   chan struct{}
+	mux         *http.ServeMux
 }
 
 func init() {
@@ -167,7 +170,7 @@ func (s *Server) authed(h handlerFunc) http.HandlerFunc {
 				return
 			}
 		}
-		h(w, r, sess)
+		s.audited(w, r, sess, h)
 	}
 }
 
