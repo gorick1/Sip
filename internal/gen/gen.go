@@ -13,7 +13,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/gorick1/sipdeck/internal/store"
+	"github.com/gorick1/Sip/internal/store"
 )
 
 type Paths struct {

@@ -13,10 +13,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gorick1/sipdeck/internal/ami"
-	"github.com/gorick1/sipdeck/internal/gen"
-	"github.com/gorick1/sipdeck/internal/media"
-	"github.com/gorick1/sipdeck/internal/store"
+	"github.com/gorick1/Sip/internal/ami"
+	"github.com/gorick1/Sip/internal/gen"
+	"github.com/gorick1/Sip/internal/media"
+	"github.com/gorick1/Sip/internal/store"
 )
 
 type PBX struct {

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gorick1/sipdeck/internal/store"
+	"github.com/gorick1/Sip/internal/store"
 )
 
 func input(vendor string) Input {

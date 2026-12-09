@@ -3,8 +3,8 @@ package web
 import (
 	"net/http"
 
-	"github.com/gorick1/sipdeck/internal/auth"
-	"github.com/gorick1/sipdeck/internal/store"
+	"github.com/gorick1/Sip/internal/auth"
+	"github.com/gorick1/Sip/internal/store"
 )
 
 // Mask is shown instead of secrets. It contains non-ASCII characters, so it

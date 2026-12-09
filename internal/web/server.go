@@ -14,12 +14,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gorick1/sipdeck/internal/auth"
-	"github.com/gorick1/sipdeck/internal/config"
-	"github.com/gorick1/sipdeck/internal/media"
-	"github.com/gorick1/sipdeck/internal/pbx"
-	"github.com/gorick1/sipdeck/internal/store"
-	"github.com/gorick1/sipdeck/internal/wakeup"
+	"github.com/gorick1/Sip/internal/auth"
+	"github.com/gorick1/Sip/internal/config"
+	"github.com/gorick1/Sip/internal/media"
+	"github.com/gorick1/Sip/internal/pbx"
+	"github.com/gorick1/Sip/internal/store"
+	"github.com/gorick1/Sip/internal/wakeup"
 )
 
 type Server struct {

@@ -16,8 +16,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gorick1/sipdeck/internal/discovery"
-	"github.com/gorick1/sipdeck/internal/store"
+	"github.com/gorick1/Sip/internal/discovery"
+	"github.com/gorick1/Sip/internal/store"
 )
 
 // Input collects everything needed to render one phone's file.

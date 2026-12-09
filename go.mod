@@ -1,4 +1,4 @@
-module github.com/gorick1/sipdeck
+module github.com/gorick1/Sip
 
 go 1.24
 

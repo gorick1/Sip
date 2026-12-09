@@ -14,9 +14,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gorick1/sipdeck/internal/agi"
-	"github.com/gorick1/sipdeck/internal/pbx"
-	"github.com/gorick1/sipdeck/internal/store"
+	"github.com/gorick1/Sip/internal/agi"
+	"github.com/gorick1/Sip/internal/pbx"
+	"github.com/gorick1/Sip/internal/store"
 )
 
 type Service struct {

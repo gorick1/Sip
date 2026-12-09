@@ -12,11 +12,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gorick1/sipdeck/internal/auth"
-	"github.com/gorick1/sipdeck/internal/discovery"
-	"github.com/gorick1/sipdeck/internal/media"
-	"github.com/gorick1/sipdeck/internal/provision"
-	"github.com/gorick1/sipdeck/internal/store"
+	"github.com/gorick1/Sip/internal/auth"
+	"github.com/gorick1/Sip/internal/discovery"
+	"github.com/gorick1/Sip/internal/media"
+	"github.com/gorick1/Sip/internal/provision"
+	"github.com/gorick1/Sip/internal/store"
 )
 
 // Telnyx SIP signalling ranges (editable per trunk in the UI).

@@ -29,7 +29,7 @@ See [`docs/DESIGN.md`](docs/DESIGN.md) for the full plan and security design.
 ## Install (Debian 12 / Ubuntu 22.04+)
 
 ```bash
-git clone <this repo> && cd sipdeck
+git clone https://github.com/gorick1/Sip.git && cd Sip
 sudo ./deploy/install.sh
 ```
 
