@@ -34,6 +34,9 @@ type Config struct {
 	PBXHost        string         // address phones should register to
 	TrustedProxy   bool           // honour X-Forwarded-For from 127.0.0.1 only
 	AdminAllow     []netip.Prefix // client networks allowed to reach the admin UI
+	UpdateRepo     string         // GitHub owner/name with signed releases
+	UpdateAPI      string         // GitHub API base (for tests or a mirror)
+	UpdateMode     string         // systemd (root helper installs) | manual
 }
 
 func env(key, def string) string {
@@ -62,6 +65,9 @@ func Load() (*Config, error) {
 		FFmpegPath:     env("SIPDECK_FFMPEG", "ffmpeg"),
 		PBXHost:        env("SIPDECK_PBX_HOST", ""),
 		TrustedProxy:   env("SIPDECK_TRUSTED_PROXY", "") == "1",
+		UpdateRepo:     env("SIPDECK_UPDATE_REPO", "gorick1/Sip"),
+		UpdateAPI:      env("SIPDECK_UPDATE_API", "https://api.github.com"),
+		UpdateMode:     env("SIPDECK_UPDATE_MODE", ""),
 	}
 	if sf := env("SIPDECK_AMI_SECRET_FILE", ""); sf != "" {
 		b, err := os.ReadFile(filepath.Clean(sf))

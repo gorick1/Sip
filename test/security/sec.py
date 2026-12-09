@@ -453,6 +453,31 @@ if t.get("mode")=="local":
             except Exception: code=0
             check(code in (400,403,404), "provisioning %s not served -> %d"%(path,code))
 
+print("== 5m. guided setup")
+for body in [{"pbx_host":"x\n[evil]"},{"pbx_host":"a b"}]:
+    st,_,_=req("POST","wizard/address",body); check(st==422, "wizard address %r refused -> %d"%(body["pbx_host"],st))
+for p_ in [{"name":"A\nsetvar=x","number":"777"},{"name":"A","number":"7;x"},{"name":"A","number":"778","email":"a@b.co\r\nBcc: x@y.co"}]:
+    st,_,_=req("POST","wizard/people",{"people":[p_]}); check(st==422, "wizard person %r refused -> %d"%(p_,st))
+st,_,_=req("POST","wizard/people",{"people":[{"name":"x"}]*51}); check(st==422, "more than 50 people refused -> %d"%st)
+for k,v in [("username","u\nsecret=x"),("caller_id","1;Dial(x)")]:
+    b={"username":"u","secret":"s","caller_id":"","ring":["0123456789abcdef"]}; b[k]=v
+    st,_,_=req("POST","wizard/line",b); check(st==422, "wizard line %s=%r refused -> %d"%(k,v,st))
+st,_,_=req("POST","wizard/people",{"people":[{"name":"x"}]},csrf_on=False); check(st==403, "wizard needs the CSRF token -> %d"%st)
+
+print("== 5n. signed updates")
+st,u,_=req("GET","update")
+check(st==200 and "version" in u, "update status -> %d"%st)
+check(not any(k in json.dumps(u) for k in ("PRIVATE","seed")), "update status has no key material")
+st,_,_=req("POST","update/install",{},csrf_on=False); check(st==403, "install needs the CSRF token -> %d"%st)
+st,_,_=req("POST","update/rollback",{},headers={"Origin":"https://evil.example"}); check(st==403, "rollback from a foreign origin refused -> %d"%st)
+st,j,_=req("POST","update/install",{})
+check(st in (403,409) , "install with nothing staged refused (or needs reauth) -> %d"%st)
+st,j,_=req("POST","update/upload",b"\x1f\x8b junk",raw=True,ctype="application/gzip")
+check(st in (403,409,422), "junk update upload refused -> %d"%st)
+check(not os.path.exists("/etc/systemd/system/sipdeck-update.service") or "ExecStart=/usr/local/bin/sipdeck install-update" in open("/etc/systemd/system/sipdeck-update.service").read(), "update helper runs the installed program")
+unit=open(os.path.join(REPO,"deploy/sipdeck.service")).read()
+check("ProtectSystem=strict" in unit and "/usr/local/bin" not in unit.split("ReadWritePaths")[1], "the web service can't write its own program")
+
 print("== 6. request limits")
 st,_,_=req("POST","extensions",b'{"number":"1","name":"'+b"A"*(3<<20)+b'"}',raw=True)
 check(st in (400,413), "3 MB JSON body refused -> %d"%st)
@@ -462,7 +487,7 @@ st,_,_=req("POST","tts/preview",{"text":"a"*5000,"voice":"piper:en_US-lessac-hig
 check(st==422, "TTS text over 1500 chars refused -> %d"%st)
 
 print("== 7. stored XSS cannot execute (UI never uses innerHTML)")
-js="\n".join(l for f in ("app.js","ui.js","voice.js","flow.js","accounts.js","phonesettings.js","intercom.js","people.js","doors.js","calls.js","backups.js","mail.js","security.js","activity.js","health.js") for l in open(os.path.join(REPO,"web/static",f)).read().split("\n") if not l.strip().startswith("//"))
+js="\n".join(l for f in ("app.js","ui.js","voice.js","flow.js","accounts.js","phonesettings.js","intercom.js","people.js","doors.js","calls.js","backups.js","mail.js","security.js","activity.js","health.js","wizard.js","updates.js") for l in open(os.path.join(REPO,"web/static",f)).read().split("\n") if not l.strip().startswith("//"))
 check(not re.search(r"innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function", js), "no HTML-string sinks in the front-end")
 
 print("== 8. login brute force")

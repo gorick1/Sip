@@ -1,0 +1,11 @@
+[Unit]
+Description=Watch for SipDeck update requests from the web page
+
+[Path]
+# The web service (unprivileged) writes this file after it has downloaded
+# and verified a signed release; the root helper re-checks and installs it.
+PathExists=/var/lib/sipdeck/updates/request
+Unit=sipdeck-update.service
+
+[Install]
+WantedBy=multi-user.target

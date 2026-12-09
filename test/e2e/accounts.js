@@ -25,8 +25,8 @@ const shot = (p, name, opts = {}) => (SHOTS ? p.screenshot({ path: `${SHOTS}/${n
   await page.getByLabel('Admin username').fill('garrett');
   await page.getByLabel('Password').fill('correct horse battery');
   await page.getByRole('button', { name: 'Create admin' }).click();
-  await page.getByText('Get set up').waitFor();
-  check(true, 'first-run setup');
+  await page.getByRole('heading', { name: 'Let’s get your phones ringing' }).waitFor();
+  check(true, 'first-run setup opens guided setup');
 
   await page.goto(URL + '/#/accounts');
   await page.getByRole('heading', { name: 'Accounts' }).waitFor();

@@ -39,6 +39,8 @@ See [`docs/DESIGN.md`](docs/DESIGN.md) for the full plan and security design.
 | **Wake-up calls** | Callers dial `*62`, pick a **character** from your **menus**, key in the time (HHMM; optional AM/PM and repeat prompts), and hear the character confirm. At wake time SipDeck calls the extension, plays that character’s wake-up recording, and offers “1 = I’m up, 2 = snooze”. Retries if unanswered, daily/weekday repeats, schedule from the web too, and optional **Home Assistant webhook** events (scheduled / done / missed) for automations. |
 | **Health and alerts** | One page that checks Asterisk, every trunk's registration, adopted desk phones, disk space, nightly backups, the web certificate, voicemail e-mail and the Piper/Whisper/Home Assistant servers every 30 seconds. When something stays broken you get a push on your phone through the Home Assistant app, a webhook event and/or an e-mail, and another when it's fixed. See [docs/HEALTH.md](docs/HEALTH.md). |
 | **Trusted HTTPS** | SipDeck makes its own certificate authority, locked to home-network addresses, so the admin page opens with a padlock once you trust it — scan a QR code on an iPhone, or download the certificate on a computer. It renews by itself and follows address changes. See [docs/HTTPS.md](docs/HTTPS.md). |
+| **Guided setup** | Right after you create the admin account: pick the box's address, trust it on your iPhone, add the people in the house, adopt the desk phones it finds, and connect your Telnyx number (outbound, 911 and incoming calls ringing everyone, then voicemail) — then apply. See [docs/SETUP.md](docs/SETUP.md). |
+| **Signed updates** | System → Updates checks GitHub for a newer release, verifies its ed25519 signature and hash, and installs it through a small root helper that self-tests the new program and rolls back by itself if it doesn't start. Upload a release file for boxes without internet, or go back to the previous version. See [docs/UPDATES.md](docs/UPDATES.md). |
 
 ## Try it first with Docker (any Linux box, leaves FreePBX alone)
 
@@ -65,7 +67,8 @@ The installer installs Asterisk + ffmpeg, **backs up `/etc/asterisk`**, writes
 SipDeck’s minimal base configs, creates a loopback-only AMI user with a random
 secret, builds SipDeck and starts it under a hardened systemd unit. It prints
 a one-time **setup token**; open `https://<server>:8443/`, enter the token and
-create your admin account (12+ character password).
+create your admin account (12+ character password). A guided setup then
+walks you through the rest ([docs/SETUP.md](docs/SETUP.md)).
 
 The very first visit shows a certificate warning. SipDeck makes its own
 small certificate authority that can only vouch for home-network addresses;
@@ -133,6 +136,7 @@ domain. See [docs/ACCOUNTS.md](docs/ACCOUNTS.md).
 | `SIPDECK_TLS_CERT` / `SIPDECK_TLS_KEY` | SipDeck's local CA | Certificate files. |
 | `SIPDECK_DISABLE_TLS` | — | `1` only behind a TLS proxy; requires a loopback `SIPDECK_LISTEN`. |
 | `SIPDECK_TRUSTED_PROXY` | — | `1` to read the client IP from `X-Forwarded-For` (loopback proxy only). |
+| `SIPDECK_UPDATE_REPO` / `SIPDECK_UPDATE_MODE` | `gorick1/Sip` / auto | Where signed releases come from, and whether the root helper installs them. See [docs/UPDATES.md](docs/UPDATES.md). |
 | `SIPDECK_ADMIN_ALLOW` | LAN + Tailscale | Comma-separated networks allowed to open the admin UI (default: loopback, 10/8, 172.16/12, 192.168/16, 100.64/10, fd00::/8, fe80::/10). `any` disables the check — don't. |
 | `SIPDECK_PROV_LISTEN` | `:8088` | Phone provisioning server (HTTP). |
 | `SIPDECK_PROV_ALLOW` | private ranges | CIDRs allowed to fetch configs. |

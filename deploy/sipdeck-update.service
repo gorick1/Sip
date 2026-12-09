@@ -1,0 +1,18 @@
+[Unit]
+Description=Install a verified SipDeck update (or roll back)
+After=sipdeck.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/sipdeck/sipdeck.env
+# Runs the INSTALLED program, which checks the release signature against its
+# own built-in keys and the binary's SHA-256, self-tests the new program as
+# the service user, swaps it in (keeping the old one as sipdeck.prev) and
+# rolls back if it doesn't come up within a minute.
+ExecStart=/usr/local/bin/sipdeck install-update
+TimeoutStartSec=6min
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/usr/local/bin /var/lib/sipdeck/updates
+ProtectHome=yes
+PrivateTmp=yes

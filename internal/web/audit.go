@@ -95,6 +95,13 @@ var actions = map[string]string{
 	"POST /api/speech/test":                      "Tested the voice servers",
 	"PUT /api/health/alerts":                     "Changed alert settings",
 	"POST /api/health/test":                      "Sent a test alert",
+	"POST /api/wizard/address":                   "Set the PBX address (guided setup)",
+	"POST /api/wizard/people":                    "Added extensions (guided setup)",
+	"POST /api/wizard/line":                      "Connected a phone number (guided setup)",
+	"POST /api/update/download":                  "Downloaded an update",
+	"POST /api/update/upload":                    "Uploaded an update",
+	"POST /api/update/install":                   "Installed an update",
+	"POST /api/update/rollback":                  "Went back to the previous version",
 	"POST /api/tls/renew":                        "Made a new HTTPS certificate",
 }
 

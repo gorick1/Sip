@@ -10,6 +10,8 @@ import { callsPage, liveCalls, callCols } from './calls.js';
 import { backupsPage } from './backups.js';
 import { mailCard } from './mail.js';
 import { securityPage } from './security.js';
+import { wizardPage } from './wizard.js';
+import { updatesPage } from './updates.js';
 import { healthPage } from './health.js';
 import { activityPage } from './activity.js';
 
@@ -57,6 +59,7 @@ const NAV = [
   ['', 'Wake-up calls', 'wakeup', 'alarm', 'orange'],
   ['System', null],
   ['', 'Health', 'health', 'pulse', 'green'],
+  ['', 'Updates', 'updates', 'refresh', 'blue'],
   ['', 'Home Assistant', 'homeassistant', 'bolt', 'teal'],
   ['', 'Accounts', 'accounts', 'person', 'blue'],
   ['', 'Security', 'security', 'shield', 'red'],
@@ -171,7 +174,7 @@ function loginScreen(setup) {
     const btn = h('button', { class: 'btn primary wide', type: 'submit' }, 'Create admin');
     app.replaceChildren(h('div', { class: 'login' }, h('form', { class: 'card', onsubmit: async (e) => {
       e.preventDefault(); showErr('');
-      try { signedIn(await busy(btn, () => api('POST', '/setup', f.values(), { allow401: true }))); } catch (ex) { showErr(ex.message); }
+      try { const r = await busy(btn, () => api('POST', '/setup', f.values(), { allow401: true })); location.hash = '#/welcome'; signedIn(r); } catch (ex) { showErr(ex.message); }
     } }, brandEl, h('h1', {}, 'Welcome! Create your admin account.'), h('div', { class: 'form' }, err, f.el, btn))));
     return;
   }
@@ -429,7 +432,8 @@ PAGES.dashboard = async (c) => {
   if (s.dirty) c.append(h('div', { class: 'note mb' }, h('b', {}, 'Changes waiting. '), 'Press “Apply changes” at the top to make them live.'));
   const done = steps.filter((x) => x[2]).length;
   if (done < steps.length) {
-    c.append(h('div', { class: 'card mb' }, h('div', { class: 'row' }, h('h3', {}, 'Get set up'), h('span', { class: 'spacer' }), h('span', { class: 'muted small-text' }, `${done} of ${steps.length} done`)),
+    c.append(h('div', { class: 'card mb' }, h('div', { class: 'row' }, h('h3', {}, 'Get set up'), h('span', { class: 'spacer' }), h('span', { class: 'muted small-text' }, `${done} of ${steps.length} done`),
+        h('a', { class: 'btn small primary', href: '#/welcome', id: 'guided-setup' }, 'Guided setup')),
       h('div', { class: 'progress' }, h('i', { class: 'w' + done })),
       h('div', { class: 'checklist' }, steps.map(([t, sub, ok, r]) => h(r ? 'a' : 'div', { class: 'step' + (ok ? ' done' : ''), href: r ? '#/' + r : undefined, onclick: r || ok ? undefined : applyChanges },
         h('span', { class: 'tick' }, ok ? icon('check') : null), h('div', {}, h('div', { class: 't' }, t), h('div', { class: 'muted small-text' }, sub)), h('span', { class: 'go' }, icon('chevron')))))));
@@ -640,6 +644,8 @@ PAGES.doors = (c) => doorsPage(c, { header, route });
 PAGES.calls = (c) => callsPage(c, { header });
 PAGES.backups = (c) => backupsPage(c, { header, route });
 PAGES.security = (c) => securityPage(c, { header, route });
+PAGES.welcome = (c) => wizardPage(c, { refreshStatus });
+PAGES.updates = (c) => updatesPage(c, { header });
 PAGES.health = (c) => healthPage(c, { header, route });
 PAGES.activity = (c) => activityPage(c, { header, route });
 

@@ -1,8 +1,8 @@
 // SipDeck service worker: lets the Home Screen app open instantly and show
 // a friendly offline screen. It never caches /api/ (live data, secrets) —
 // those requests always go to the network.
-const CACHE = 'sipdeck-shell-v15';
-const SHELL = ['/', '/app.css', '/app.js', '/ui.js', '/voice.js', '/accounts.js', '/flow.js', '/phonesettings.js', '/intercom.js', '/people.js', '/doors.js', '/calls.js', '/backups.js', '/mail.js', '/security.js', '/activity.js', '/health.js', '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png'];
+const CACHE = 'sipdeck-shell-v16';
+const SHELL = ['/', '/app.css', '/app.js', '/ui.js', '/voice.js', '/accounts.js', '/flow.js', '/phonesettings.js', '/intercom.js', '/people.js', '/doors.js', '/calls.js', '/backups.js', '/mail.js', '/security.js', '/activity.js', '/health.js', '/wizard.js', '/updates.js', '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

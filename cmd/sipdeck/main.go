@@ -54,6 +54,19 @@ func main() {
 		fmt.Println("sipdeck", version)
 		return
 	}
+	if len(os.Args) > 1 && (os.Args[1] == "selftest" || os.Args[1] == "install-update") {
+		var err error
+		if os.Args[1] == "selftest" {
+			err = selftest()
+		} else {
+			err = installUpdate(log)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "sipdeck "+os.Args[1]+":", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(log); err != nil {
 		log.Error("fatal", "err", err)
 		os.Exit(1)
@@ -382,6 +395,7 @@ func run(log *slog.Logger) error {
 		adminHTTP.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12}
 		errc <- adminHTTP.ListenAndServeTLS(cfg.TLSCert, cfg.TLSKey)
 	}()
+	go reportBooted(ctx, cfg)
 	go func() {
 		log.Info("provisioning server listening", "addr", cfg.ProvListenAddr)
 		errc <- provHTTP.ListenAndServe()

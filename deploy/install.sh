@@ -63,10 +63,14 @@ ENV
 fi
 
 install -m 0644 "$HERE/deploy/sipdeck.service" /etc/systemd/system/sipdeck.service
+install -m 0644 "$HERE/deploy/sipdeck-update.service" /etc/systemd/system/sipdeck-update.service
+install -m 0644 "$HERE/deploy/sipdeck-update.path" /etc/systemd/system/sipdeck-update.path
+install -d -o asterisk -g asterisk -m 0750 /var/lib/sipdeck/updates
 systemctl daemon-reload
 systemctl enable --now asterisk
 systemctl restart asterisk
 systemctl enable --now sipdeck
+systemctl enable --now sipdeck-update.path
 
 echo "==> Blocking SIP password guessing (fail2ban)"
 install -m 0644 "$HERE/deploy/fail2ban/sipdeck.conf" /etc/fail2ban/jail.d/sipdeck.conf
