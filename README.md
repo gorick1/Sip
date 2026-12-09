@@ -23,7 +23,8 @@ See [`docs/DESIGN.md`](docs/DESIGN.md) for the full plan and security design.
 | **Routes** | Outbound routes with patterns, strip/prepend and ordered trunk failover. Inbound routes from each DID (or “any”) to an extension, ring group, voicemail, AI agent, Home Assistant, recording or hold music. |
 | **Feature codes** | Built-ins (`*97` my voicemail, `*98` any voicemail, `*62` wake-up, `*43` echo test, `*8` pickup, `*76` DND toggle) — renumber or disable them — plus your own codes, e.g. `*200` → AI agent, `*300` → Home Assistant. Collisions with extensions are rejected. |
 | **Media** | Drag-and-drop upload (MP3, WAV, OGG/Opus, FLAC, M4A, WebM) or record in the browser. Converted to 8 kHz and 16 kHz WAV by ffmpeg. Hold-music **playlists with shuffle** or fixed order. |
-| **Voicemail** | Per-extension boxes; listen to and delete messages in the browser; MWI on phones. |
+| **Voice studio (text-to-speech)** | Type a prompt, pick a voice, hear it in about a second, save it. Every sound picker (wake-up characters, menus, prompts) has a **✦ Write** button, and saved prompts can be rewritten in place without breaking anything that uses them. Runs locally on **Piper** (Home Assistant add-on, Wyoming protocol); optional **OpenAI** voices (follow style directions such as “a cheerful pirate”) and **ElevenLabs** voices (including clones). Characters can have their own default voice and style. |
+| **Voicemail** | Per-extension boxes; listen to and delete messages in the browser; MWI on phones. Optional **Whisper** transcription shown next to each message and sent to Home Assistant. |
 | **Wake-up calls** | Callers dial `*62`, pick a **character** from your **menus**, key in the time (HHMM; optional AM/PM and repeat prompts), and hear the character confirm. At wake time SipDeck calls the extension, plays that character’s wake-up recording, and offers “1 = I’m up, 2 = snooze”. Retries if unanswered, daily/weekday repeats, schedule from the web too, and optional **Home Assistant webhook** events (scheduled / done / missed) for automations. |
 
 ## Install (Debian 12 / Ubuntu 22.04+)
@@ -44,6 +45,28 @@ self-signed certificate. To use your own, set `SIPDECK_TLS_CERT` and
 `SIPDECK_TLS_KEY`, or put SipDeck behind a TLS reverse proxy on the same host
 (`SIPDECK_LISTEN=127.0.0.1:8080`, `SIPDECK_DISABLE_TLS=1`, `SIPDECK_TRUSTED_PROXY=1`).
 
+### Recommended layout: SipDeck on a thin client, voices on Home Assistant
+
+SipDeck and Asterisk are light — an old Dell Wyse / thin client (2 GB RAM is
+plenty) runs them comfortably. Speech models are the heavy part, so run them on
+the Home Assistant machine instead:
+
+```
+ phones ──SIP──▶  Wyse: Asterisk + SipDeck  ──Wyoming (TCP)──▶  HA box: Piper :10200
+                                                              └─▶       Whisper :10300
+```
+
+1. In Home Assistant: **Settings → Add-ons → Add-on store**, install **Piper**
+   and **Whisper**, start both. (They also power HA’s own voice assistant.)
+2. In SipDeck: **Voice studio → Voice servers**, enter the HA box’s IP with ports
+   10200 and 10300, press **Test connection**, then pick a default voice.
+3. Optional: turn on **Transcribe voicemail**. Larger Whisper models (set in the
+   add-on) transcribe phone audio more accurately; `base` or `small` is a good
+   balance on a mini PC.
+
+Only SipDeck talks to the Wyoming ports, so keep 10200/10300 reachable on the
+LAN only. Nothing leaves your network unless you add an OpenAI or ElevenLabs key.
+
 ### Moving from FreePBX
 
 Run SipDeck on a fresh machine or VM (the installer replaces Asterisk’s base
@@ -61,7 +84,7 @@ and upload your hold music.
    Put the provisioning URL into the phones (or DHCP option 66).
 5. **Key layouts** → make one (try “+ BLF for every extension”), then select your phones → **Key layout…** → **Re-sync now**.
 6. **Media** → upload hold music → create a playlist with Shuffle → choose it as the default in Settings.
-7. **Wake-up calls** → record character lines on the Media page, create characters, a menu, and enable the service.
+7. **Voice studio** → connect Piper (see above), then in **Wake-up calls** create characters and press **✦ Write** next to each line to type it and hear it — or record lines on the Media page. Add a menu and enable the service.
 8. Press **Apply changes** (top bar) whenever it is highlighted.
 
 ## Configuration (`/etc/sipdeck/sipdeck.env`)
@@ -111,6 +134,11 @@ and upload your hold music.
 * **Secrets at rest**: `state.json` is mode 0600; Asterisk files 0640. SIP and
   trunk secrets are masked in the UI (trunk secrets are write-only; extension
   secrets can be revealed, which is logged).
+* **Speech**: prompt text is length-capped and stripped of control characters;
+  voice IDs match a strict pattern; Wyoming replies are size-limited (headers,
+  data, audio) and time-limited; cloud APIs are called without following
+  redirects and responses are size-capped. API keys are write-only in the UI.
+  Generated previews live in a private temp folder and expire after 30 minutes.
 * **Firewall**: expose only SIP (5060/udp) and RTP (10000–20000/udp) to the
   networks that need them. Keep 8443, 8088 and 5038 on the LAN.
 

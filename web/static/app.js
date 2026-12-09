@@ -1,4 +1,5 @@
-import { h, clear, api, setCSRF, toast, attempt, modal, confirmBox, fmtTime, fmtSecs, pill, field, form, table } from './ui.js';
+import { h, clear, api, setCSRF, toast, attempt, modal, confirmBox, fmtTime, fmtSecs, pill, field, form, table, icon, tile, busy } from './ui.js';
+import { ttsSheet, voicePage, voicePicker, playButton, voiceLabel } from './voice.js';
 
 const app = document.getElementById('app');
 let session = null;
@@ -19,47 +20,84 @@ const CODECS = [['g722', 'G.722 (HD)'], ['ulaw', 'G.711 µ-law'], ['alaw', 'G.71
 
 // ---------------- shell ----------------
 const NAV = [
-  ['', 'Overview', 'dashboard'],
+  ['', 'Overview', 'dashboard', 'home', 'blue'],
   ['Phones', null],
-  ['Extensions', 'Extensions', 'extensions'],
-  ['Phones', 'Phones & discovery', 'phones'],
-  ['Keys', 'Key layouts', 'keyprofiles'],
-  ['PhoneSettings', 'Phone settings', 'settingprofiles'],
+  ['', 'Extensions', 'extensions', 'person', 'blue'],
+  ['', 'Phones & discovery', 'phones', 'phone', 'green'],
+  ['', 'Key layouts', 'keyprofiles', 'keys', 'indigo'],
+  ['', 'Phone settings', 'settingprofiles', 'sliders', 'gray'],
   ['Calls', null],
-  ['RingGroups', 'Ring groups', 'ringgroups'],
-  ['Trunks', 'Trunks', 'trunks'],
-  ['Routes', 'Routes', 'routes'],
-  ['Codes', 'Feature codes', 'featurecodes'],
+  ['', 'Ring groups', 'ringgroups', 'users', 'orange'],
+  ['', 'Trunks', 'trunks', 'cloud', 'teal'],
+  ['', 'Routes', 'routes', 'route', 'purple'],
+  ['', 'Feature codes', 'featurecodes', 'hash', 'pink'],
   ['Audio', null],
-  ['Media', 'Media & hold music', 'media'],
-  ['Voicemail', 'Voicemail', 'voicemail'],
-  ['Wakeup', 'Wake-up calls', 'wakeup'],
+  ['', 'Voice studio', 'voice', 'wave', 'purple'],
+  ['', 'Media & hold music', 'media', 'music', 'red'],
+  ['', 'Voicemail', 'voicemail', 'voicemail', 'cyan'],
+  ['', 'Wake-up calls', 'wakeup', 'alarm', 'orange'],
   ['System', null],
-  ['Settings', 'Settings', 'settings'],
+  ['', 'Settings', 'settings', 'gear', 'gray'],
 ];
 
 let applyBtn, astDot, side;
 
 function shell() {
-  side = h('nav', { class: 'side' },
-    h('div', { class: 'brand' }, h('span', { class: 'brand-mark' }, '☎'), 'SipDeck'),
-    h('div', { class: 'nav' }, NAV.map(([sect, label, route]) => label === null
+  side = h('nav', { class: 'side', 'aria-label': 'Main' },
+    h('div', { class: 'brand' }, h('span', { class: 'brand-mark' }, icon('phone')), 'SipDeck'),
+    h('button', { class: 'search-btn', type: 'button', onclick: palette }, icon('search'), 'Search', h('kbd', {}, navigator.platform.includes('Mac') ? '⌘K' : 'Ctrl K')),
+    h('div', { class: 'nav' }, NAV.map(([sect, label, route, ic, color]) => label === null
       ? h('div', { class: 'sect' }, sect)
-      : h('a', { href: '#/' + route, 'data-route': route }, label))));
+      : h('a', { href: '#/' + route, 'data-route': route }, tile(ic, color), label))));
   applyBtn = h('button', { class: 'btn', onclick: applyChanges }, 'Apply changes');
   astDot = h('span', { class: 'dot', title: 'Asterisk connection' });
   const content = h('div', { class: 'content', id: 'content' });
   app.replaceChildren(h('div', { class: 'shell' }, side,
     h('div', { class: 'main' },
       h('div', { class: 'top' },
-        h('button', { class: 'btn menu-btn', onclick: () => side.classList.toggle('open') }, '☰'),
-        h('span', { class: 'row' }, astDot, h('span', { class: 'muted', id: 'astlabel' }, 'Asterisk')),
+        h('button', { class: 'btn icon menu-btn', 'aria-label': 'Menu', onclick: () => side.classList.toggle('open') }, icon('menu')),
+        h('span', { class: 'status-chip' }, astDot, h('span', { id: 'astlabel' }, 'Asterisk')),
         h('span', { class: 'spacer' }),
         applyBtn,
-        h('span', { class: 'muted' }, session.username),
-        h('button', { class: 'btn', onclick: logout }, 'Log out')),
+        h('span', { class: 'user-chip' }, h('span', { class: 'avatar' }, (session.username || '?').slice(0, 1)), h('span', { class: 'name' }, session.username)),
+        h('button', { class: 'btn icon plain', title: 'Log out', 'aria-label': 'Log out', onclick: logout }, icon('logout'))),
       content)));
 }
+
+// Spotlight-style quick search over pages and common actions (⌘K).
+function palette() {
+  if (document.querySelector('.palette')) return;
+  const items = [
+    ...NAV.filter((n) => n[1]).map(([, label, route, ic, color]) => ({ label, sub: 'Page', ic, color, go: () => { location.hash = '#/' + route; } })),
+    { label: 'Write a prompt with text-to-speech', sub: 'Action', ic: 'sparkle', color: 'purple', go: () => ttsSheet({}) },
+    { label: 'Schedule a wake-up call', sub: 'Action', ic: 'alarm', color: 'orange', go: () => { sessionStorage.setItem('wakeTab', 'calls'); location.hash = '#/wakeup'; } },
+    { label: 'Scan the network for phones', sub: 'Action', ic: 'radar', color: 'green', go: () => { location.hash = '#/phones'; } },
+    { label: 'Apply changes', sub: 'Action', ic: 'check', color: 'blue', go: applyChanges },
+  ];
+  const q = h('input', { type: 'search', placeholder: 'Search SipDeck', 'aria-label': 'Search' });
+  const list = h('div', { class: 'results', role: 'listbox' });
+  let sel = 0; let shown = items;
+  const draw = () => {
+    const t = q.value.trim().toLowerCase();
+    shown = items.filter((i) => !t || t.split(/\s+/).every((w) => i.label.toLowerCase().includes(w)));
+    sel = Math.min(sel, Math.max(0, shown.length - 1));
+    list.replaceChildren(...shown.map((i, n) => h('div', { class: 'item' + (n === sel ? ' sel' : ''), role: 'option', onclick: () => run(i) }, tile(i.ic, i.color), i.label, h('span', { class: 'sub' }, i.sub))));
+    if (!shown.length) list.append(h('div', { class: 'empty' }, 'No matches'));
+  };
+  let ctrl;
+  const run = (i) => { ctrl.close(null); i.go(); };
+  q.oninput = () => { sel = 0; draw(); };
+  q.onkeydown = (e) => {
+    if (e.key === 'ArrowDown') { sel = Math.min(sel + 1, shown.length - 1); draw(); e.preventDefault(); }
+    else if (e.key === 'ArrowUp') { sel = Math.max(sel - 1, 0); draw(); e.preventDefault(); }
+    else if (e.key === 'Enter') { e.preventDefault(); if (shown[sel]) run(shown[sel]); }
+  };
+  draw();
+  modal('Search', h('div', {}, q, list), { cls: 'palette', init: (c) => { ctrl = c; const f = q.closest('form'); f.querySelector('header').hidden = true; f.querySelector('.body').className = ''; setTimeout(() => q.focus(), 30); } });
+}
+document.addEventListener('keydown', (e) => {
+  if (session && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); palette(); }
+});
 
 async function refreshStatus() {
   try {
@@ -95,15 +133,15 @@ function loginScreen(setup) {
       { key: 'password', label: 'Password', type: 'secret', hint: 'At least 12 characters.' }]
     : [{ key: 'username', label: 'Username' }, { key: 'password', label: 'Password', type: 'secret' }];
   const f = form(specs);
-  const btn = h('button', { class: 'btn primary', type: 'submit' }, setup ? 'Create admin' : 'Log in');
+  const btn = h('button', { class: 'btn primary', type: 'submit' }, setup ? 'Create admin' : 'Sign in');
   app.replaceChildren(h('div', { class: 'login' }, h('form', { class: 'card', onsubmit: async (e) => {
     e.preventDefault(); btn.disabled = true; err.hidden = true;
     try {
       const r = await api('POST', setup ? '/setup' : '/login', f.values(), { allow401: true });
       session = r; setCSRF(r.csrf); start();
     } catch (ex) { err.textContent = ex.message; err.hidden = false; btn.disabled = false; }
-  } }, h('div', { class: 'brand' }, h('span', { class: 'brand-mark' }, '☎'), 'SipDeck'),
-  h('h1', {}, setup ? 'Welcome — create your admin' : 'Log in'), h('div', { class: 'form' }, err, f.el, btn))));
+  } }, h('div', { class: 'brand' }, h('span', { class: 'brand-mark' }, icon('phone')), 'SipDeck'),
+  h('h1', {}, setup ? 'Welcome! Create your admin account.' : 'Sign in to your phone system'), h('div', { class: 'form' }, err, f.el, btn))));
 }
 
 async function boot() {
@@ -136,7 +174,8 @@ async function route() {
 }
 
 function header(c, title, lede, ...actions) {
-  c.append(h('div', { class: 'toolbar' }, h('div', {}, h('h1', {}, title), lede ? h('p', { class: 'lede' }, lede) : null), h('span', { class: 'spacer' }), actions));
+  c.append(h('div', { class: 'page-head' }, h('div', { class: 'titles' }, h('h1', {}, title), lede ? h('p', { class: 'lede' }, lede) : null),
+    actions.length ? h('div', { class: 'row mb' }, actions) : null));
 }
 
 // Generic list + modal editor for a collection.
@@ -158,10 +197,10 @@ function crudPage({ title, lede, path, cols, fields, defaults = {}, empty, needs
       });
       if (saved) { toast('Saved'); route(); }
     };
-    header(c, title, lede, h('button', { class: 'btn primary', onclick: () => edit(null) }, '+ Add'));
+    header(c, title, lede, h('button', { class: 'btn primary', onclick: () => edit(null) }, icon('plus'), 'Add'));
     c.append(table([...cols, { label: '', class: 'actions', get: (r) => [
       ...(rowActions ? rowActions(r) : []),
-      h('button', { class: 'btn small', onclick: () => edit(r) }, 'Edit'), ' ',
+      h('button', { class: 'btn small', onclick: () => edit(r) }, 'Edit'),
       r.builtin ? null : h('button', { class: 'btn small danger', onclick: async () => {
         if (await confirmBox(`Delete “${r.name || r.number || r.code}”?`)) { await attempt(() => api('DELETE', `/${path}/${r.id}`), 'Deleted'); route(); }
       } }, 'Delete')] }], items, empty));
@@ -245,22 +284,65 @@ function settingsMapField() {
   } };
 }
 
-function mediaSelect(label, key, cat, hint) {
-  return { key, label, type: 'select', blank: 'Built-in default', options: () => L.media.filter((m) => cat === '*' || m.category === cat || m.category === 'prompt').map((m) => [m.id, m.name]), hint };
+// A sound picker: choose a file, play it, or write a new one with TTS.
+// ctx() may return {voice, style, name} defaults (e.g. a character's voice).
+function mediaSelect(label, key, cat, hint, ctx) {
+  return { key, label, type: 'custom', render: (v) => {
+    const sel = h('select', { 'aria-label': label });
+    const fill = (want) => {
+      clear(sel);
+      sel.append(h('option', { value: '' }, 'Built-in default'));
+      L.media.filter((m) => cat === '*' || m.category === cat || m.category === 'prompt' || m.id === want).forEach((m) => sel.append(h('option', { value: m.id }, m.name + (m.text ? ' ✦' : ''))));
+      sel.value = want || '';
+    };
+    fill(v);
+    const play = playButton(() => (sel.value ? `/api/media/${sel.value}/audio` : null));
+    const write = h('button', { class: 'btn small', type: 'button', title: 'Write it with text-to-speech' }, icon('sparkle'), 'Write');
+    write.onclick = async () => {
+      const cur = L.media.find((m) => m.id === sel.value);
+      const d = ctx ? ctx() : {};
+      const tts = cur && cur.text;
+      const m = await ttsSheet({ title: label, text: tts ? cur.text : '', voice: tts ? cur.voice : d.voice, style: tts ? cur.style : d.style,
+        name: tts ? cur.name : [d.name, label].filter(Boolean).join(' — '), fixedCategory: cat === '*' ? '' : cat, category: cat === '*' ? 'prompt' : cat,
+        replace: tts ? cur.id : '', replaceName: tts ? cur.name : '' });
+      if (!m) return;
+      const i = L.media.findIndex((x) => x.id === m.id);
+      if (i >= 0) L.media[i] = m; else L.media.push(m);
+      fill(m.id);
+    };
+    return { el: h('div', { class: 'field' }, h('label', {}, label), h('div', { class: 'inline-field' }, sel, play, write), hint ? h('div', { class: 'hint' }, hint) : null),
+      get: () => sel.value };
+  } };
 }
 
 // ---------------- pages ----------------
 PAGES.dashboard = async (c) => {
   await lookups('extensions', 'trunks');
-  const s = await api('GET', '/status');
+  const [s, settings, speech] = await Promise.all([api('GET', '/status'), api('GET', '/settings'), api('GET', '/speech')]);
   const reg = new Set((s.contacts || []).filter((x) => /avail|reachable|unknown|created/i.test(x.status)).map((x) => x.endpoint));
-  header(c, 'Overview', 'Your phone system at a glance.');
+  const hour = new Date().getHours();
+  header(c, hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening', 'Here’s how your phone system is doing.');
+  const steps = [
+    ['Tell SipDeck its address', 'So phones know where to register', !!settings.pbx_host, 'settings'],
+    ['Add an extension', 'One per phone or person', s.counts.extensions > 0, 'extensions'],
+    ['Adopt a phone', 'Scan the network and click Adopt', (s.counts.phones || 0) > 0 || reg.size > 0, 'phones'],
+    ['Connect Telnyx or your AI agent', 'Add a trunk for outside calls', s.counts.trunks > 0, 'trunks'],
+    ['Connect natural voices', 'Point SipDeck at Piper on your Home Assistant box', !!speech.piper_host, 'voice'],
+    ['Apply your changes', 'Push everything to Asterisk', !s.dirty && s.asterisk, null],
+  ];
+  const done = steps.filter((x) => x[2]).length;
+  if (done < steps.length) {
+    c.append(h('div', { class: 'card mb' }, h('div', { class: 'row' }, h('h3', {}, 'Get set up'), h('span', { class: 'spacer' }), h('span', { class: 'muted small-text' }, `${done} of ${steps.length} done`)),
+      h('div', { class: 'progress' }, h('i', { class: 'w' + done })),
+      h('div', { class: 'checklist' }, steps.map(([t, sub, ok, r]) => h(r ? 'a' : 'div', { class: 'step' + (ok ? ' done' : ''), href: r ? '#/' + r : undefined, onclick: r || ok ? undefined : applyChanges },
+        h('span', { class: 'tick' }, ok ? icon('check') : null), h('div', {}, h('div', { class: 't' }, t), h('div', { class: 'muted small-text' }, sub)), h('span', { class: 'go' }, icon('chevron')))))));
+  }
   c.append(h('div', { class: 'grid' },
-    [['Extensions', s.counts.extensions, 'extensions'], ['Phones online', reg.size, 'phones'], ['Trunks', s.counts.trunks, 'trunks'],
-      ['New devices found', s.counts.discovered, 'phones'], ['Audio files', s.counts.media, 'media']].map(([l, n, r]) =>
-      h('a', { class: 'card stat', href: '#/' + r }, h('div', { class: 'n' }, String(n)), h('div', { class: 'l' }, l)))));
-  if (!s.asterisk) c.append(h('div', { class: 'card mt' }, pill('Asterisk offline', 'bad'), ' SipDeck cannot reach the Asterisk Manager Interface. Check that Asterisk is running and that the AMI secret matches.'));
-  if (s.dirty) c.append(h('div', { class: 'card mt' }, pill('Pending', 'warn'), ' You have changes that are not live yet. Press “Apply changes” at the top.'));
+    [['Extensions', s.counts.extensions, 'extensions', 'person', 'blue'], ['Phones online', reg.size, 'phones', 'phone', 'green'], ['Trunks', s.counts.trunks, 'trunks', 'cloud', 'teal'],
+      ['New devices found', s.counts.discovered, 'phones', 'radar', 'orange'], ['Audio files', s.counts.media, 'media', 'music', 'red']].map(([l, n, r, ic, col]) =>
+      h('a', { class: 'card stat', href: '#/' + r }, tile(ic, col), h('div', { class: 'n' }, String(n)), h('div', { class: 'l' }, l)))));
+  if (!s.asterisk) c.append(h('div', { class: 'note warn mt' }, h('b', {}, 'Asterisk is offline. '), 'SipDeck cannot reach the Asterisk Manager Interface. Check that Asterisk is running and that the AMI secret matches.'));
+  if (s.dirty) c.append(h('div', { class: 'note mt' }, h('b', {}, 'Changes waiting. '), 'Press “Apply changes” at the top to make them live.'));
 
   c.append(h('h2', {}, 'Extensions'));
   c.append(table([
@@ -548,12 +630,13 @@ PAGES.phones = async (c) => {
 
 PAGES.media = async (c) => {
   await lookups('media', 'moh');
-  header(c, 'Media & hold music', 'Upload or record audio for hold music, menus, greetings and wake-up characters. Files are converted to telephone quality automatically.');
+  header(c, 'Media & hold music', 'Upload, record or write audio for hold music, menus, greetings and wake-up characters. Everything is converted to phone quality automatically.',
+    h('button', { class: 'btn primary', onclick: async () => { const k = sessionStorage.getItem('mediaCat'); if (await ttsSheet({ category: !k || k === 'moh' ? 'prompt' : k })) route(); } }, icon('sparkle'), 'New from text'));
   const cat = h('select', {}, [['moh', 'Hold music'], ['wakeup', 'Wake-up recording'], ['prompt', 'Menu prompt'], ['greeting', 'Greeting']].map(([a, b]) => h('option', { value: a }, b)));
   cat.value = sessionStorage.getItem('mediaCat') || 'moh';
   cat.onchange = () => sessionStorage.setItem('mediaCat', cat.value);
   const input = h('input', { type: 'file', accept: 'audio/*,.mp3,.wav,.ogg,.opus,.flac,.m4a,.aac,.webm', multiple: true, hidden: true });
-  const drop = h('div', { class: 'drop', tabindex: 0, role: 'button' }, 'Drop audio files here or click to choose (MP3, WAV, OGG, FLAC, M4A — up to 50 MB each)');
+  const drop = h('div', { class: 'drop', tabindex: 0, role: 'button' }, icon('upload'), h('div', {}, 'Drop audio files here, or click to choose'), h('div', { class: 'small-text' }, 'MP3, WAV, OGG, FLAC, M4A — up to 50 MB each'));
   const upload = async (files) => {
     for (const file of files) {
       const fd = new FormData(); fd.append('file', file, file.name);
@@ -579,25 +662,28 @@ PAGES.media = async (c) => {
       rec.ondataavailable = (e) => chunks.push(e.data);
       rec.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop());
-        const blob = new Blob(chunks, { type: rec.mimeType }); rec = null; recBtn.textContent = '● Record';
+        const blob = new Blob(chunks, { type: rec.mimeType }); rec = null; recBtn.replaceChildren(icon('mic'), 'Record');
         const name = prompt('Name for this recording', 'recording');
         if (name) upload([new File([blob], name.replace(/[^\w .-]/g, '') + (blob.type.includes('ogg') ? '.ogg' : '.webm'), { type: blob.type })]);
       };
-      rec.start(); recBtn.textContent = '■ Stop recording';
+      rec.start(); recBtn.replaceChildren(icon('stop', 'fill'), 'Stop recording');
     } catch (e) { toast('Microphone not available: ' + e.message, true); }
-  } }, '● Record');
-  c.append(h('div', { class: 'card' }, h('div', { class: 'row mb' }, h('label', {}, 'Use for: '), cat, recBtn), drop, input));
+  } }, icon('mic'), 'Record');
+  c.append(h('div', { class: 'card' }, h('div', { class: 'row mb' }, h('label', { class: 'muted' }, 'Upload as'), cat, h('span', { class: 'spacer' }), recBtn), drop, input));
 
   const catName = { moh: 'Hold music', wakeup: 'Wake-up', prompt: 'Prompt', greeting: 'Greeting' };
   c.append(h('h2', {}, 'Files'));
   c.append(table([
-    { label: 'Name', get: (m) => h('b', {}, m.name) }, { label: 'Use', get: (m) => pill(catName[m.category]) },
+    { label: '', get: (m) => playButton(() => `/api/media/${m.id}/audio`) },
+    { label: 'Name', get: (m) => h('div', {}, h('b', {}, m.name), m.text ? h('div', { class: 'muted small-text clamp' }, '✦ ', m.text) : null) },
+    { label: 'Use', get: (m) => pill(catName[m.category]) },
     { label: 'Length', get: (m) => fmtSecs(m.seconds) },
-    { label: 'Listen', get: (m) => h('audio', { controls: true, preload: 'none', src: `/api/media/${m.id}/audio` }) },
-    { label: '', class: 'actions', get: (m) => [h('button', { class: 'btn small', onclick: async () => {
+    { label: '', class: 'actions', get: (m) => [m.text ? h('button', { class: 'btn small', onclick: async () => {
+      if (await ttsSheet({ title: 'Edit prompt', text: m.text, voice: m.voice, style: m.style, name: m.name, category: m.category, replace: m.id, replaceName: m.name })) route();
+    } }, icon('sparkle'), 'Rewrite') : null, h('button', { class: 'btn small', onclick: async () => {
       const f = form([{ key: 'name', label: 'Name' }, { key: 'category', label: 'Use for', type: 'select', options: Object.entries(catName) }], m);
       if (await modal('Edit file', f.el, { onSave: () => api('PUT', '/media/' + m.id, f.values()) })) route();
-    } }, 'Edit'), ' ', h('button', { class: 'btn small danger', onclick: async () => {
+    } }, 'Rename'), h('button', { class: 'btn small danger', onclick: async () => {
       if (await confirmBox(`Delete “${m.name}”?`)) { await attempt(() => api('DELETE', '/media/' + m.id), 'Deleted'); route(); }
     } }, 'Delete')] }],
   L.media, 'No audio yet.'));
@@ -624,9 +710,9 @@ PAGES.voicemail = async (c) => {
   c.append(h('div', { class: 'row mb' }, h('label', {}, 'Mailbox '), sel));
   const msgs = await api('GET', '/voicemail/' + sel.value);
   c.append(table([
-    { label: 'From', get: (m) => h('b', {}, m.callerid || 'Unknown') }, { label: 'When', get: (m) => fmtTime(m.time) },
+    { label: '', get: (m) => playButton(() => `/api/voicemail/${sel.value}/${m.folder}/${m.id}`) },
+    { label: 'From', get: (m) => h('div', {}, h('b', {}, m.callerid || 'Unknown'), m.transcript ? h('div', { class: 'transcript' }, m.transcript) : null) }, { label: 'When', get: (m) => fmtTime(m.time) },
     { label: 'Length', get: (m) => fmtSecs(m.duration) }, { label: 'Folder', get: (m) => pill(m.folder === 'INBOX' ? 'New' : m.folder, m.folder === 'INBOX' ? 'ok' : '') },
-    { label: 'Listen', get: (m) => h('audio', { controls: true, preload: 'none', src: `/api/voicemail/${sel.value}/${m.folder}/${m.id}` }) },
     { label: '', class: 'actions', get: (m) => h('button', { class: 'btn small danger', onclick: async () => {
       if (await confirmBox('Delete this message?')) { await attempt(() => api('DELETE', `/voicemail/${sel.value}/${m.folder}/${m.id}`), 'Deleted'); route(); }
     } }, 'Delete') }], msgs || [], 'No messages.'));
@@ -663,13 +749,22 @@ PAGES.wakeup = async (c) => {
     calls, 'No wake-up calls yet.'));
   } else if (tab === 'characters') {
     await crudPage({ title: 'Characters', path: 'characters', needs: [], editTitle: 'character',
-      lede: 'Each character has its own voice. Upload recordings as “Wake-up recording” on the Media page (or record them there), then pick them here. Anything left blank falls back to the general prompts.',
+      lede: 'Each character has its own voice and lines. Press ✦ Write next to any line to type it and hear it instantly — or pick an uploaded recording. Blank lines fall back to the general prompts.',
       defaults: {},
-      cols: [{ label: 'Name', get: (x) => h('b', {}, x.name) }, { label: 'Wake-up message', get: (x) => L.media.find((m) => m.id === x.wake)?.name || h('span', { class: 'muted' }, 'time announcement') }],
-      fields: [{ key: 'name', label: 'Name', placeholder: 'Pirate Pete' },
-        mediaSelect('Intro (played when chosen)', 'intro', 'wakeup'), mediaSelect('Ask for the time', 'ask_time', 'wakeup', 'e.g. “Arr, what hour shall I wake ye? Enter it as four digits.”'),
-        mediaSelect('Confirmation', 'confirm', 'wakeup', 'Played before the scheduled time is read back.'),
-        mediaSelect('Wake-up message', 'wake', 'wakeup', 'Played when the call is answered.'), mediaSelect('Snooze reply', 'snooze', 'wakeup'), mediaSelect('Goodbye', 'goodbye', 'wakeup')],
+      cols: [{ label: 'Name', get: (x) => h('b', {}, x.name) }, { label: 'Voice', get: (x) => x.voice ? pill(voiceLabel(x.voice), 'accent') : h('span', { class: 'muted' }, 'default') },
+        { label: 'Wake-up message', get: (x) => { const m = L.media.find((y) => y.id === x.wake); return m ? h('div', { class: 'row' }, playButton(() => `/api/media/${m.id}/audio`), m.name) : h('span', { class: 'muted' }, 'time announcement'); } }],
+      fields: (o) => {
+        // The character's voice + style become the defaults whenever you press "Write".
+        const cur = {};
+        const ctx = () => ({ voice: cur.voice?.() || '', style: cur.style?.() || '', name: cur.name?.() || o.name || '' });
+        return [{ key: 'name', label: 'Name', type: 'custom', half: true, render: (v) => { const f = field({ key: 'name', label: 'Name', placeholder: 'Pirate Pete' }, v); cur.name = f.get; return f; } },
+          { key: 'voice', label: 'Voice', type: 'custom', half: true, render: (v) => { const p = voicePicker(v); cur.voice = p.get; return { el: h('div', { class: 'field' }, h('label', {}, 'Voice'), p.el), get: p.get }; } },
+          { key: 'style', label: 'Style', type: 'custom', render: (v) => { const f = field({ key: 'style', label: 'Personality / style', placeholder: 'e.g. a jolly old pirate with a gravelly voice', hint: 'Used by OpenAI voices when you write this character’s lines.' }, v); cur.style = f.get; return f; } },
+          mediaSelect('Intro (played when chosen)', 'intro', 'wakeup', 'e.g. “Ahoy! Cap’n Pete at yer service.”', ctx),
+          mediaSelect('Ask for the time', 'ask_time', 'wakeup', 'e.g. “Arr, what hour shall I wake ye? Enter it as four digits.”', ctx),
+          mediaSelect('Confirmation', 'confirm', 'wakeup', 'Played before the scheduled time is read back.', ctx),
+          mediaSelect('Wake-up message', 'wake', 'wakeup', 'Played when the call is answered.', ctx), mediaSelect('Snooze reply', 'snooze', 'wakeup', '', ctx), mediaSelect('Goodbye', 'goodbye', 'wakeup', '', ctx)];
+      },
     })(inner);
   } else if (tab === 'menus') {
     await crudPage({ title: 'Menus', path: 'menus', needs: [], editTitle: 'menu',
@@ -726,6 +821,8 @@ PAGES.wakeup = async (c) => {
   }
 };
 
+PAGES.voice = (c) => voicePage(c, { header });
+
 PAGES.settings = async (c) => {
   const s = await api('GET', '/settings');
   await lookups('moh');
@@ -742,7 +839,7 @@ PAGES.settings = async (c) => {
     { key: 'vm_from_email', label: 'Voicemail e-mail sender', placeholder: 'pbx@example.com', half: true },
     { key: 'vm_max_messages', label: 'Max messages per mailbox', type: 'number', half: true },
     { key: 'vm_max_seconds', label: 'Max message length (s)', type: 'number', half: true },
-    { key: 'ha_webhook_url', label: 'Home Assistant webhook (wake-up events)', placeholder: 'http://homeassistant.local:8123/api/webhook/sipdeck', hint: 'Optional. Wake-up scheduled / answered / missed events are POSTed here so automations can turn on lights, etc.' },
+    { key: 'ha_webhook_url', label: 'Home Assistant webhook (wake-up & voicemail events)', placeholder: 'http://homeassistant.local:8123/api/webhook/sipdeck', hint: 'Optional. Wake-up scheduled / answered / missed and new-voicemail events (with transcript) are POSTed here so automations can turn on lights, announce messages, etc.' },
   ], s);
   c.append(h('div', { class: 'card' }, f.el, h('div', { class: 'row mt' }, h('button', { class: 'btn primary', onclick: () => attempt(() => api('PUT', '/settings', f.values()), 'Saved — press Apply changes') }, 'Save'))));
 

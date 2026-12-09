@@ -23,6 +23,62 @@ function add(el, kids) {
   }
 }
 
+// ---- icons: SVG built with createElementNS (no markup strings) ----
+const SVGNS = 'http://www.w3.org/2000/svg';
+const P = (d) => ['path', { d }];
+const C = (cx, cy, r) => ['circle', { cx, cy, r }];
+const R = (x, y, w, hh, rx = 1.5) => ['rect', { x, y, width: w, height: hh, rx }];
+export const ICONS = {
+  home: [P('M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z')],
+  phone: [P('M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z')],
+  person: [C(12, 8, 4), P('M4 21a8 8 0 0 1 16 0')],
+  keys: [R(3, 3, 7, 7), R(14, 3, 7, 7), R(3, 14, 7, 7), R(14, 14, 7, 7)],
+  sliders: [P('M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6')],
+  users: [C(9, 7, 4), P('M2 21v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1'), P('M16 3.13a4 4 0 0 1 0 7.75'), P('M22 21v-1a6 6 0 0 0-4-5.65')],
+  cloud: [P('M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9z')],
+  route: [C(6, 18, 3), C(18, 6, 3), P('M6 3v12'), P('M18 9a9 9 0 0 1-9 9')],
+  hash: [P('M4 9h16M4 15h16M10 3 8 21M16 3l-2 18')],
+  music: [P('M9 18V5l12-2v13'), C(6, 18, 3), C(18, 16, 3)],
+  voicemail: [C(6, 12, 4), C(18, 12, 4), P('M6 16h12')],
+  alarm: [C(12, 13, 8), P('M12 9v4l2 2'), P('M5 3 2 6M22 6l-3-3')],
+  gear: [C(12, 12, 3), P('M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z')],
+  wave: [P('M2 10v4M6 6v12M10 3v18M14 8v8M18 5v14M22 10v4')],
+  sparkle: [P('M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z'), P('M19 3v4M17 5h4')],
+  play: [P('M7 4.5v15l12.5-7.5z')],
+  stop: [R(6, 6, 12, 12, 2)],
+  plus: [P('M12 5v14M5 12h14')],
+  search: [C(11, 11, 7), P('M21 21l-4.3-4.3')],
+  logout: [P('M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9')],
+  menu: [P('M3 6h18M3 12h18M3 18h18')],
+  check: [P('M5 12l5 5L20 7')],
+  pencil: [P('M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z')],
+  trash: [P('M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6')],
+  mic: [R(9, 2, 6, 12, 3), P('M5 10a7 7 0 0 0 14 0M12 17v5')],
+  upload: [P('M12 15V3M7 8l5-5 5 5M5 21h14')],
+  chevron: [P('M9 6l6 6-6 6')],
+  radar: [C(12, 12, 2), P('M16.24 7.76a6 6 0 0 1 0 8.49M7.76 16.24a6 6 0 0 1 0-8.49M19.07 4.93a10 10 0 0 1 0 14.14M4.93 19.07a10 10 0 0 1 0-14.14')],
+  refresh: [P('M21 12a9 9 0 1 1-2.64-6.36L21 8'), P('M21 3v5h-5')],
+};
+export function icon(name, cls = '') {
+  const svg = document.createElementNS(SVGNS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('class', 'ic ' + cls);
+  svg.setAttribute('aria-hidden', 'true');
+  for (const [tag, attrs] of ICONS[name] || []) {
+    const el = document.createElementNS(SVGNS, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+    svg.append(el);
+  }
+  return svg;
+}
+export const tile = (name, color, lg) => h('span', { class: `tile t-${color}${lg ? ' lg' : ''}` }, icon(name));
+
+// Run an async action while a button shows a spinner.
+export async function busy(btn, fn) {
+  btn.disabled = true; btn.classList.add('busy');
+  try { return await fn(); } finally { btn.disabled = false; btn.classList.remove('busy'); }
+}
+
 export function clear(el) { while (el.firstChild) el.firstChild.remove(); return el; }
 
 // ---- API ----
@@ -56,26 +112,33 @@ export async function attempt(fn, okMsg) {
   catch (e) { toast(e.message, true); throw e; }
 }
 
-export function modal(title, body, { onSave, saveLabel = 'Save', wide = false } = {}) {
+// Sheet-style dialog: Cancel · Title · Save in the header, like iOS.
+// opts.init(ctrl) gets {save, close} so bodies can enable Save later.
+export function modal(title, body, { onSave, saveLabel = 'Save', wide = false, init, cls = '', cancelLabel = 'Cancel' } = {}) {
   return new Promise((resolve) => {
     const err = h('div', { class: 'err', hidden: true });
-    const close = (v) => { bg.remove(); document.removeEventListener('keydown', esc); resolve(v); };
-    const esc = (e) => { if (e.key === 'Escape') close(null); };
-    const save = h('button', { class: 'btn primary', type: 'submit' }, saveLabel);
-    const form = h('form', { class: 'modal' + (wide ? ' wide' : ''), onsubmit: async (e) => {
+    const prevFocus = document.activeElement;
+    const close = (v) => { bg.remove(); document.removeEventListener('keydown', esc); window.removeEventListener('hashchange', onHash); prevFocus?.focus?.(); resolve(v); };
+    const onHash = () => close(null); // following a link closes the sheet
+    // Only the top-most sheet closes on Escape (sheets can stack).
+    const esc = (e) => { if (e.key === 'Escape' && bg === [...document.querySelectorAll('.modal-bg')].pop()) close(null); };
+    const save = h('button', { class: 'btn primary small', type: 'submit' }, saveLabel);
+    const form = h('form', { class: 'modal ' + cls + (wide ? ' wide' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-label': title, onsubmit: async (e) => {
       e.preventDefault();
       if (!onSave) return close(true);
-      save.disabled = true; err.hidden = true;
-      try { close(await onSave() ?? true); }
-      catch (ex) { err.textContent = ex.message; err.hidden = false; save.disabled = false; }
+      err.hidden = true;
+      try { close(await busy(save, onSave) ?? true); }
+      catch (ex) { err.textContent = ex.message; err.hidden = false; err.scrollIntoView({ block: 'nearest' }); }
     } },
-      h('header', {}, title, h('span', { class: 'spacer' }), h('button', { class: 'btn small', type: 'button', 'aria-label': 'Close', onclick: () => close(null) }, '✕')),
-      h('div', { class: 'body' }, h('div', { class: 'form' }, err, body)),
-      h('footer', {}, h('button', { class: 'btn', type: 'button', onclick: () => close(null) }, 'Cancel'), onSave ? save : null));
+      h('header', {}, h('span', { class: 'left' }, h('button', { class: 'btn plain', type: 'button', onclick: () => close(null) }, onSave ? cancelLabel : 'Done')),
+        h('span', { class: 'title' }, title), h('span', { class: 'right' }, onSave ? save : null)),
+      h('div', { class: 'body' }, h('div', { class: 'form' }, err, body)));
     const bg = h('div', { class: 'modal-bg', onmousedown: (e) => { if (e.target === bg) close(null); } }, form);
     document.body.append(bg);
     document.addEventListener('keydown', esc);
-    setTimeout(() => form.querySelector('input,select,textarea')?.focus(), 30);
+    window.addEventListener('hashchange', onHash);
+    if (init) init({ save, close, error: (m) => { err.textContent = m; err.hidden = !m; } });
+    setTimeout(() => form.querySelector('.body input:not([type=checkbox]),.body select,.body textarea')?.focus(), 40);
   });
 }
 
@@ -97,8 +160,9 @@ export function field(spec, value) {
     inline ? null : h('label', { for: id }, spec.label), input, spec.hint ? h('div', { class: 'hint' }, spec.hint) : null);
   const t = spec.type || 'text';
   if (t === 'checkbox') {
-    const i = h('input', { type: 'checkbox', id, checked: !!value });
-    return { el: wrap(h('label', { class: 'check', for: id }, i, spec.label), true), get: () => i.checked };
+    const i = h('input', { type: 'checkbox', class: 'switch', role: 'switch', id, checked: !!value });
+    return { el: h('div', { class: 'field' }, h('div', { class: 'switchrow' },
+      h('label', { for: id }, h('div', { class: 'lbl' }, spec.label), spec.hint ? h('div', { class: 'hint' }, spec.hint) : null), i)), get: () => i.checked };
   }
   if (t === 'select') {
     const opts = typeof spec.options === 'function' ? spec.options() : spec.options;
