@@ -51,6 +51,11 @@ var (
 	reScreenNo = regexp.MustCompile(`^\+?[0-9]{2,20}\*?$`)
 	reLogNo    = regexp.MustCompile(`^(\+?[0-9]{0,20}|anonymous)$`)
 	reKey19    = regexp.MustCompile(`^([1-9]|random)$`)
+	reDoorUser = regexp.MustCompile(`^[A-Za-z0-9._@+-]{1,32}$`)
+	reDoorPass = regexp.MustCompile(`^[\x21-\x7e]{1,64}$`)
+	reRTSPPath = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_./=&?-]{0,119}$`)
+	reHookKey  = regexp.MustCompile(`^[A-Za-z0-9_-]{32}$`)
+	reUnlockOK = regexp.MustCompile(`^(lock|switch|script|button|input_boolean)\.[a-z0-9_]{1,80}$`)
 )
 
 var (
@@ -625,6 +630,27 @@ func (s *State) Validate() error {
 		v.check(in(c.Status, CallStatuses), "wake-up call status invalid")
 		v.check(!c.At.IsZero(), "wake-up call needs a time")
 		v.check(reHHMM.MatchString(c.Time), "wake-up call time must be HH:MM")
+	}
+
+	v.check(len(s.Doorbells) <= 16, "at most 16 doorbells")
+	for _, d := range s.Doorbells {
+		addID("doorbell", d.ID)
+		v.check(reName.MatchString(d.Name), "doorbell name %q invalid", d.Name)
+		v.check(reExtNum.MatchString(d.Number), "doorbell %s number must be 2-6 digits", d.Name)
+		claim(d.Number, "doorbell "+d.Name)
+		v.check(ValidHost(d.Host), "doorbell %s address must be a host name or IP", d.Name)
+		v.check(d.RTSPPort >= 1 && d.RTSPPort <= 65535, "doorbell %s RTSP port invalid", d.Name)
+		v.check(reDoorUser.MatchString(d.Username), "doorbell %s username invalid", d.Name)
+		v.check(d.Password == "" || reDoorPass.MatchString(d.Password), "doorbell %s password must be 1-64 printable characters without spaces", d.Name)
+		v.check(reRTSPPath.MatchString(d.StreamPath) && !strings.Contains(d.StreamPath, ".."), "doorbell %s stream path invalid", d.Name)
+		v.check(in(d.Ring.Type, []string{"extension", "ringgroup", "page"}), "doorbell %s must ring a phone, ring group or page group", d.Name)
+		checkDest("doorbell "+d.Name, &d.Ring)
+		v.check(d.RingSeconds >= 5 && d.RingSeconds <= 120, "doorbell %s ring time must be 5-120 seconds", d.Name)
+		v.check(d.VisitorEntity == "" || reEntity.MatchString(d.VisitorEntity), "doorbell %s sensor must look like binary_sensor.front_door_visitor", d.Name)
+		v.check(reHookKey.MatchString(d.HookKey), "doorbell %s webhook key invalid", d.Name)
+		v.check(d.UnlockEntity == "" || reUnlockOK.MatchString(d.UnlockEntity), "doorbell %s unlock must be a lock, switch, script, button or input_boolean", d.Name)
+		v.check(reDigit.MatchString(d.UnlockKey), "doorbell %s unlock key must be 0-9, * or #", d.Name)
+		v.check(validFreeText(d.LastError, 200), "doorbell %s error text invalid", d.Name)
 	}
 
 	sp := s.Speech

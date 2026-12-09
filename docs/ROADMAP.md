@@ -8,7 +8,8 @@ Done: call menus with submenus, schedules with force open/closed, and the
 Call flow map (see [CALLFLOW.md](CALLFLOW.md)); intercom, paging and Home
 Assistant phone buttons ([INTERCOM.md](INTERCOM.md)); the bulk phone-settings
 editor and pictures on phones ([PHONES.md](PHONES.md)); contacts and the phone
-directory, spam screening, follow-me and iPhone QR setup ([PEOPLE.md](PEOPLE.md)).
+directory, spam screening, follow-me and iPhone QR setup ([PEOPLE.md](PEOPLE.md)); doorbells
+on the phones with two-way talk and door unlock ([DOORBELL.md](DOORBELL.md)).
 
 ## Strong candidates
 

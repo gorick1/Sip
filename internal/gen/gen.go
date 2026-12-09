@@ -19,6 +19,7 @@ import (
 type Paths struct {
 	SoundsDir string // absolute, e.g. /var/lib/asterisk/sounds/sipdeck
 	AGIAddr   string // 127.0.0.1:4573
+	AudioAddr string // 127.0.0.1:4574, AudioSocket server for doorbells
 }
 
 // Files maps file name -> content.
@@ -332,7 +333,9 @@ exten => s,1,NoOp(SipDeck dial ${ARG1})
 	for _, g := range r.st.PageGroups {
 		fmt.Fprintf(&b, "exten => %s,1,Goto(sipdeck-page-%s,s,1)\n", strict(g.Number), strict(g.ID))
 	}
+	r.doorDialIns(&b, agi)
 	b.WriteString("\n")
+	r.doorContexts(&b)
 	r.followMeContexts(&b)
 	r.screenContext(&b, agi)
 	r.pageContexts(&b)
@@ -968,4 +971,40 @@ func b01(b bool) string {
 		return "1"
 	}
 	return "0"
+}
+
+var doorNameRe = regexp.MustCompile(`^[A-Za-z0-9 ._'&-]{1,40}$`)
+
+func doorName(s string) string {
+	if !doorNameRe.MatchString(s) {
+		panic(renderErr{fmt.Sprintf("unsafe doorbell name %q", s)})
+	}
+	return s
+}
+
+// doorDialIns: dialling a doorbell's number talks at the door. SipDeck's
+// AGI hands out a one-time AudioSocket id, then AudioSocket connects the
+// call audio to SipDeck, which bridges it to the doorbell over RTSP.
+func (r *renderer) doorDialIns(b *strings.Builder, agi string) {
+	for _, d := range r.st.Doorbells {
+		fmt.Fprintf(b, "exten => %s,1,Answer()\n", strict(d.Number))
+		fmt.Fprintf(b, " same => n,AGI(%s/door,%s)\n", agi, strict(d.ID))
+		b.WriteString(" same => n,GotoIf($[\"${SIPDECK_DOORUUID}\" = \"\"]?bad)\n")
+		fmt.Fprintf(b, " same => n,AudioSocket(${SIPDECK_DOORUUID},%s)\n", strict(r.p.AudioAddr))
+		b.WriteString(" same => n,Hangup()\n same => n(bad),Playback(ss-noservice)\n same => n,Hangup()\n")
+	}
+}
+
+// doorContexts: what a doorbell press rings. SipDeck originates
+// Local/s@sipdeck-door-<id>; this side rings the phones as the doorbell.
+func (r *renderer) doorContexts(b *strings.Builder) {
+	for _, d := range r.st.Doorbells {
+		fmt.Fprintf(b, "[sipdeck-door-%s]\n", strict(d.ID))
+		fmt.Fprintf(b, "exten => s,1,Set(CALLERID(name)=%s)\n", doorName(d.Name))
+		fmt.Fprintf(b, " same => n,Set(CALLERID(num)=%s)\n", strict(d.Number))
+		for _, l := range r.dest(d.Ring, "") {
+			b.WriteString(" same => n," + l + "\n")
+		}
+		b.WriteString(" same => n,Hangup()\n\n")
+	}
 }

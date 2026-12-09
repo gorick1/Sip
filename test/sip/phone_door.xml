@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="ISO-8859-1" ?>
+<!-- A desk phone for doorbell calls: answers, echoes audio back (run with -rtp_echo to check
+     the audio loop; without it to test the # unlock), presses # after 6 s, hangs up.
+     sipp 127.0.0.1:5060 -sf test/sip/phone_door.xml -p 5201 -rtp_echo -min_rtp_port 16600 -max_rtp_port 16700 -->
+<scenario name="door phone">
+<label id="inv"/>
+<recv request="OPTIONS" optional="true" next="o1"/>
+<recv request="INVITE" timeout="90000"><action><ereg regexp=".*" search_in="hdr" header="From:" check_it="true" assign_to="1"/><ereg regexp="sip:[^>;]*" search_in="hdr" header="Contact:" check_it="true" assign_to="2"/><log message="PHONE RINGS: From [$1]"/></action></recv>
+<send><![CDATA[
+SIP/2.0 200 OK
+[last_Via:]
+[last_From:]
+[last_To:];tag=[pid]a
+[last_Call-ID:]
+[last_CSeq:]
+Contact: <sip:101@[local_ip]:[local_port]>
+Content-Type: application/sdp
+Content-Length: [len]
+
+v=0
+o=user1 53655765 2353687637 IN IP4 [local_ip]
+s=-
+c=IN IP4 [local_ip]
+t=0 0
+m=audio [media_port] RTP/AVP 0 101
+a=rtpmap:0 PCMU/8000
+a=rtpmap:101 telephone-event/8000
+a=fmtp:101 0-16
+
+]]></send>
+<recv request="ACK"/>
+<pause milliseconds="6000"/>
+<nop><action><log message="PHONE PRESSES #"/><exec play_pcap_audio="/usr/share/sip-tester/dtmf_2833_pound.pcap"/></action></nop>
+<pause milliseconds="2500"/>
+<send retrans="500"><![CDATA[
+BYE [$2] SIP/2.0
+Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]
+From: <sip:101@[local_ip]>;tag=[pid]a
+To: [$1]
+Call-ID: [call_id]
+CSeq: 10 BYE
+Max-Forwards: 70
+Content-Length: 0
+
+]]></send>
+<recv response="200"/>
+<nop next="end"/>
+<label id="o1"/>
+<send><![CDATA[
+SIP/2.0 200 OK
+[last_Via:]
+[last_From:]
+[last_To:];tag=[pid]o
+[last_Call-ID:]
+[last_CSeq:]
+Content-Length: 0
+
+]]></send>
+<nop next="end"/>
+<label id="end"/>
+</scenario>

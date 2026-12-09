@@ -22,7 +22,7 @@ carrier and AI agent), real RTP, Piper and Whisper over Wyoming.
 | Phone re-sync NOTIFY | pass |
 | Voicemail → Whisper transcript → HA webhook | pass |
 | TLS transport | loads; transport edits trigger a graceful Asterisk restart |
-| `test/security/sec.py` (security checks: auth, CSRF, CSP, headers, lockout, IDOR, path traversal, upload validation incl. picture bombs/SVG, dialplan and Home Assistant YAML injection, TLS versions, file permissions, contact import sanitising, CSV formula defusing, screening/follow-me injection, one-time iPhone links and phonebook keys) | all pass |
+| `test/security/sec.py` (security checks: auth, CSRF, CSP, headers, lockout, IDOR, path traversal, upload validation incl. picture bombs/SVG, dialplan and Home Assistant YAML injection, TLS versions, file permissions, contact import sanitising, CSV formula defusing, screening/follow-me injection, one-time iPhone links and phonebook keys, doorbell injection/secrets/webhook guessing) | all pass |
 | Accounts (Go tests): invites, single-use links, confirm-it's-you gate, session revoke, self-removal guard | pass |
 | Accounts in Chromium: setup, invite → password on an iPhone-sized screen, single-use link, sign out/in | pass |
 | Call menus & schedules in real Asterisk (Local channels sending DTMF): number → schedule → menu → key 1 rings the phone; submenu → `*` back → `0` ring group; wrong key replays; silence → fallback; direct-dial `101`; schedule follows the real clock and the `mon&tue` day syntax; Force closed renders a fixed branch | pass |
@@ -30,6 +30,9 @@ carrier and AI agent), real RTP, Piper and Whisper over Wyoming.
 | Intercom & paging in real Asterisk (SIPp phones): `*80101` reaches only 101 with `Call-Info: answer-after=0` + `Alert-Info: alert-autoanswer`; page group `800` reaches every member but not the caller; a phone on DND is skipped; *Play a recording* pages the group with the file | pass |
 | Spam screening in real Asterisk (SIPp carrier calls): a contact rings through showing the contact's name (accents folded); `1900*` prefix and withheld callers rejected; an unknown caller who presses nothing is hung up, one who presses the key is connected and remembered; `*32` from an extension blocks the last outside caller; blocked/failed callers never reach a phone | pass |
 | Follow-me in real Asterisk: unregistered desk phone → cell leg goes out the trunk to the follow-me number (stored in the route's dialable form); cell pressing nothing → call returns; cell pressing 1 → caller connected, hang-up propagates; on/off state in AstDB via the API; a number no route can dial is refused | pass |
+| Doorbell in real Asterisk with a fake ONVIF doorbell (digest auth, PCMU mic + backchannel) and a SIPp phone: webhook press rings 101 as `"Front Door" <199>`; pickup connects through AudioSocket; the doorbell's 1 kHz tone, echoed back by the phone, reaches the doorbell speaker (8.4 s, ~900 Hz); `#` on the phone calls `lock.unlock` in Home Assistant; hang-up sends RTSP TEARDOWN; dialling `199` talks at the door (~993 Hz loop) | pass |
+| Doorbell unit tests: G.711 against ITU values, AudioSocket framing, digest auth, backchannel negotiation and fallback to listen-only, audio both ways checked by frequency, AAC → ADTS, H.264 keyframe assembly, Home Assistant WebSocket (off→on only, bad token), debounce, webhook key, manager-event unlock | pass |
+| Doorbells page in Chromium (`test/e2e/doors.js`): add with defaults, masked password, edit keeps the webhook key, bad address and number clash refused, unreachable doorbell reported, webhook (right key 204, wrong 404, GET refused), error shown on the row, delete, iPhone layout | pass |
 | Contacts, screening, follow-me, iPhone QR in Chromium (`test/e2e/people.js`): vCard import incl. an XSS name, edit, search, export, screening settings and lists, follow-me setup and route check, QR sheet, one-time link fetched like Linphone, iPhone layout | pass |
 | Home Assistant button in real Asterisk: dialling `*901` runs the AGI, the webhook receives `{"extension":"100",…}`, the caller hears a beep; with HA down the caller hears the error tone; automation pushed to HA's config API with the token | pass |
 | Provisioning: Yealink HA key = URL key (`type 17`) with the webhook URL, Grandstream falls back to the code; wallpaper served at the phone's screen size (480×272 JPEG for a T54W), needs auth, unknown picture → 404 | pass |
@@ -83,8 +86,15 @@ SIPDECK_URL=https://127.0.0.1:8443 SIPDECK_SETUP_TOKEN_FILE=/var/lib/sipdeck/set
 
 # Contacts, spam screening, follow-me, iPhone QR (fresh test install)
 SIPDECK_URL=https://127.0.0.1:8443 SIPDECK_SETUP_TOKEN_FILE=/var/lib/sipdeck/setup-token SIPDECK_PROV=http://127.0.0.1:8088 node test/e2e/people.js
+SIPDECK_URL=https://127.0.0.1:8443 SIPDECK_SETUP_TOKEN_FILE=/var/lib/sipdeck/setup-token SIPDECK_PROV=http://127.0.0.1:8088 node test/e2e/doors.js
 
 # SIP scenarios (sipp): see comments at the top of each file in test/sip/
 sipp -sf test/sip/reg.xml -s 100 -au 100 -ap SECRET 127.0.0.1 -m 1
 sipp -sf test/sip/carrier_followme.xml -i 127.0.0.2 -p 5070 -m 1   # follow-me cell that presses 1
+
+# Doorbell bridge with a fake ONVIF doorbell (add a doorbell at 127.0.0.3:8554, admin / door-pass!123, ringing 101)
+go run ./test/fakedoor -l 127.0.0.3:8554 &
+sipp 127.0.0.1:5060 -sf test/sip/reg_5201.xml -m 1 -p 5201
+sipp 127.0.0.1:5060 -sf test/sip/phone_door.xml -p 5201 -rtp_echo -min_rtp_port 16600 -max_rtp_port 16700 &
+curl -X POST http://127.0.0.1:8088/hooks/door/<key from the Test sheet>
 ```

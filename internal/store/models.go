@@ -24,6 +24,7 @@ type State struct {
 	Screening       Screening        `json:"screening"`
 	ScreenList      []ScreenEntry    `json:"screen_list"`
 	ScreenLog       []ScreenEvent    `json:"screen_log"`
+	Doorbells       []Doorbell       `json:"doorbells"`
 	TimeRules       []TimeRule       `json:"time_rules"`
 	FeatureCodes    []FeatureCode    `json:"feature_codes"`
 	Media           []Media          `json:"media"`
@@ -517,3 +518,30 @@ type ScreenEvent struct {
 	DID     string    `json:"did,omitempty"`
 	Verdict string    `json:"verdict"` // contact|allowed|passed|failed|blocked|anonymous|unknown
 }
+
+// Doorbell is a video doorbell (e.g. Reolink PoE) bridged to the phones: a
+// press rings Ring, and picking up talks through the doorbell over RTSP
+// (its microphone, and the ONVIF audio backchannel to its speaker). Number
+// can be dialled to talk at the door without anyone pressing it.
+type Doorbell struct {
+	ID            string     `json:"id"`
+	Name          string     `json:"name"`
+	Number        string     `json:"number"`
+	Host          string     `json:"host"`
+	RTSPPort      int        `json:"rtsp_port"`
+	Username      string     `json:"username"`
+	Password      string     `json:"password,omitempty"`
+	StreamPath    string     `json:"stream_path"` // e.g. h264Preview_01_sub
+	Talk          bool       `json:"talk"`        // send the phone's audio to the doorbell speaker
+	Ring          Dest       `json:"ring"`        // extension, ring group or page group
+	RingSeconds   int        `json:"ring_seconds"`
+	VisitorEntity string     `json:"visitor_entity"` // Home Assistant sensor that turns on when pressed
+	HookKey       string     `json:"hook_key"`       // secret in the webhook URL; set by SipDeck
+	UnlockEntity  string     `json:"unlock_entity"`  // optional lock/switch/script/button to open the door
+	UnlockKey     string     `json:"unlock_key"`     // phone key that opens it, e.g. #
+	LastRing      *time.Time `json:"last_ring,omitempty"`
+	LastError     string     `json:"last_error,omitempty"`
+}
+
+func (d *Doorbell) GetID() string   { return d.ID }
+func (d *Doorbell) SetID(id string) { d.ID = id }

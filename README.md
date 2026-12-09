@@ -24,6 +24,7 @@ See [`docs/DESIGN.md`](docs/DESIGN.md) for the full plan and security design.
 | **Spam screening** | Block lists with prefixes (`1900*`), allow list, withheld-number rule, and a "press 4 to be connected" challenge robocallers fail. Callers who pass are remembered; `*32` blocks the last caller from any phone; a log with one-tap block/allow. |
 | **Follow-me** | Ring your cell after (or with) the desk phone, up to 3 numbers, with "press 1 to accept" so your cell's voicemail can't take SipDeck calls. `*21` toggles it from the desk phone. |
 | **iPhone as an extension** | Scan a QR code in Linphone and the phone is set up. The code is a one-time, 15-minute link, not the password. |
+| **Doorbells** | Press the Reolink (or other RTSP/ONVIF) doorbell and the phones ring as “Front Door”; pick up to talk through it (its mic to the phone, your voice to its speaker over ONVIF two-way audio), press `#` to open a Home Assistant lock, or dial `199` to talk at the door anytime. Triggered by the Home Assistant visitor sensor or a webhook; no cloud. See [docs/DOORBELL.md](docs/DOORBELL.md). |
 | **Home Assistant buttons** | Turn a phone key into the trigger for a Home Assistant automation via its webhook. On Yealink phones the key opens the webhook URL itself (no call); other phones dial a code and SipDeck calls the webhook. Use existing webhook IDs, import webhook automations from HA, or have SipDeck write/create the automation. |
 | **Provisioning** | Yealink (`<mac>.cfg`), Grandstream (`cfg<mac>.xml`), Poly/Polycom (`<mac>.cfg` + `<mac>-sipdeck.cfg`). HTTP Basic-auth, LAN-only, adopted phones only. |
 | **Trunks** | Presets for **Telnyx** (credential connection, registration, E.164 normalisation, Telnyx signalling ranges), **AI agent** (any SIP URI, optional auth, custom `X-` headers such as an agent ID), **Home Assistant** (VoIP / Assist on port 5060), and generic SIP. TLS + SRTP option. |
@@ -133,6 +134,7 @@ domain. See [docs/ACCOUNTS.md](docs/ACCOUNTS.md).
 | `SIPDECK_AMI_USER` | `sipdeck` | AMI user. |
 | `SIPDECK_AMI_SECRET_FILE` | — | File holding the AMI secret (or `SIPDECK_AMI_SECRET`). |
 | `SIPDECK_AGI_LISTEN` | `127.0.0.1:4573` | FastAGI for wake-up calls (must be loopback). |
+| `SIPDECK_DOOR_AUDIO_LISTEN` | `127.0.0.1:4574` | AudioSocket server for doorbell calls (must be loopback). |
 | `SIPDECK_TZ` | system | Time zone for wake-up calls. |
 | `SIPDECK_MAX_UPLOAD_MB` | `50` | Upload size limit. |
 | `SIPDECK_DATA_DIR` | `/var/lib/sipdeck` | State, certificate, temporary uploads. |

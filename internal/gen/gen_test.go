@@ -73,6 +73,9 @@ func Sample() *store.State {
 	st.Contacts = []store.Contact{{ID: store.NewID(), Name: "Grand-mère Zoë", Numbers: []store.ContactNumber{{Label: "mobile", Number: "+15550001111"}}}}
 	st.ScreenList = []store.ScreenEntry{{ID: store.NewID(), Number: "1900*", Kind: "block", Source: "manual"}}
 	st.Screening.Enabled = true
+	st.Doorbells = []store.Doorbell{{ID: "d00bd00bd00bd00b", Name: "Front Door", Number: "199", Host: "192.168.1.50", RTSPPort: 554,
+		Username: "admin", Password: "x", StreamPath: "h264Preview_01_sub", Talk: true, Ring: store.Dest{Type: "page", Target: st.PageGroups[0].ID},
+		RingSeconds: 30, HookKey: strings.Repeat("k", 32), UnlockKey: "#"}}
 	return st
 }
 
@@ -81,7 +84,7 @@ func TestRenderSample(t *testing.T) {
 	if err := st.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	files, err := Render(st, Paths{SoundsDir: "/var/lib/asterisk/sounds/sipdeck", AGIAddr: "127.0.0.1:4573"})
+	files, err := Render(st, Paths{SoundsDir: "/var/lib/asterisk/sounds/sipdeck", AGIAddr: "127.0.0.1:4573", AudioAddr: "127.0.0.1:4574"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +102,11 @@ func TestRenderSample(t *testing.T) {
 		"exten => 101,1,Gosub(sipdeck-dial-ext,s,1(101,25,0))",
 		"Gosub(sipdeck-screen,s,1(${FILTER(0-9+,${EXTEN})}))", "AGI(agi://127.0.0.1:4573/screen,${ARG1})",
 		"n(block),Progress()", "Playback(ss-noservice,noanswer)",
-		"exten => *21,1,Answer()", "Set(DB(SIPDECK_FM/${SIPDECK_EXT})=1)", "/screen-block,${SIPDECK_EXT})"} {
+		"exten => *21,1,Answer()", "Set(DB(SIPDECK_FM/${SIPDECK_EXT})=1)", "/screen-block,${SIPDECK_EXT})",
+		// doorbell
+		"[sipdeck-door-d00bd00bd00bd00b]\nexten => s,1,Set(CALLERID(name)=Front Door)\n same => n,Set(CALLERID(num)=199)\n same => n,Goto(sipdeck-page-",
+		"exten => 199,1,Answer()\n same => n,AGI(agi://127.0.0.1:4573/door,d00bd00bd00bd00b)",
+		"AudioSocket(${SIPDECK_DOORUUID},127.0.0.1:4574)"} {
 		found := false
 		for _, c := range files {
 			if strings.Contains(c, want) {
@@ -122,13 +129,18 @@ func TestRendererRejectsInjection(t *testing.T) {
 	// Bypass the store validation on purpose: the renderer must still refuse.
 	for _, bad := range []string{"x\n[evil]", "a;b", "${SHELL(id)}", "q\"r"} {
 		st.Extensions[0].Name = bad
-		if _, err := Render(st, Paths{SoundsDir: "/s", AGIAddr: "127.0.0.1:4573"}); err == nil {
+		if _, err := Render(st, Paths{SoundsDir: "/s", AGIAddr: "127.0.0.1:4573", AudioAddr: "127.0.0.1:4574"}); err == nil {
 			t.Errorf("renderer accepted %q", bad)
 		}
 	}
 	st = Sample()
+	st.Doorbells[0].Name = "Door),System(id"
+	if _, err := Render(st, Paths{SoundsDir: "/s", AGIAddr: "127.0.0.1:4573", AudioAddr: "127.0.0.1:4574"}); err == nil {
+		t.Error("renderer accepted doorbell name injection")
+	}
+	st = Sample()
 	st.Trunks[1].Headers[0].Value = "a,b)"
-	if _, err := Render(st, Paths{SoundsDir: "/s", AGIAddr: "127.0.0.1:4573"}); err == nil {
+	if _, err := Render(st, Paths{SoundsDir: "/s", AGIAddr: "127.0.0.1:4573", AudioAddr: "127.0.0.1:4574"}); err == nil {
 		t.Error("renderer accepted header injection")
 	}
 }
@@ -226,7 +238,7 @@ func TestTimeRuleOpenAt(t *testing.T) {
 func TestMenuOverrideRendersFixedBranch(t *testing.T) {
 	st := Sample()
 	st.TimeRules[0].Override = "closed"
-	files, err := Render(st, Paths{SoundsDir: "/s", AGIAddr: "127.0.0.1:4573"})
+	files, err := Render(st, Paths{SoundsDir: "/s", AGIAddr: "127.0.0.1:4573", AudioAddr: "127.0.0.1:4574"})
 	if err != nil {
 		t.Fatal(err)
 	}

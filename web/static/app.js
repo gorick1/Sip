@@ -5,6 +5,7 @@ import { flowPage } from './flow.js';
 import { phoneSettingsPage } from './phonesettings.js';
 import { intercomPage, haPage } from './intercom.js';
 import { contactsPage, screeningPage, followMePage, phoneAppSheet } from './people.js';
+import { doorsPage } from './doors.js';
 
 const app = document.getElementById('app');
 let session = null;
@@ -36,6 +37,7 @@ const NAV = [
   ['', 'Call flow', 'flow', 'tree', 'indigo'],
   ['', 'Ring groups', 'ringgroups', 'users', 'orange'],
   ['', 'Intercom & paging', 'intercom', 'megaphone', 'orange'],
+  ['', 'Doorbells', 'doors', 'doorbell', 'orange'],
   ['', 'Follow-me', 'followme', 'forward', 'teal'],
   ['', 'Spam screening', 'screening', 'ban', 'red'],
   ['', 'Trunks', 'trunks', 'cloud', 'teal'],
@@ -558,6 +560,7 @@ PAGES.homeassistant = (c) => haPage(c, { header, route, extName });
 PAGES.contacts = (c) => contactsPage(c, { header, route });
 PAGES.screening = (c) => screeningPage(c, { header, route });
 PAGES.followme = (c) => followMePage(c, { header, route });
+PAGES.doors = (c) => doorsPage(c, { header, route });
 
 PAGES.phones = async (c) => {
   await lookups('extensions', 'keyprofiles', 'settingprofiles', 'pagegroups', 'haactions');

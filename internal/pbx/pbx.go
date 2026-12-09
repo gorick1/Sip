@@ -283,6 +283,33 @@ func (p *PBX) PageAnnounce(ctx context.Context, groupID, soundPath string, secon
 	return nil
 }
 
+var reUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// OriginateDoor rings a doorbell's phones. When someone answers, the Local
+// channel's other half runs AudioSocket, which hands SipDeck the call audio.
+func (p *PBX) OriginateDoor(ctx context.Context, doorID, uuid, callerName, number string, ringSeconds int) error {
+	if !store.ValidID(doorID) || !reUUID.MatchString(uuid) || !store.ValidExtNum(number) || !reCallerName.MatchString(callerName) {
+		return errors.New("bad doorbell request")
+	}
+	m, err := p.AMI.Action(ctx, "Originate", ami.Message{
+		"Channel":     "Local/s@sipdeck-door-" + doorID + "/n",
+		"Application": "AudioSocket",
+		"Data":        uuid + "," + p.Paths.AudioAddr,
+		"Timeout":     fmt.Sprint((ringSeconds + 5) * 1000),
+		"CallerID":    fmt.Sprintf("%q <%s>", callerName, number),
+		"Async":       "true",
+	})
+	if err != nil {
+		return err
+	}
+	if m["Response"] != "Success" {
+		return fmt.Errorf("couldn't ring the phones: %s", m["Message"])
+	}
+	return nil
+}
+
+var reCallerName = regexp.MustCompile(`^[A-Za-z0-9 ._'&-]{1,40}$`)
+
 var reSoundPath = regexp.MustCompile(`^/[A-Za-z0-9/_.-]{1,200}$`)
 
 var reDBFamily = regexp.MustCompile(`^SIPDECK_[A-Z]{2,12}$`)

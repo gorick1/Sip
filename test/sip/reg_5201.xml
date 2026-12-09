@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="ISO-8859-1" ?>
+<!-- Registers extension 101 with its Contact on port 5201, where test/sip/phone_door.xml answers.
+     sipp 127.0.0.1:5060 -sf test/sip/reg_5201.xml -m 1 -p 5201   (edit the password first) -->
+<scenario name="phone">
+<send retrans="500"><![CDATA[
+REGISTER sip:[remote_ip] SIP/2.0
+Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]
+From: <sip:101@[remote_ip]>;tag=[pid]r
+To: <sip:101@[remote_ip]>
+Call-ID: [call_id]
+CSeq: 1 REGISTER
+Contact: <sip:101@127.0.0.1:5201>
+Expires: 600
+Max-Forwards: 70
+Content-Length: 0
+
+]]></send>
+<recv response="401" auth="true"/>
+<send retrans="500"><![CDATA[
+REGISTER sip:[remote_ip] SIP/2.0
+Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]
+From: <sip:101@[remote_ip]>;tag=[pid]r
+To: <sip:101@[remote_ip]>
+Call-ID: [call_id]
+CSeq: 2 REGISTER
+Contact: <sip:101@127.0.0.1:5201>
+[authentication username=101 password=Secret101abcdefgh]
+Expires: 600
+Max-Forwards: 70
+Content-Length: 0
+
+]]></send>
+<recv response="200"/>
+</scenario>

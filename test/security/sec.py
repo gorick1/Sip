@@ -207,6 +207,39 @@ if isinstance(exts,list) and exts:
     else:
         print("SKIP one-time link checks (set SIPDECK_PROV=http://host:8088)")
 
+print("== 5d. doorbells")
+st,exts,_=req("GET","extensions")
+if isinstance(exts,list) and exts:
+    ring={"type":"extension","target":exts[0]["id"],"number":""}
+    base={"name":"Sec Door","number":"197","host":"192.0.2.77","rtsp_port":554,"username":"admin","password":"door-secret-1","stream_path":"h264Preview_01_sub",
+          "talk":True,"ring":ring,"ring_seconds":30,"visitor_entity":"","unlock_entity":"","unlock_key":"#"}
+    st,d,_=req("POST","doorbells",base)
+    check(st==201 and d.get("password")=="••••••••" and len(d.get("hook_key",""))==32, "doorbell created; password masked -> %d"%st)
+    st,lst,_=req("GET","doorbells")
+    check(isinstance(lst,list) and all(x.get("password") in ("","••••••••") for x in lst) and b"door-secret-1" not in json.dumps(lst).encode(), "doorbell password never sent back")
+    st,d2,_=req("POST","doorbells",{**base,"number":"196","hook_key":"A"*32})
+    check(st==201 and d2.get("hook_key")!="A"*32, "webhook key can't be chosen by the client")
+    if st==201: req("DELETE","doorbells/"+d2["id"])
+    for k,v,what in [("host","192.0.2.1;id","address"),("host","x\r\nHost: y","address"),("stream_path","../../etc/passwd","path traversal"),
+                     ("stream_path","a b","stream path"),("username","a\"b","username"),("password","a b\nc","password"),("name","Door),System(id","name"),
+                     ("number","1)9","number"),("unlock_entity","shell_command.rm","unlock entity"),("visitor_entity","x\ny","sensor"),
+                     ("unlock_key","1#","unlock key"),("rtsp_port",70000,"port")]:
+        st,_,_=req("POST","doorbells",{**base,"number":"195",k:v})
+        check(st==422, "doorbell %s injection refused (%r) -> %d"%(what,str(v)[:16],st))
+    st,_,_=req("POST","doorbells",{**base,"number":"195","ring":{"type":"trunk","target":"","number":"5551234"}})
+    check(st==422, "doorbell can't be pointed at a trunk (toll fraud) -> %d"%st)
+    if isinstance(d,dict) and d.get("id"):
+        prov=re.sub(r"^https?://","",os.environ.get("SIPDECK_PROV","")).rstrip("/")
+        if prov:
+            def ppost(pth):
+                c=http.client.HTTPConnection(*prov.split(":"),timeout=10); c.request("POST",pth); r=c.getresponse(); r.read(); return r.status
+            t0=time.time(); misses=[ppost("/hooks/door/"+uuid.uuid4().hex) for _ in range(3)]
+            check(all(x==404 for x in misses) and time.time()-t0>=1.2, "guessed doorbell webhooks refused and slowed down: %s"%misses)
+            check(ppost("/hooks/door/../../x") in (400,403,404,405), "doorbell webhook path traversal refused")
+        st,_,_=req("GET","doorbells/%s/snapshot"%d["id"],ck=False)
+        check(st==401, "doorbell picture needs a session -> %d"%st)
+        req("DELETE","doorbells/"+d["id"])
+
 print("== 6. request limits")
 st,_,_=req("POST","extensions",b'{"number":"1","name":"'+b"A"*(3<<20)+b'"}',raw=True)
 check(st in (400,413), "3 MB JSON body refused -> %d"%st)
@@ -216,7 +249,7 @@ st,_,_=req("POST","tts/preview",{"text":"a"*5000,"voice":"piper:en_US-lessac-hig
 check(st==422, "TTS text over 1500 chars refused -> %d"%st)
 
 print("== 7. stored XSS cannot execute (UI never uses innerHTML)")
-js="\n".join(l for f in ("app.js","ui.js","voice.js","flow.js","accounts.js","phonesettings.js","intercom.js","people.js") for l in open(os.path.join(REPO,"web/static",f)).read().split("\n") if not l.strip().startswith("//"))
+js="\n".join(l for f in ("app.js","ui.js","voice.js","flow.js","accounts.js","phonesettings.js","intercom.js","people.js","doors.js") for l in open(os.path.join(REPO,"web/static",f)).read().split("\n") if not l.strip().startswith("//"))
 check(not re.search(r"innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function", js), "no HTML-string sinks in the front-end")
 
 print("== 8. login brute force")

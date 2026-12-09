@@ -27,6 +27,7 @@ type Config struct {
 	AMIUser        string
 	AMISecret      string
 	AGIListenAddr  string
+	DoorAudioAddr  string // AudioSocket server for doorbell calls (loopback)
 	FFmpegPath     string
 	MaxUploadBytes int64
 	TimeZone       *time.Location
@@ -57,6 +58,7 @@ func Load() (*Config, error) {
 		AMIUser:        env("SIPDECK_AMI_USER", "sipdeck"),
 		AMISecret:      env("SIPDECK_AMI_SECRET", ""),
 		AGIListenAddr:  env("SIPDECK_AGI_LISTEN", "127.0.0.1:4573"),
+		DoorAudioAddr:  env("SIPDECK_DOOR_AUDIO_LISTEN", "127.0.0.1:4574"),
 		FFmpegPath:     env("SIPDECK_FFMPEG", "ffmpeg"),
 		PBXHost:        env("SIPDECK_PBX_HOST", ""),
 		TrustedProxy:   env("SIPDECK_TRUSTED_PROXY", "") == "1",
@@ -114,6 +116,15 @@ func Load() (*Config, error) {
 	}
 	if ip, err := netip.ParseAddr(host); err != nil || !ip.IsLoopback() {
 		return nil, fmt.Errorf("SIPDECK_AGI_LISTEN must be a loopback address")
+	}
+	// The doorbell audio socket carries live call audio and has no
+	// authentication either.
+	host, _, err = splitHost(c.DoorAudioAddr)
+	if err != nil {
+		return nil, fmt.Errorf("SIPDECK_DOOR_AUDIO_LISTEN: %w", err)
+	}
+	if ip, err := netip.ParseAddr(host); err != nil || !ip.IsLoopback() {
+		return nil, fmt.Errorf("SIPDECK_DOOR_AUDIO_LISTEN must be a loopback address")
 	}
 	if c.DisableTLS {
 		h, _, err := splitHost(c.ListenAddr)

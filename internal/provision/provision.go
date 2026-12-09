@@ -3,6 +3,7 @@
 package provision
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/xml"
 	"fmt"
@@ -480,19 +481,24 @@ type Server struct {
 	Server   func() string // PBX address phones should use
 	Log      *slog.Logger
 	Mobile   *mobile.Tokens
+	// Door rings a doorbell from its webhook URL (POST /hooks/door/<key>).
+	Door interface {
+		RingByKey(ctx context.Context, key string) bool
+	}
 }
 
 var (
-	reYealink = regexp.MustCompile(`^/([0-9a-fA-F]{12})\.cfg$`)
-	reGS      = regexp.MustCompile(`^/cfg([0-9a-fA-F]{12})(\.xml)?$`)
-	rePolyM   = regexp.MustCompile(`^/([0-9a-fA-F]{12})\.cfg$`)
-	rePolyC   = regexp.MustCompile(`^/([0-9a-fA-F]{12})-sipdeck\.cfg$`)
-	reCommon  = regexp.MustCompile(`^/(y0000000000[0-9a-f]{2}\.cfg|000000000000\.cfg|cfg\.xml)$`)
-	reWall    = regexp.MustCompile(`^/wp-([0-9a-f]{12})-([0-9a-f]{16})\.jpg$`)
-	reMobile  = regexp.MustCompile(`^/m/([A-Za-z0-9_-]{32})$`)
-	rePB      = regexp.MustCompile(`^/pb/([0-9a-f]{24})/(phonebook|yealink)\.xml$`)
-	rePolyDir = regexp.MustCompile(`^/([0-9a-fA-F]{12})-directory\.xml$`)
-	reHostHdr = regexp.MustCompile(`^[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$|^\[[0-9a-fA-F:.]{2,45}\](:[0-9]{1,5})?$`)
+	reYealink  = regexp.MustCompile(`^/([0-9a-fA-F]{12})\.cfg$`)
+	reGS       = regexp.MustCompile(`^/cfg([0-9a-fA-F]{12})(\.xml)?$`)
+	rePolyM    = regexp.MustCompile(`^/([0-9a-fA-F]{12})\.cfg$`)
+	rePolyC    = regexp.MustCompile(`^/([0-9a-fA-F]{12})-sipdeck\.cfg$`)
+	reCommon   = regexp.MustCompile(`^/(y0000000000[0-9a-f]{2}\.cfg|000000000000\.cfg|cfg\.xml)$`)
+	reWall     = regexp.MustCompile(`^/wp-([0-9a-f]{12})-([0-9a-f]{16})\.jpg$`)
+	reMobile   = regexp.MustCompile(`^/m/([A-Za-z0-9_-]{32})$`)
+	reDoorHook = regexp.MustCompile(`^/hooks/door/([A-Za-z0-9_-]{32})$`)
+	rePB       = regexp.MustCompile(`^/pb/([0-9a-f]{24})/(phonebook|yealink)\.xml$`)
+	rePolyDir  = regexp.MustCompile(`^/([0-9a-fA-F]{12})-directory\.xml$`)
+	reHostHdr  = regexp.MustCompile(`^[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$|^\[[0-9a-fA-F:.]{2,45}\](:[0-9]{1,5})?$`)
 )
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -506,6 +512,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ip, err := netip.ParseAddr(host)
 	if err != nil || !s.allowed(ip.Unmap()) {
 		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	// A doorbell press from Home Assistant (rest_command) or anything else
+	// on the LAN. The key in the URL is the doorbell's secret.
+	if m := reDoorHook.FindStringSubmatch(r.URL.Path); m != nil && r.Method == http.MethodPost {
+		if s.Door == nil || !s.Door.RingByKey(r.Context(), m[1]) {
+			time.Sleep(500 * time.Millisecond)
+			http.NotFound(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {

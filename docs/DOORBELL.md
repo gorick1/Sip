@@ -1,0 +1,86 @@
+# Doorbells on the phones
+
+SipDeck bridges a video doorbell (built for the **Reolink Video Doorbell PoE**,
+and works with other doorbells that speak RTSP/ONVIF) to your desk phones:
+
+- **Someone presses the button** → the phones you choose ring as
+  “Front Door”. A page group works too: every speaker answers at once.
+- **Pick up** → you hear the doorbell's microphone, and your voice plays on the
+  doorbell's speaker.
+- **Press `#`** (or another key you choose) during the call → a Home Assistant
+  lock, switch, script or button opens the door. Two rising beeps mean it
+  worked; one low tone means Home Assistant refused.
+- **Dial the doorbell's number** (e.g. `199`) from any phone → talk at the
+  door without anyone pressing it.
+
+Nothing goes through a cloud. The doorbell doesn't need SIP.
+
+## How it works
+
+```
+ doorbell ──RTSP (mic)──────▶ SipDeck ──AudioSocket──▶ Asterisk ──SIP/RTP──▶ phone
+ doorbell ◀─ONVIF backchannel─ SipDeck ◀─AudioSocket── Asterisk ◀─SIP/RTP── phone
+```
+
+1. The press reaches SipDeck from Home Assistant: SipDeck subscribes to the
+   doorbell's **visitor** sensor over Home Assistant's WebSocket API. You can
+   also use a **webhook** address instead.
+2. SipDeck asks Asterisk to ring the phones with the doorbell's name as caller
+   ID. When someone answers, Asterisk's `AudioSocket` hands the call audio to
+   SipDeck on `127.0.0.1:4574`.
+3. SipDeck opens one RTSP session to the doorbell. It reads the doorbell's
+   microphone (G.711 directly; AAC is decoded by ffmpeg through pipes) and
+   sends the phone's audio back over the **ONVIF audio backchannel** (RTSP
+   `Require: www.onvif.org/ver20/backchannel`, G.711 over RTP).
+4. Keys pressed on the phone are read from Asterisk manager events, so this
+   works on Asterisk 20.
+
+A second press while the phones are ringing, or during a call, is ignored.
+
+## Set it up
+
+1. In the Reolink app or web page, make sure **RTSP** and **ONVIF** are on
+   (*Settings → Network → Advanced → Server settings*) and **Record audio** is
+   on. Reserve the doorbell's IP address in your router.
+2. In SipDeck, **Calls → Doorbells → Add doorbell**: its IP address, the
+   username and password you use in the Reolink app, and who should ring.
+3. If you use Home Assistant, pick the doorbell's **Visitor** sensor (from the
+   Reolink integration) and, optionally, the lock to open. SipDeck needs the
+   Home Assistant address and access token from the **Home Assistant** page.
+4. Press **Apply changes**, then **Test**. The test signs in to the doorbell
+   and shows a picture. It also tells you:
+   - whether you'll hear the door (and in which format),
+   - whether the doorbell accepts talk-back audio over RTSP.
+5. Press **Ring now** to try a real call.
+
+### Without Home Assistant's sensor
+
+**Test** also shows the doorbell's webhook address, plus a ready-made
+`rest_command` for Home Assistant's `configuration.yaml`. A `POST` to the
+address rings the phones. Only devices on the networks allowed to fetch phone
+configs (`SIPDECK_PROV_ALLOW`) can reach it. The key in the address is the
+password, so keep it private. **New address** replaces it.
+
+## If something doesn't work
+
+| Test says | Try |
+|---|---|
+| Couldn't connect / refused the password | Check the IP address, the RTSP port (554) and the username and password. Make sure RTSP is on. |
+| The stream has no audio | Turn on *Record audio* for the doorbell. |
+| Didn't offer two-way audio over RTSP | Update the doorbell's firmware and turn on ONVIF. Without it you can still listen; uncheck *Talk through the doorbell speaker*. |
+| `#` does nothing | The Asterisk manager user needs `dtmf` in its `read=` line (installs from this version have it). Check the lock entity and the Home Assistant token. |
+
+Some Reolink firmware only allows a few RTSP sessions at once (for example
+with an NVR and Home Assistant also connected). SipDeck opens a session only
+during a call or a test, and closes it as soon as the call ends.
+
+## Limits
+
+- **Video on the phone screen** isn't sent yet. Phone screens and their
+  door-camera features differ a lot between Yealink models, so the picture
+  shows only in SipDeck's **Test** for now.
+- Talk-back needs the doorbell to accept the ONVIF backchannel in G.711
+  (PCMU/PCMA). Doorbells that only take talk-back over Reolink's proprietary
+  app protocol are listen-only.
+- Echo cancellation is up to the phone. Use a handset or a desk phone with
+  good full-duplex speakerphone.

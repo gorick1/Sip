@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/gorick1/Sip/internal/door"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -42,6 +43,7 @@ type Server struct {
 	HA          *ha.Buttons
 	Pictures    *pictures.Store
 	Mobile      *mobile.Tokens
+	Door        *door.Bridge
 
 	prevOnce  sync.Once
 	prev      *previewStore

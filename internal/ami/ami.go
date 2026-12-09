@@ -105,7 +105,7 @@ func (c *Client) session(ctx context.Context) error {
 	errc := make(chan error, 1)
 	go func() { errc <- c.readLoop(r, conn) }()
 
-	resp, err := c.Action(ctx, "Login", Message{"Username": c.user, "Secret": c.secret, "Events": "system,call,security,reporting"})
+	resp, err := c.Action(ctx, "Login", Message{"Username": c.user, "Secret": c.secret, "Events": "system,call,security,reporting,dtmf"})
 	if err != nil {
 		return err
 	}

@@ -12,6 +12,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"github.com/gorick1/Sip/internal/door"
 	"log/slog"
 	"math/big"
 	"net"
@@ -77,7 +78,7 @@ func run(log *slog.Logger) error {
 	conv := &media.Converter{FFmpeg: cfg.FFmpegPath, SoundsDir: cfg.SoundsDir, TmpDir: filepath.Join(cfg.DataDir, "tmp")}
 	os.RemoveAll(conv.TmpDir) // stale partial uploads
 	p := &pbx.PBX{Store: st, AMI: amiClient, Media: conv, AsteriskDir: cfg.AsteriskDir,
-		Paths: gen.Paths{SoundsDir: cfg.SoundsDir, AGIAddr: cfg.AGIListenAddr}}
+		Paths: gen.Paths{SoundsDir: cfg.SoundsDir, AGIAddr: cfg.AGIListenAddr, AudioAddr: cfg.DoorAudioAddr}}
 	wk := wakeup.New(st, p, cfg.SoundsDir, cfg.TimeZone, log)
 	screener := &screen.Service{Store: st, SoundsDir: cfg.SoundsDir, Log: log}
 	go wk.Run(ctx)
@@ -102,6 +103,22 @@ func run(log *slog.Logger) error {
 	haButtons := &ha.Buttons{Store: st, Log: log}
 	pics := &pictures.Store{Dir: filepath.Join(cfg.DataDir, "pictures")}
 	appLinks := mobile.NewTokens()
+	doors := &door.Bridge{Store: st, PBX: p, Log: log, FFmpeg: cfg.FFmpegPath}
+	go func() {
+		ln, err := net.Listen("tcp", cfg.DoorAudioAddr)
+		if err != nil {
+			log.Error("doorbell audio server", "err", err)
+			return
+		}
+		log.Info("doorbell audio server listening", "addr", cfg.DoorAudioAddr)
+		doors.Serve(ctx, ln)
+	}()
+	go doors.Watch(ctx)
+	amiClient.Subscribe(func(m ami.Message) {
+		if m["Event"] == "DTMFEnd" {
+			doors.OnAMI(m)
+		}
+	})
 	go func() {
 		route := func(ctx context.Context, a *agi.Session) error {
 			switch a.Path {
@@ -109,6 +126,8 @@ func run(log *slog.Logger) error {
 				return haButtons.Handle(ctx, a)
 			case "screen", "screen-block":
 				return screener.Handle(ctx, a)
+			case "door":
+				return doors.HandleAGI(ctx, a)
 			}
 			return wk.Handle(ctx, a)
 		}
@@ -146,7 +165,7 @@ func run(log *slog.Logger) error {
 		}}
 	go tr.Run(ctx)
 
-	webSrv := &web.Server{Cfg: cfg, Store: st, PBX: p, Media: conv, Wakeup: wk, Log: log, Static: webui.FS(), SetupToken: setupToken, Transcriber: tr, HA: haButtons, Pictures: pics, Mobile: appLinks}
+	webSrv := &web.Server{Cfg: cfg, Store: st, PBX: p, Media: conv, Wakeup: wk, Log: log, Static: webui.FS(), SetupToken: setupToken, Transcriber: tr, HA: haButtons, Pictures: pics, Mobile: appLinks, Door: doors}
 	adminHTTP := &http.Server{
 		Addr:              cfg.ListenAddr,
 		Handler:           webSrv.Handler(),
@@ -157,7 +176,7 @@ func run(log *slog.Logger) error {
 		MaxHeaderBytes:    64 << 10,
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelDebug),
 	}
-	provSrv := &provision.Server{Pictures: pics, Mobile: appLinks, Store: st, Allow: cfg.ProvAllowCIDRs, Log: log, Server: func() string {
+	provSrv := &provision.Server{Pictures: pics, Mobile: appLinks, Door: doors, Store: st, Allow: cfg.ProvAllowCIDRs, Log: log, Server: func() string {
 		h := cfg.PBXHost
 		st.Read(func(s *store.State) {
 			if s.Settings.PBXHost != "" {
