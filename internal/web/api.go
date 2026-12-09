@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gorick1/Sip/internal/auth"
+	"github.com/gorick1/Sip/internal/calls"
 	"github.com/gorick1/Sip/internal/discovery"
 	"github.com/gorick1/Sip/internal/media"
 	"github.com/gorick1/Sip/internal/provision"
@@ -38,6 +39,7 @@ func (s *Server) routes() {
 	s.contactRoutes()
 	s.doorRoutes()
 	s.visitRoutes()
+	s.callRoutes()
 	s.mux.HandleFunc("GET /api/phones/screens", a(func(w http.ResponseWriter, r *http.Request, _ *auth.Session) {
 		out := map[string]string{}
 		s.Store.Read(func(st *store.State) {
@@ -358,6 +360,22 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request, _ *auth.Se
 		}
 		resp["upcoming_wakeups"] = up
 	})
+	if s.Calls != nil {
+		tz := s.Cfg.TimeZone
+		if tz == nil {
+			tz = time.Local
+		}
+		now := time.Now().In(tz)
+		midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, tz)
+		resp["today"] = s.Calls.Stats(midnight)
+		n := s.namer()
+		recent, _ := s.Calls.Find(calls.Query{Limit: 6}, nil)
+		rv := make([]CallView, 0, len(recent))
+		for _, rec := range recent {
+			rv = append(rv, n.view(rec))
+		}
+		resp["recent_calls"] = rv
+	}
 	if s.PBX.AMI.Connected() {
 		if c, err := s.PBX.Contacts(ctx); err == nil {
 			resp["contacts"] = c

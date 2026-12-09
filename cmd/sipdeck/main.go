@@ -27,6 +27,7 @@ import (
 
 	"github.com/gorick1/Sip/internal/agi"
 	"github.com/gorick1/Sip/internal/ami"
+	"github.com/gorick1/Sip/internal/calls"
 	"github.com/gorick1/Sip/internal/config"
 	"github.com/gorick1/Sip/internal/discovery"
 	"github.com/gorick1/Sip/internal/gen"
@@ -160,6 +161,9 @@ func run(log *slog.Logger) error {
 			doors.OnAMI(m)
 		}
 	})
+	// Loaded on first use; old months are pruned then and at each new month.
+	history := &calls.History{Dir: filepath.Join(cfg.DataDir, "calls")}
+	amiClient.Subscribe(history.OnAMI)
 	go func() {
 		route := func(ctx context.Context, a *agi.Session) error {
 			switch a.Path {
@@ -206,7 +210,7 @@ func run(log *slog.Logger) error {
 		}}
 	go tr.Run(ctx)
 
-	webSrv := &web.Server{Cfg: cfg, Store: st, PBX: p, Media: conv, Wakeup: wk, Log: log, Static: webui.FS(), SetupToken: setupToken, Transcriber: tr, HA: haButtons, Pictures: pics, Mobile: appLinks, Door: doors}
+	webSrv := &web.Server{Cfg: cfg, Store: st, PBX: p, Media: conv, Wakeup: wk, Log: log, Static: webui.FS(), SetupToken: setupToken, Transcriber: tr, HA: haButtons, Pictures: pics, Mobile: appLinks, Door: doors, Calls: history}
 	adminHTTP := &http.Server{
 		Addr:              cfg.ListenAddr,
 		Handler:           webSrv.Handler(),

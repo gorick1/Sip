@@ -265,6 +265,27 @@ for bad in ["..%2F..%2Fstate", "0123456789ABCDEF", "0123456789abcdef.json", "%2e
     st,_,_=req("GET","visits/%s/snapshot"%bad)
     check(st in (400,404), "visit snapshot id %r refused -> %d"%(bad,st))
 
+print("== 5f. call history and live calls")
+st,_,_=req("DELETE","calls",csrf_on=False)
+check(st==403, "clearing call history needs the CSRF token -> %d"%st)
+for q in ["dir=sideways","disp=%3Cscript%3E","ext=../../x","since=yesterday","offset=-1","q="+"a"*200]:
+    st,_,_=req("GET","calls?"+q)
+    check(st==400, "call filter %r refused -> %d"%(q[:30],st))
+st,v,_=req("GET","calls?limit=999999")
+check(st==200 and isinstance(v,dict) and len(v.get("calls",[]))<=500, "call list is capped -> %d"%st)
+st,body,r=req("GET","calls.csv")
+check(st==200 and (r.getheader("Content-Type") or "").startswith("text/csv") and "attachment" in (r.getheader("Content-Disposition") or ""), "CSV export downloads as an attachment -> %d"%st)
+for ch in ["PJSIP/101-00000001\r\nAction: Originate", "SIP/101-1", "DAHDI/1-1", "PJSIP/../../x", "Local/a;3", ""]:
+    st,_,_=req("POST","live/hangup",{"channel":ch})
+    check(st in (400,404), "hangup channel %r refused -> %d"%(ch[:30],st))
+st,_,_=req("POST","live/hangup",{"channel":"PJSIP/101-00000001"},csrf_on=False)
+check(st==403, "hangup needs the CSRF token -> %d"%st)
+for to in ["10a","1\r\nx","","1"*30,"${SHELL}"]:
+    st,_,_=req("POST","live/transfer",{"channel":"PJSIP/101-00000001","to":to})
+    check(st in (400,404), "transfer target %r refused -> %d"%(to[:20],st))
+st,_,_=req("POST","live/transfer",{"channel":"PJSIP/101-00000001","to":"102","extra":1})
+check(st==400, "transfer rejects unknown fields -> %d"%st)
+
 print("== 6. request limits")
 st,_,_=req("POST","extensions",b'{"number":"1","name":"'+b"A"*(3<<20)+b'"}',raw=True)
 check(st in (400,413), "3 MB JSON body refused -> %d"%st)
@@ -274,7 +295,7 @@ st,_,_=req("POST","tts/preview",{"text":"a"*5000,"voice":"piper:en_US-lessac-hig
 check(st==422, "TTS text over 1500 chars refused -> %d"%st)
 
 print("== 7. stored XSS cannot execute (UI never uses innerHTML)")
-js="\n".join(l for f in ("app.js","ui.js","voice.js","flow.js","accounts.js","phonesettings.js","intercom.js","people.js","doors.js") for l in open(os.path.join(REPO,"web/static",f)).read().split("\n") if not l.strip().startswith("//"))
+js="\n".join(l for f in ("app.js","ui.js","voice.js","flow.js","accounts.js","phonesettings.js","intercom.js","people.js","doors.js","calls.js") for l in open(os.path.join(REPO,"web/static",f)).read().split("\n") if not l.strip().startswith("//"))
 check(not re.search(r"innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function", js), "no HTML-string sinks in the front-end")
 
 print("== 8. login brute force")

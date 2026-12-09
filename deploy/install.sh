@@ -28,7 +28,7 @@ cp -a /etc/asterisk "$BACKUP"
 echo "    saved to $BACKUP"
 
 echo "==> Writing base Asterisk configuration"
-for f in pjsip.conf extensions.conf voicemail.conf musiconhold.conf manager.conf modules.conf logger.conf; do
+for f in pjsip.conf extensions.conf voicemail.conf musiconhold.conf manager.conf modules.conf logger.conf cdr.conf cdr_manager.conf; do
   install -o asterisk -g asterisk -m 0640 "$HERE/deploy/asterisk/$f" "/etc/asterisk/$f"
 done
 for f in sipdeck_pjsip.conf sipdeck_extensions.conf sipdeck_voicemail.conf sipdeck_musiconhold.conf; do

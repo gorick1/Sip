@@ -6,6 +6,7 @@ import { phoneSettingsPage } from './phonesettings.js';
 import { intercomPage, haPage } from './intercom.js';
 import { contactsPage, screeningPage, followMePage, phoneAppSheet } from './people.js';
 import { doorsPage } from './doors.js';
+import { callsPage, liveCalls, callCols } from './calls.js';
 
 const app = document.getElementById('app');
 let session = null;
@@ -34,6 +35,7 @@ const NAV = [
   ['', 'Phone settings', 'phonesettings', 'sliders', 'gray'],
   ['', 'Contacts', 'contacts', 'book', 'green'],
   ['Calls', null],
+  ['', 'Call history', 'calls', 'list', 'blue'],
   ['', 'Call flow', 'flow', 'tree', 'indigo'],
   ['', 'Ring groups', 'ringgroups', 'users', 'orange'],
   ['', 'Intercom & paging', 'intercom', 'megaphone', 'orange'],
@@ -379,6 +381,17 @@ PAGES.dashboard = async (c) => {
     [['Extensions', s.counts.extensions, 'extensions', 'person', 'blue'], ['Phones online', reg.size, 'phones', 'phone', 'green'], ['Trunks', s.counts.trunks, 'trunks', 'cloud', 'teal'],
       ['New devices found', s.counts.discovered, 'phones', 'radar', 'orange'], ['Audio files', s.counts.media, 'media', 'music', 'red']].map(([l, n, r, ic, col]) =>
       h('a', { class: 'card stat', href: '#/' + r }, tile(ic, col), h('div', { class: 'n' }, String(n)), h('div', { class: 'l' }, l)))));
+  c.append(h('div', { class: 'section-head mt' }, h('h2', {}, 'Live calls')));
+  liveCalls(c, { exts: L.extensions });
+  if (s.today) {
+    const t = s.today;
+    c.append(h('div', { class: 'section-head mt' }, h('h2', {}, 'Today'), h('a', { class: 'btn small', href: '#/calls' }, 'Call history')));
+    c.append(h('div', { class: 'grid' }, [['Calls', t.total, 'phone', 'blue'], ['Missed', t.missed, 'voicemail', t.missed ? 'red' : 'gray'],
+      ['Talk time', fmtSecs(t.talk_seconds), 'clock', 'green'], ['Outgoing', t.outbound, 'forward', 'teal']].map(([l, n, ic, col]) =>
+      h('a', { class: 'card stat', href: '#/calls' }, tile(ic, col), h('div', { class: 'n' }, String(n)), h('div', { class: 'l' }, l)))));
+    c.append(h('h2', {}, 'Recent calls'));
+    c.append(table(callCols(true), s.recent_calls || [], 'No calls yet.'));
+  }
   if (!s.asterisk) c.append(h('div', { class: 'note warn mt' }, h('b', {}, 'Asterisk is offline. '), 'SipDeck cannot reach the Asterisk Manager Interface. Check that Asterisk is running and that the AMI secret matches.'));
   if (s.dirty) c.append(h('div', { class: 'note mt' }, h('b', {}, 'Changes waiting. '), 'Press “Apply changes” at the top to make them live.'));
 
@@ -561,6 +574,7 @@ PAGES.contacts = (c) => contactsPage(c, { header, route });
 PAGES.screening = (c) => screeningPage(c, { header, route });
 PAGES.followme = (c) => followMePage(c, { header, route });
 PAGES.doors = (c) => doorsPage(c, { header, route });
+PAGES.calls = (c) => callsPage(c, { header });
 
 PAGES.phones = async (c) => {
   await lookups('extensions', 'keyprofiles', 'settingprofiles', 'pagegroups', 'haactions');

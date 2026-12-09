@@ -11,13 +11,13 @@ editor and pictures on phones ([PHONES.md](PHONES.md)); contacts and the phone
 directory, spam screening, follow-me and iPhone QR setup ([PEOPLE.md](PEOPLE.md)); doorbells
 on the phones with two-way talk, door unlock, the visitor's picture on colour screens, live
 video on Yealink T58/VP59, and a visit log with live transcripts
-([DOORBELL.md](DOORBELL.md)).
+([DOORBELL.md](DOORBELL.md)); call history and live calls with transfer and hang-up
+([CALLS.md](CALLS.md)).
 
 ## Strong candidates
 
 | Feature | Why | Size |
 |---|---|---|
-| **Call history (CDR) + live calls** | See who called, when, how long, which trunk; hang up or transfer a live call from the browser. Asterisk already writes CDRs (CSV or SQLite). | M |
 | **Backups & restore** | One-click download of `state.json` + sounds + voicemail as an encrypted archive; nightly copy to a share or the HA box. | S |
 | **Home Assistant integration (two-way)** | HA service calls to start a wake-up, page a phone, force a schedule open/closed (night mode); SipDeck sensors for missed calls and new voicemail (beyond today’s webhook). | M |
 
@@ -25,7 +25,6 @@ video on Yealink T58/VP59, and a visit log with live transcripts
 
 | Feature | Why | Size |
 |---|---|---|
-| **Follow-me to your cell** | Ring the desk phone, then your mobile via Telnyx if unanswered. | S |
 | **Call recording** | Per-extension or on demand (`*1`), listen in the browser, auto-delete after N days. | M |
 | **Conference bridge** | `*500` meet-me room with optional PIN (ConfBridge). | S |
 | **Call parking UI** | Show parked calls and which BLF key lights up. | S |

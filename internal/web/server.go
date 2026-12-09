@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/gorick1/Sip/internal/auth"
+	"github.com/gorick1/Sip/internal/calls"
 	"github.com/gorick1/Sip/internal/config"
 	"github.com/gorick1/Sip/internal/ha"
 	"github.com/gorick1/Sip/internal/media"
@@ -44,6 +45,7 @@ type Server struct {
 	Pictures    *pictures.Store
 	Mobile      *mobile.Tokens
 	Door        *door.Bridge
+	Calls       *calls.History
 
 	prevOnce  sync.Once
 	prev      *previewStore

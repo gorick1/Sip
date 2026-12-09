@@ -611,3 +611,18 @@ code.wrap { white-space: normal; }
   .visit { flex-direction: column; }
   .visitpic { width: 100%; flex-basis: auto; }
 }
+
+/* Call history and live calls */
+.filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.filters input[type=search] { flex: 1 1 220px; }
+.filters select { flex: 0 1 auto; width: auto; }
+.dir { font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.dir-in::before { content: '↙ '; color: var(--ok); }
+.dir-out::before { content: '↗ '; color: var(--accent); }
+.dir-internal::before { content: '↔ '; }
+.dir-door::before { content: '🔔 '; }
+.livecalls { display: flex; flex-direction: column; gap: 10px; }
+.livecall { display: flex; flex-direction: column; gap: 8px; margin-top: 0; box-shadow: 0 0 0 2px var(--ok); }
+.livehead { display: flex; align-items: center; gap: 10px; }
+.livehead .mono { margin-left: auto; font-size: 15px; }
+.parties { font-weight: 600; overflow-wrap: anywhere; }
