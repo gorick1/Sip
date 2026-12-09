@@ -110,7 +110,7 @@ type Session struct {
 	Created  time.Time
 	LastSeen time.Time
 	AuthAt   time.Time // last time the user proved who they are
-	Method   string    // password | passkey | google | apple | invite
+	Method   string    // password | invite
 	IP       string
 	Agent    string
 }

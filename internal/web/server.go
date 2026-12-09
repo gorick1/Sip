@@ -37,19 +37,12 @@ type Server struct {
 
 	Transcriber *voicemail.Transcriber
 
-	// HTTPClient is used for Google / Apple sign-in (tests replace it).
-	HTTPClient *http.Client
-
-	prevOnce   sync.Once
-	prev       *previewStore
-	sessions   *auth.Sessions
-	limiter    *auth.Limiter
-	ceremonies *ceremonies
-	oauth      *oauthStates
-	oidcMu     sync.Mutex
-	oidcCache  map[string]*oidcProvider
-	uploadSem  chan struct{}
-	mux        *http.ServeMux
+	prevOnce  sync.Once
+	prev      *previewStore
+	sessions  *auth.Sessions
+	limiter   *auth.Limiter
+	uploadSem chan struct{}
+	mux       *http.ServeMux
 }
 
 func init() {
@@ -64,12 +57,6 @@ const sessKey ctxKey = 1
 func (s *Server) Handler() http.Handler {
 	s.sessions = auth.NewSessions()
 	s.limiter = auth.NewLimiter()
-	s.ceremonies = &ceremonies{m: map[string]*ceremony{}}
-	s.oauth = &oauthStates{m: map[string]*oauthState{}}
-	s.oidcCache = map[string]*oidcProvider{}
-	if s.HTTPClient == nil {
-		s.HTTPClient = &http.Client{Timeout: 15 * time.Second}
-	}
 	s.uploadSem = make(chan struct{}, 2)
 	s.mux = http.NewServeMux()
 
@@ -77,14 +64,8 @@ func (s *Server) Handler() http.Handler {
 	s.mux.HandleFunc("GET /api/session", s.handleSession)
 	s.mux.HandleFunc("POST /api/login", s.handleLogin)
 	s.mux.HandleFunc("POST /api/setup", s.handleSetup)
-	s.mux.HandleFunc("POST /api/passkey/login/begin", s.handlePasskeyLoginBegin)
-	s.mux.HandleFunc("POST /api/passkey/login/finish", s.handlePasskeyLoginFinish)
 	s.mux.HandleFunc("POST /api/invite/check", s.handleInviteCheck)
 	s.mux.HandleFunc("POST /api/invite/password", s.handleInvitePassword)
-	s.mux.HandleFunc("POST /api/invite/passkey/begin", s.handleInvitePasskeyBegin)
-	s.mux.HandleFunc("POST /api/invite/passkey/finish", s.handleInvitePasskeyFinish)
-	s.mux.HandleFunc("GET /api/oauth/{provider}/start", s.handleOAuthStart)
-	s.mux.HandleFunc("GET /api/oauth/{provider}/callback", s.handleOAuthCallback)
 
 	s.routes()
 

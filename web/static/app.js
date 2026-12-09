@@ -1,6 +1,5 @@
 import { h, clear, api, setCSRF, toast, attempt, modal, confirmBox, fmtTime, fmtSecs, pill, field, form, table, icon, tile, busy, onReauth } from './ui.js';
-import { accountsPage, reauthSheet, inviteScreen, providerButton, takeHashMessage, installHint, installCard, isStandalone, initial } from './accounts.js';
-import { passkeySupported, conditionalSupported, getPasskey, passkeyError } from './webauthn.js';
+import { accountsPage, reauthSheet, inviteScreen, installHint, installCard, isStandalone, initial } from './accounts.js';
 import { ttsSheet, voicePage, voicePicker, playButton, voiceLabel } from './voice.js';
 
 const app = document.getElementById('app');
@@ -135,21 +134,16 @@ async function logout() {
 }
 
 // ---------------- auth screens ----------------
-let conditionalAbort = null;
-
-function loginScreen(setup, info = {}) {
-  conditionalAbort?.abort();
+function loginScreen(setup) {
   const err = h('div', { class: 'err', hidden: true });
   const showErr = (m) => { err.textContent = m; err.hidden = !m; };
-  const signedIn = (r) => { conditionalAbort?.abort(); session = r; setCSRF(r.csrf); start(); };
+  const signedIn = (r) => { session = r; setCSRF(r.csrf); start(); };
   const brandEl = h('div', { class: 'brand' }, h('span', { class: 'brand-mark' }, icon('phone')), 'SipDeck');
-  const msg = takeHashMessage();
-  if (msg) showErr(msg.bad ? msg.text : '');
 
   if (setup) {
     const f = form([{ key: 'token', label: 'Setup token', hint: 'Printed in the SipDeck log on first start, and saved in the data folder as setup-token.' },
       { key: 'username', label: 'Admin username', placeholder: 'admin' },
-      { key: 'password', label: 'Password', type: 'secret', hint: 'At least 12 characters. You can add Face ID / passkeys after signing in.' }]);
+      { key: 'password', label: 'Password', type: 'secret', hint: 'At least 12 characters.' }]);
     const btn = h('button', { class: 'btn primary wide', type: 'submit' }, 'Create admin');
     app.replaceChildren(h('div', { class: 'login' }, h('form', { class: 'card', onsubmit: async (e) => {
       e.preventDefault(); showErr('');
@@ -158,40 +152,22 @@ function loginScreen(setup, info = {}) {
     return;
   }
 
-  const m = info.methods || {};
-  const pk = m.passkey && passkeySupported();
-  const user = h('input', { type: 'text', id: 'login-user', autocomplete: pk ? 'username webauthn' : 'username', autocapitalize: 'none', spellcheck: 'false', placeholder: 'Username', 'aria-label': 'Username' });
+  // Plain inputs with autocomplete hints so iCloud Keychain / password
+  // managers can fill and save the password.
+  const user = h('input', { type: 'text', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false', placeholder: 'Username', 'aria-label': 'Username' });
   const pw = h('input', { type: 'password', autocomplete: 'current-password', placeholder: 'Password', 'aria-label': 'Password' });
-  const btn = h('button', { class: 'btn' + (pk ? '' : ' primary') + ' wide', type: 'submit' }, 'Sign in');
-  const passkeyLogin = async (conditional) => {
-    if (!conditional) conditionalAbort?.abort();
-    conditionalAbort = conditional ? new AbortController() : null;
-    const begin = await api('POST', '/passkey/login/begin', {}, { allow401: true });
-    const cred = await getPasskey(begin.options, { conditional, signal: conditionalAbort?.signal });
-    signedIn(await api('POST', '/passkey/login/finish', { ceremony: begin.ceremony, credential: cred }, { allow401: true }));
-  };
-  const pkBtn = pk ? h('button', { class: 'btn primary big wide', type: 'button' }, icon('faceid'), 'Sign in with passkey') : null;
-  if (pkBtn) pkBtn.onclick = () => busy(pkBtn, async () => { showErr(''); try { await passkeyLogin(false); } catch (e) { const t = passkeyError(e); if (t) showErr(t); } });
-  const providers = [m.google ? providerButton('google') : null, m.apple ? providerButton('apple') : null].filter(Boolean);
-  const elsewhere = !info.host_ok && info.public_url
-    ? h('p', { class: 'muted small-text center' }, 'Face ID, Google and Apple sign-in work at ', h('a', { href: info.public_url }, info.public_url.replace(/^https:\/\//, '')), '.') : null;
-
-  app.replaceChildren(h('div', { class: 'login' }, h('div', { class: 'card' }, brandEl, h('h1', {}, 'Sign in to your phone system'),
-    h('div', { class: 'form' }, err, pkBtn, providers, (pkBtn || providers.length) ? h('div', { class: 'or' }, 'or use your password') : null,
-      h('form', { class: 'form', onsubmit: async (e) => {
-        e.preventDefault(); showErr('');
-        try { signedIn(await busy(btn, () => api('POST', '/login', { username: user.value.trim(), password: pw.value }, { allow401: true }))); } catch (ex) { showErr(ex.message); }
-      } }, user, pw, btn), elsewhere))));
-
-  // Passkey autofill: suggestions appear in the username field's keyboard bar.
-  if (pk) conditionalSupported().then((ok) => { if (ok) passkeyLogin(true).catch(() => {}); });
+  const btn = h('button', { class: 'btn primary wide', type: 'submit' }, 'Sign in');
+  app.replaceChildren(h('div', { class: 'login' }, h('form', { class: 'card', onsubmit: async (e) => {
+    e.preventDefault(); showErr('');
+    try { signedIn(await busy(btn, () => api('POST', '/login', { username: user.value.trim(), password: pw.value }, { allow401: true }))); } catch (ex) { showErr(ex.message); }
+  } }, brandEl, h('h1', {}, 'Sign in to your phone system'), h('div', { class: 'form' }, err, user, pw, btn))));
 }
 
 async function boot() {
   const inv = location.hash.match(/^#\/invite\/([A-Za-z0-9_-]{20,100})$/);
   if (inv) return inviteScreen(app, inv[1], (r) => { session = r; start(); });
   const s = await api('GET', '/session', undefined, { allow401: true });
-  if (!s.authenticated) return loginScreen(s.setup_required, s);
+  if (!s.authenticated) return loginScreen(s.setup_required);
   session = s; setCSRF(s.csrf); start();
 }
 onReauth(reauthSheet);
@@ -213,8 +189,6 @@ async function route() {
   if (!session) return;
   const name = (location.hash.replace(/^#\/?/, '') || 'dashboard').split(/[/?]/)[0];
   const page = PAGES[name] || PAGES.dashboard;
-  const msg = takeHashMessage();
-  if (msg) toast(msg.text, msg.bad);
   side.classList.remove('open');
   for (const a of side.querySelectorAll('a')) a.classList.toggle('active', a.dataset.route === name);
   const inMore = !TABS.some(([r]) => r === name);
@@ -896,7 +870,7 @@ PAGES.settings = async (c) => {
   c.append(h('div', { class: 'card' }, f.el, h('div', { class: 'row mt' }, h('button', { class: 'btn primary', onclick: () => attempt(() => api('PUT', '/settings', f.values()), 'Saved — press Apply changes') }, 'Save'))));
 
   c.append(h('a', { class: 'card linkcard mt', href: '#/accounts' }, tile('shield', 'blue'),
-    h('div', { class: 'gt' }, h('div', { class: 't' }, 'Accounts & sign-in'), h('div', { class: 'muted small-text' }, 'Password, Face ID passkeys, Google and Apple sign-in, people and devices.')),
+    h('div', { class: 'gt' }, h('div', { class: 't' }, 'Accounts & sign-in'), h('div', { class: 'muted small-text' }, 'Your password, the people who can sign in, and signed-in devices.')),
     h('span', { class: 'go' }, icon('chevron'))));
 };
 

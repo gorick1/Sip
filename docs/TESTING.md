@@ -22,10 +22,9 @@ carrier and AI agent), real RTP, Piper and Whisper over Wyoming.
 | Phone re-sync NOTIFY | pass |
 | Voicemail → Whisper transcript → HA webhook | pass |
 | TLS transport | loads; transport edits trigger a graceful Asterisk restart |
-| `test/security/sec.py` (46 checks: auth, CSRF, CSP, headers, lockout, IDOR, path traversal, upload validation, dialplan injection, TLS versions, file permissions) | 46/46 |
-| Accounts (Go tests): invites, single-use links, confirm-it's-you gate, session revoke, last-sign-in-method guard | pass |
-| Google / Apple sign-in against a mock OpenID provider: link, login, unlinked account refused, replayed or cookie-less callback refused, cross-site start refused, account already linked elsewhere, ES256 Apple client secret | pass |
-| Passkeys in Chromium with a virtual Face ID authenticator: register, usernameless sign-in, invite → passkey on an iPhone-sized screen | pass |
+| `test/security/sec.py` (48 checks: auth, CSRF, CSP, headers, lockout, IDOR, path traversal, upload validation, dialplan injection, TLS versions, file permissions) | 48/48 |
+| Accounts (Go tests): invites, single-use links, confirm-it's-you gate, session revoke, self-removal guard | pass |
+| Accounts in Chromium: setup, invite → password on an iPhone-sized screen, single-use link, sign out/in | pass |
 | Phone layout & Home Screen app: tab bar, no sideways scrolling, manifest, service worker | pass |
 | `govulncheck ./...` | no vulnerabilities |
 | fail2ban filter vs. attack logs | matches |
@@ -59,9 +58,8 @@ carrier and AI agent), real RTP, Piper and Whisper over Wyoming.
 # Security suite (use a TEST install: it creates/deletes items and trips the lockout)
 SIPDECK_PASS='your admin password' python3 test/security/sec.py
 
-# Accounts / passkeys / phone layout in a real browser (fresh test install,
-# trusted test certificate for sipdeck.test; spki.txt = base64 SHA-256 of its key)
-SIPDECK_E2E_DIR=/tmp/e2e node test/e2e/accounts.js
+# Accounts / invites / phone layout in a real browser (fresh test install)
+SIPDECK_URL=https://127.0.0.1:8443 SIPDECK_SETUP_TOKEN_FILE=/var/lib/sipdeck/setup-token node test/e2e/accounts.js
 
 # SIP scenarios (sipp): see comments at the top of each file in test/sip/
 sipp -sf test/sip/reg.xml -s 100 -au 100 -ap SECRET 127.0.0.1 -m 1

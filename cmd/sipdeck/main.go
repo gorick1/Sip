@@ -196,7 +196,7 @@ func ensureCert(cfg *config.Config) (string, string, error) {
 	}
 	dir := filepath.Join(cfg.DataDir, "tls")
 	cert, key := filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem")
-	if _, err := os.Stat(cert); err == nil {
+	if certUsable(cert) {
 		return cert, key, nil
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -212,10 +212,16 @@ func ensureCert(cfg *config.Config) (string, string, error) {
 		SerialNumber: serial,
 		Subject:      pkix.Name{CommonName: "SipDeck " + host},
 		NotBefore:    time.Now().Add(-time.Hour),
-		NotAfter:     time.Now().AddDate(5, 0, 0),
-		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		DNSNames:     []string{"localhost", host},
+		// iPhones reject TLS certificates valid for more than 825 days.
+		NotAfter:    time.Now().AddDate(0, 0, 800),
+		KeyUsage:    x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		// Marked as a CA so it can be trusted under iOS Certificate Trust
+		// Settings; MaxPathLenZero stops it from signing other CAs.
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+		MaxPathLenZero:        true,
+		DNSNames:              []string{"localhost", host},
 	}
 	if addrs, err := net.InterfaceAddrs(); err == nil {
 		for _, a := range addrs {
@@ -239,4 +245,23 @@ func ensureCert(cfg *config.Config) (string, string, error) {
 		return "", "", err
 	}
 	return cert, key, nil
+}
+
+// certUsable reports whether the generated certificate exists, can be
+// trusted on an iPhone and is not about to expire. Otherwise it is replaced.
+func certUsable(path string) bool {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	blk, _ := pem.Decode(b)
+	if blk == nil {
+		return false
+	}
+	c, err := x509.ParseCertificate(blk.Bytes)
+	if err != nil {
+		return false
+	}
+	return c.IsCA && c.NotAfter.Sub(c.NotBefore) <= 825*24*time.Hour &&
+		time.Until(c.NotAfter) > 30*24*time.Hour
 }

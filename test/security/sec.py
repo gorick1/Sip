@@ -38,9 +38,7 @@ src="".join(open(os.path.join(REPO,"internal/web",f)).read() for f in os.listdir
 routes=[m.split(" ",1) for m in sorted(set(re.findall(r'HandleFunc\("([A-Z]+ /api/[^"]+)"',src)))]
 for n in re.findall(r'crud\[store\.\w+\]\(s, "([a-z]+)"',src):
     routes += [["GET","/api/"+n],["POST","/api/"+n],["PUT","/api/"+n+"/{id}"],["DELETE","/api/"+n+"/{id}"]]
-public={"/api/session","/api/login","/api/setup","/api/passkey/login/begin","/api/passkey/login/finish",
-        "/api/invite/check","/api/invite/password","/api/invite/passkey/begin","/api/invite/passkey/finish",
-        "/api/oauth/{provider}/start","/api/oauth/{provider}/callback"}
+public={"/api/session","/api/login","/api/setup","/api/invite/check","/api/invite/password"}
 def fill(p): return re.sub(r"\{[a-z]+\}", lambda m: {"{ext}":"100","{folder}":"INBOX"}.get(m.group(0),"0123456789abcdef"), p)
 
 print("== 1. every API route requires a session")

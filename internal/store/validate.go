@@ -479,31 +479,11 @@ func checkKeys(v *verr, where string, keys []Key) {
 
 var (
 	reUsername = regexp.MustCompile(`^[a-z0-9._-]{3,32}$`)
-	reB64URL   = regexp.MustCompile(`^[A-Za-z0-9_-]{8,1000}$`)
 	reHex64    = regexp.MustCompile(`^[a-f0-9]{64}$`)
-	reOAuthID  = regexp.MustCompile(`^[A-Za-z0-9._@:/+-]{1,255}$`)
-	reAppleID  = regexp.MustCompile(`^[A-Z0-9]{10}$`)
 )
 
-// ValidPublicURL reports whether u is https://host[:port] with a DNS name
-// (WebAuthn and OAuth providers do not accept IP addresses).
-func ValidPublicURL(raw string) bool {
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
-		return false
-	}
-	h := u.Hostname()
-	if _, err := netip.ParseAddr(h); err == nil {
-		return false
-	}
-	return ValidHost(h) && strings.Contains(h, ".")
-}
-
 func validateAuth(v *verr, s *State, addID func(kind, id string)) {
-	creds := map[string]bool{}
-	idents := map[string]bool{}
 	names := map[string]bool{}
-	handles := map[string]bool{}
 	for _, u := range s.Users {
 		addID("user", u.ID)
 		v.check(reUsername.MatchString(u.Username), "username %q invalid", u.Username)
@@ -511,48 +491,7 @@ func validateAuth(v *verr, s *State, addID func(kind, id string)) {
 		names[u.Username] = true
 		v.check(len(u.Name) <= 60 && reUA.MatchString(u.Name), "name invalid")
 		v.check(u.PasswordHash == "" || strings.HasPrefix(u.PasswordHash, "$argon2id$"), "user %q has an invalid password hash", u.Username)
-		v.check(u.Handle == "" || reB64URL.MatchString(u.Handle), "user handle invalid")
-		if u.Handle != "" {
-			v.check(!handles[u.Handle], "duplicate user handle")
-			handles[u.Handle] = true
-		}
-		v.check(len(u.Passkeys) <= 20, "a user can have at most 20 passkeys")
-		for _, p := range u.Passkeys {
-			addID("passkey", p.ID)
-			v.check(u.Handle != "", "passkey without a user handle")
-			v.check(p.Name != "" && len(p.Name) <= 60 && reUA.MatchString(p.Name), "passkey name must be 1-60 characters")
-			v.check(reB64URL.MatchString(p.CredID), "passkey credential ID invalid")
-			v.check(!creds[p.CredID], "passkey is registered twice")
-			creds[p.CredID] = true
-			v.check(len(p.Credential) > 0 && len(p.Credential) < 16<<10, "passkey record invalid")
-		}
-		v.check(len(u.Identities) <= len(Providers), "too many linked accounts")
-		seen := map[string]bool{}
-		for _, id := range u.Identities {
-			v.check(in(id.Provider, Providers), "unknown sign-in provider")
-			v.check(!seen[id.Provider], "only one %s account can be linked per user", id.Provider)
-			seen[id.Provider] = true
-			v.check(reOAuthID.MatchString(id.Subject), "linked account ID invalid")
-			v.check(len(id.Email) <= 254 && reUA.MatchString(id.Email), "linked account e-mail invalid")
-			k := id.Provider + ":" + id.Subject
-			v.check(!idents[k], "that %s account is linked to another user", id.Provider)
-			idents[k] = true
-		}
 		v.check(u.InviteHash == "" || (reHex64.MatchString(u.InviteHash) && u.InviteExpires != nil), "invite invalid")
-		v.check(u.PasswordHash != "" || len(u.Passkeys) > 0 || len(u.Identities) > 0 || u.InviteHash != "",
-			"user %q must keep at least one way to sign in", u.Username)
+		v.check(u.PasswordHash != "" || u.InviteHash != "", "user %q needs a password or a pending invite", u.Username)
 	}
-	a := s.Auth
-	v.check(a.PublicURL == "" || ValidPublicURL(a.PublicURL), "SipDeck address must look like https://sipdeck.example.com:8443 (a host name, not an IP address)")
-	v.check(a.GoogleClientID == "" || (reOAuthID.MatchString(a.GoogleClientID) && strings.HasSuffix(a.GoogleClientID, ".apps.googleusercontent.com")),
-		"Google client ID should end in .apps.googleusercontent.com")
-	v.check(a.GoogleClientSecret == "" || reAPIKey.MatchString(a.GoogleClientSecret), "Google client secret invalid")
-	v.check(a.GoogleClientID == "" || a.GoogleClientSecret != "", "Google sign-in needs the client secret too")
-	v.check(a.AppleServicesID == "" || regexp.MustCompile(`^[A-Za-z0-9.-]{3,128}$`).MatchString(a.AppleServicesID), "Apple Services ID invalid (e.g. com.example.sipdeck)")
-	v.check(a.AppleTeamID == "" || reAppleID.MatchString(a.AppleTeamID), "Apple Team ID is 10 letters/digits")
-	v.check(a.AppleKeyID == "" || reAppleID.MatchString(a.AppleKeyID), "Apple Key ID is 10 letters/digits")
-	v.check(a.ApplePrivateKey == "" || (len(a.ApplePrivateKey) < 4096 && strings.Contains(a.ApplePrivateKey, "-----BEGIN PRIVATE KEY-----")),
-		"Apple key must be the .p8 file contents (BEGIN PRIVATE KEY)")
-	v.check(a.AppleServicesID == "" || (a.AppleTeamID != "" && a.AppleKeyID != "" && a.ApplePrivateKey != ""),
-		"Apple sign-in needs the Services ID, Team ID, Key ID and private key")
 }

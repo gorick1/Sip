@@ -101,13 +101,12 @@ and upload your hold music.
 7. **Voice studio** → connect Piper (see above), then in **Wake-up calls** create characters and press **✦ Write** next to each line to type it and hear it — or record lines on the Media page. Add a menu and enable the service.
 8. Press **Apply changes** (top bar) whenever it is highlighted.
 
-## Accounts, Face ID and the iPhone app
+## Accounts and the iPhone app
 
-Accounts supports several people, passkeys (Face ID / Touch ID), Google and
-Apple sign-in, one-time invite links and a list of signed-in devices. SipDeck
-also installs on the iPhone home screen as a full-screen app with a phone
-layout. Passkeys and Google/Apple need an https host name with a trusted
-certificate (e.g. `tailscale cert`). See [docs/ACCOUNTS.md](docs/ACCOUNTS.md).
+Accounts supports several people with passwords, one-time invite links and a
+list of signed-in devices. SipDeck also installs on the iPhone Home Screen as a
+full-screen app with a phone layout, using its LAN address. You don't need a
+domain. See [docs/ACCOUNTS.md](docs/ACCOUNTS.md).
 
 ## Configuration (`/etc/sipdeck/sipdeck.env`)
 
