@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 
@@ -245,5 +246,49 @@ func WebhookAutomations(ctx context.Context, base, token string) ([]Imported, er
 			}
 		}
 	}
+	return out, nil
+}
+
+// Notify sends a message through a Home Assistant service: a notify
+// service (e.g. notify.mobile_app_iphone, a push to the companion app) or
+// persistent_notification.create (a card in Home Assistant itself).
+// tag lets a later message replace this one on the phone.
+func Notify(ctx context.Context, base, token, service, title, message, tag string) error {
+	domain, svc, ok := strings.Cut(service, ".")
+	if !ok || (domain != "notify" && service != "persistent_notification.create") {
+		return errors.New("bad notification service")
+	}
+	body := map[string]any{"title": title, "message": message}
+	if domain == "notify" && tag != "" {
+		body["data"] = map[string]any{"tag": tag, "group": "sipdeck"}
+	}
+	if domain == "persistent_notification" && tag != "" {
+		body["notification_id"] = tag
+	}
+	return call(ctx, base, token, http.MethodPost, "/api/services/"+domain+"/"+svc, body, nil)
+}
+
+// NotifyServices lists Home Assistant's notification services, for the
+// alert settings picker.
+func NotifyServices(ctx context.Context, base, token string) ([]string, error) {
+	var doms []struct {
+		Domain   string                     `json:"domain"`
+		Services map[string]json.RawMessage `json:"services"`
+	}
+	if err := call(ctx, base, token, http.MethodGet, "/api/services", nil, &doms); err != nil {
+		return nil, err
+	}
+	out := []string{"persistent_notification.create"}
+	for _, d := range doms {
+		if d.Domain != "notify" {
+			continue
+		}
+		for name := range d.Services {
+			if name != "persistent_notification" && name != "send_message" {
+				out = append(out, "notify."+name)
+			}
+		}
+	}
+	sort.Strings(out[1:])
 	return out, nil
 }

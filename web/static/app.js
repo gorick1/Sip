@@ -10,6 +10,7 @@ import { callsPage, liveCalls, callCols } from './calls.js';
 import { backupsPage } from './backups.js';
 import { mailCard } from './mail.js';
 import { securityPage } from './security.js';
+import { healthPage } from './health.js';
 import { activityPage } from './activity.js';
 
 const app = document.getElementById('app');
@@ -55,6 +56,7 @@ const NAV = [
   ['', 'Voicemail', 'voicemail', 'voicemail', 'cyan'],
   ['', 'Wake-up calls', 'wakeup', 'alarm', 'orange'],
   ['System', null],
+  ['', 'Health', 'health', 'pulse', 'green'],
   ['', 'Home Assistant', 'homeassistant', 'bolt', 'teal'],
   ['', 'Accounts', 'accounts', 'person', 'blue'],
   ['', 'Security', 'security', 'shield', 'red'],
@@ -416,7 +418,14 @@ PAGES.dashboard = async (c) => {
     ['Connect natural voices', 'Point SipDeck at Piper on your Home Assistant box', !!speech.piper_host, 'voice'],
     ['Apply your changes', 'Push everything to Asterisk', !s.dirty && s.asterisk, null],
   ];
-  if (!s.asterisk) c.append(h('div', { class: 'note warn mb' }, h('b', {}, 'Asterisk is offline. '), 'SipDeck cannot reach the Asterisk Manager Interface. Check that Asterisk is running and that the AMI secret matches.'));
+  const hp = s.health;
+  if (hp && (hp.problems || hp.warnings)) {
+    const n = hp.problems || hp.warnings;
+    const what = hp.problems ? (n === 1 ? '1 problem' : `${n} problems`) : (n === 1 ? '1 thing needs a look' : `${n} things need a look`);
+    c.append(h('a', { class: 'note health-note mb ' + (hp.problems ? 'bad' : 'warn'), href: '#/health' },
+      h('b', {}, what + ': '), hp.items.filter((x) => x.level === (hp.problems ? 'bad' : 'warn')).slice(0, 3).map((x) => x.title).join(' · '),
+      h('span', { class: 'go' }, icon('chevron'))));
+  } else if (!s.asterisk) c.append(h('div', { class: 'note warn mb' }, h('b', {}, 'Asterisk is offline. '), 'SipDeck cannot reach the Asterisk Manager Interface. Check that Asterisk is running and that the AMI secret matches.'));
   if (s.dirty) c.append(h('div', { class: 'note mb' }, h('b', {}, 'Changes waiting. '), 'Press “Apply changes” at the top to make them live.'));
   const done = steps.filter((x) => x[2]).length;
   if (done < steps.length) {
@@ -631,6 +640,7 @@ PAGES.doors = (c) => doorsPage(c, { header, route });
 PAGES.calls = (c) => callsPage(c, { header });
 PAGES.backups = (c) => backupsPage(c, { header, route });
 PAGES.security = (c) => securityPage(c, { header, route });
+PAGES.health = (c) => healthPage(c, { header, route });
 PAGES.activity = (c) => activityPage(c, { header, route });
 
 PAGES.phones = async (c) => {

@@ -93,10 +93,12 @@ var actions = map[string]string{
 	"POST /api/wakeupcalls/{id}/now":             "Started a wake-up call now",
 	"DELETE /api/voicemail/{ext}/{folder}/{msg}": "Deleted a voicemail",
 	"POST /api/speech/test":                      "Tested the voice servers",
+	"PUT /api/health/alerts":                     "Changed alert settings",
+	"POST /api/health/test":                      "Sent a test alert",
 }
 
 // quiet routes change nothing worth logging.
-var quietRoutes = map[string]bool{"POST /api/tts/preview": true}
+var quietRoutes = map[string]bool{"POST /api/tts/preview": true, "POST /api/health/check": true}
 
 // describe turns a route pattern into log text.
 func describe(pattern string) string {

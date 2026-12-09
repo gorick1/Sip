@@ -395,6 +395,25 @@ check(PASS not in txt, "no passwords in the activity log")
 st,_,body=req("GET","audit.csv")
 check(st==200, "activity CSV -> %d"%st)
 
+
+print("== 5k. health and alerts")
+st,j,_=req("GET","health")
+check(st==200 and isinstance(j.get("health",{}).get("checks"),list), "health snapshot -> %d"%st)
+txt=json.dumps(j)
+check("ha_token" not in txt and PASS not in txt, "health view has no tokens or passwords")
+a=j["alerts"]
+for k,v in [("notify","light.turn_on"),("notify","notify.x\nnotify.y"),("notify","notify.../x"),("notify","persistent_notification.dismiss"),
+            ("email","a@b.co\r\nBcc: x@y.co"),("email","<script>@x.co")]:
+    b=dict(a); b[k]=v
+    st,_,_=req("PUT","health/alerts",b)
+    check(st in (400,422), "alerts.%s=%r refused -> %d"%(k,v,st))
+st,_,_=req("PUT","health/alerts",dict(a),csrf_on=False)
+check(st==403, "alert settings need the CSRF token -> %d"%st)
+st,_,_=req("POST","health/test",{},headers={"Origin":"https://evil.example"})
+check(st==403, "test alert from a foreign origin refused -> %d"%st)
+st,j2,_=req("POST","health/check",{})
+check(st==200, "check now -> %d"%st)
+
 print("== 6. request limits")
 st,_,_=req("POST","extensions",b'{"number":"1","name":"'+b"A"*(3<<20)+b'"}',raw=True)
 check(st in (400,413), "3 MB JSON body refused -> %d"%st)
@@ -404,7 +423,7 @@ st,_,_=req("POST","tts/preview",{"text":"a"*5000,"voice":"piper:en_US-lessac-hig
 check(st==422, "TTS text over 1500 chars refused -> %d"%st)
 
 print("== 7. stored XSS cannot execute (UI never uses innerHTML)")
-js="\n".join(l for f in ("app.js","ui.js","voice.js","flow.js","accounts.js","phonesettings.js","intercom.js","people.js","doors.js","calls.js","backups.js","mail.js","security.js","activity.js") for l in open(os.path.join(REPO,"web/static",f)).read().split("\n") if not l.strip().startswith("//"))
+js="\n".join(l for f in ("app.js","ui.js","voice.js","flow.js","accounts.js","phonesettings.js","intercom.js","people.js","doors.js","calls.js","backups.js","mail.js","security.js","activity.js","health.js") for l in open(os.path.join(REPO,"web/static",f)).read().split("\n") if not l.strip().startswith("//"))
 check(not re.search(r"innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function", js), "no HTML-string sinks in the front-end")
 
 print("== 8. login brute force")

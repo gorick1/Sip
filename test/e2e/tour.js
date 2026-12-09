@@ -11,7 +11,7 @@ const DATA = path.dirname(process.env.SIPDECK_SETUP_TOKEN_FILE);
 const SHOTS = process.env.SIPDECK_SHOTS || '/tmp/tour';
 const ONLY = (process.env.TOUR_ONLY || '').split(',').filter(Boolean);
 fs.mkdirSync(SHOTS, { recursive: true });
-const ROUTES = ['dashboard', 'extensions', 'phones', 'keyprofiles', 'phonesettings', 'contacts', 'calls', 'flow', 'ringgroups', 'intercom', 'doors',
+const ROUTES = ['dashboard', 'health', 'extensions', 'phones', 'keyprofiles', 'phonesettings', 'contacts', 'calls', 'flow', 'ringgroups', 'intercom', 'doors',
   'followme', 'screening', 'trunks', 'routes', 'featurecodes', 'voice', 'media', 'voicemail', 'wakeup', 'homeassistant', 'accounts', 'security',
   'activity', 'backups', 'settings', 'more'];
 

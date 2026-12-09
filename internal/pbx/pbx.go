@@ -371,3 +371,10 @@ func (p *PBX) DBSet(ctx context.Context, family, ext string, on bool) error {
 	}
 	return nil
 }
+
+// ContactUp reports whether a PJSIP contact status means the phone is online.
+func ContactUp(status string) bool {
+	s := strings.ToLower(status)
+	return strings.Contains(s, "avail") && !strings.Contains(s, "unavail") || strings.Contains(s, "reachable") && !strings.Contains(s, "unreachable") ||
+		s == "created" || s == "unknown"
+}

@@ -40,6 +40,7 @@ type State struct {
 	Backup          BackupSettings   `json:"backup"`
 	Mail            MailSettings     `json:"mail"`
 	SIPGuard        SIPGuard         `json:"sip_guard"`
+	Alerts          AlertSettings    `json:"alerts"`
 	Dirty           bool             `json:"dirty"`
 	AppliedAt       *time.Time       `json:"applied_at,omitempty"`
 }
@@ -595,6 +596,18 @@ type MailSettings struct {
 	From        string `json:"from"`
 	Attach      bool   `json:"attach"`        // attach the recording
 	MaxAttachMB int    `json:"max_attach_mb"` // bigger recordings are not attached
+}
+
+// AlertSettings says where health alerts go when something stays broken
+// (and when it recovers).
+type AlertSettings struct {
+	Set           bool   `json:"set"`            // defaults applied
+	Enabled       bool   `json:"enabled"`        //
+	Warnings      bool   `json:"warnings"`       // also alert on warnings, not only problems
+	PhonesOffline bool   `json:"phones_offline"` // alert when an adopted desk phone goes offline
+	Webhook       bool   `json:"webhook"`        // post "health" events to the Home Assistant webhook
+	Notify        string `json:"notify"`         // Home Assistant service, e.g. notify.mobile_app_iphone
+	Email         string `json:"email"`          // e-mail alerts here (uses the mail server)
 }
 
 // SIPGuard blocks addresses that keep failing SIP sign-in (password

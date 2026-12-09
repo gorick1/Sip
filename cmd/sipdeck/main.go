@@ -18,6 +18,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -34,6 +35,7 @@ import (
 	"github.com/gorick1/Sip/internal/discovery"
 	"github.com/gorick1/Sip/internal/gen"
 	"github.com/gorick1/Sip/internal/ha"
+	"github.com/gorick1/Sip/internal/health"
 	"github.com/gorick1/Sip/internal/mail"
 	"github.com/gorick1/Sip/internal/media"
 	"github.com/gorick1/Sip/internal/mobile"
@@ -249,7 +251,75 @@ func run(log *slog.Logger) error {
 		}}
 	go vmMail.Run(ctx)
 
-	webSrv := &web.Server{Cfg: cfg, Store: st, PBX: p, Media: conv, Wakeup: wk, Log: log, Static: webui.FS(), SetupToken: setupToken, Transcriber: tr, Mailer: vmMail, SIPGuard: guard, Audit: &audit.Log{Dir: filepath.Join(cfg.DataDir, "audit")}, HA: haButtons, Pictures: pics, Mobile: appLinks, Door: doors, Calls: history,
+	// Health checks and alerts.
+	certPath := func() string {
+		if cfg.DisableTLS {
+			return ""
+		}
+		if cfg.TLSCert != "" {
+			return cfg.TLSCert
+		}
+		return filepath.Join(cfg.DataDir, "tls", "cert.pem")
+	}
+	dest := &health.Destinations{Store: st, Host: host, Notify: ha.Notify, HABase: ha.BaseURL,
+		Email: func(ctx context.Context, m store.MailSettings, to, subject, body string) error {
+			return (&mail.Sender{Settings: m, Hostname: host}).Send(ctx, mail.Message{To: []string{to}, Subject: subject, Text: body})
+		}}
+	speechAddr := func(which string) func() string {
+		return func() string {
+			var sp store.Speech
+			st.Read(func(s *store.State) { sp = s.Speech })
+			c := web.SpeechConfig(sp)
+			if which == "piper" {
+				return c.PiperAddr
+			}
+			return c.WhisperAddr
+		}
+	}
+	monitor := &health.Monitor{Log: log, File: filepath.Join(cfg.DataDir, "alerts.jsonl"), Notify: dest.Deliver, Policy: dest.Policy,
+		Probes: []health.Probe{
+			health.AsteriskProbe(st, amiClient.Connected),
+			health.TrunkProbe(st, amiClient.Connected, p.Registrations),
+			health.PhoneProbe(st, amiClient.Connected, func(ctx context.Context) (map[string]bool, error) {
+				cs, err := p.Contacts(ctx)
+				if err != nil {
+					return nil, err
+				}
+				out := map[string]bool{}
+				for _, c := range cs {
+					if pbx.ContactUp(c.Status) {
+						out[c.Endpoint] = true
+					}
+				}
+				return out, nil
+			}, dest.PhoneAlerts),
+			health.DiskProbe(map[string]string{"data": cfg.DataDir, "voicemail": cfg.VoicemailDir, "sounds": cfg.SoundsDir}),
+			health.BackupProbe(st, func() *health.BackupResult {
+				r := backups.Last()
+				if r == nil {
+					return nil
+				}
+				return &health.BackupResult{Time: r.Time, OK: r.OK, Error: r.Error}
+			}, time.Now),
+			health.CertProbe(certPath, time.Now),
+			health.MailProbe(st, func() health.MailStatus {
+				s := vmMail.Status()
+				return health.MailStatus{LastSent: s.LastSent, LastError: s.LastError, LastErrorAt: s.LastErrorAt}
+			}),
+			health.ServiceProbe([]health.Service{
+				{ID: "piper", Title: "Voice server (Piper)", Fix: "voice", Addr: speechAddr("piper"), Why: "New spoken prompts can't be made; existing recordings still play."},
+				{ID: "whisper", Title: "Transcription (Whisper)", Fix: "voice", Addr: speechAddr("whisper"), Why: "Voicemail and doorbell visits won't be transcribed."},
+				{ID: "homeassistant", Title: "Home Assistant", Fix: "homeassistant", Why: "Phone buttons, doorbell sensors and alerts through Home Assistant won't work.",
+					Addr: func() string {
+						var base string
+						st.Read(func(s *store.State) { base = ha.BaseURL(s.Settings) })
+						return hostPort(base)
+					}},
+			}, nil),
+		}}
+	go monitor.Run(ctx)
+
+	webSrv := &web.Server{Health: monitor, Version: version, Cfg: cfg, Store: st, PBX: p, Media: conv, Wakeup: wk, Log: log, Static: webui.FS(), SetupToken: setupToken, Transcriber: tr, Mailer: vmMail, SIPGuard: guard, Audit: &audit.Log{Dir: filepath.Join(cfg.DataDir, "audit")}, HA: haButtons, Pictures: pics, Mobile: appLinks, Door: doors, Calls: history,
 		Versions: &backup.Versions{Dir: filepath.Join(cfg.DataDir, "versions")}, Backups: backups,
 		OnRestore: func() { history.Load(); doors.Visits.Reload() }}
 	adminHTTP := &http.Server{
@@ -309,6 +379,21 @@ func run(log *slog.Logger) error {
 	provHTTP.Shutdown(shCtx)
 	log.Info("stopped")
 	return nil
+}
+
+// hostPort turns http://host:8123 into host:8123 (with the default port).
+func hostPort(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	if u.Port() != "" {
+		return u.Host
+	}
+	if u.Scheme == "https" {
+		return net.JoinHostPort(u.Hostname(), "443")
+	}
+	return net.JoinHostPort(u.Hostname(), "80")
 }
 
 // ensureCert returns the configured certificate or creates a self-signed one.

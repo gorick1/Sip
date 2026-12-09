@@ -263,6 +263,9 @@ func fillDefaults(st *State) {
 	if st.SIPGuard.MaxFailures == 0 {
 		st.SIPGuard = SIPGuard{Enabled: true, MaxFailures: 5, WindowMinutes: 10, BlockMinutes: 60, TrustLAN: true, Trusted: st.SIPGuard.Trusted}
 	}
+	if !st.Alerts.Set {
+		st.Alerts = AlertSettings{Set: true, Enabled: true, PhonesOffline: true, Webhook: true}
+	}
 	if st.SIPGuard.Trusted == nil {
 		st.SIPGuard.Trusted = []string{}
 	}

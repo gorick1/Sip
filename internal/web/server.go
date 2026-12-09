@@ -25,6 +25,7 @@ import (
 	"github.com/gorick1/Sip/internal/calls"
 	"github.com/gorick1/Sip/internal/config"
 	"github.com/gorick1/Sip/internal/ha"
+	"github.com/gorick1/Sip/internal/health"
 	"github.com/gorick1/Sip/internal/mail"
 	"github.com/gorick1/Sip/internal/media"
 	"github.com/gorick1/Sip/internal/mobile"
@@ -61,6 +62,8 @@ type Server struct {
 	Backups  *backup.Scheduler
 	// OnRestore reloads caches after files were restored from a backup.
 	OnRestore func()
+	Health    *health.Monitor
+	Version   string
 
 	prevOnce    sync.Once
 	prev        *previewStore

@@ -45,6 +45,7 @@ func (s *Server) routes() {
 	s.securityRoutes()
 	s.auditRoutes()
 	s.totpRoutes()
+	s.healthRoutes()
 	s.mux.HandleFunc("GET /api/phones/screens", a(func(w http.ResponseWriter, r *http.Request, _ *auth.Session) {
 		out := map[string]string{}
 		s.Store.Read(func(st *store.State) {
@@ -388,6 +389,9 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request, _ *auth.Se
 		if reg, err := s.PBX.Registrations(ctx); err == nil {
 			resp["registrations"] = reg
 		}
+	}
+	if h := s.healthSummary(ctx); h != nil {
+		resp["health"] = h
 	}
 	jsonOut(w, http.StatusOK, resp)
 }
