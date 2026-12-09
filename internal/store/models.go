@@ -533,6 +533,7 @@ type Doorbell struct {
 	Password      string     `json:"password,omitempty"`
 	StreamPath    string     `json:"stream_path"` // e.g. h264Preview_01_sub
 	Talk          bool       `json:"talk"`        // send the phone's audio to the doorbell speaker
+	Transcribe    bool       `json:"transcribe"`  // keep a transcript of each visit (needs Whisper)
 	Ring          Dest       `json:"ring"`        // extension, ring group or page group
 	RingSeconds   int        `json:"ring_seconds"`
 	VisitorEntity string     `json:"visitor_entity"` // Home Assistant sensor that turns on when pressed

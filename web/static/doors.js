@@ -1,5 +1,5 @@
 // Video doorbells bridged to the phones (Reolink PoE and other RTSP/ONVIF doorbells).
-import { h, clear, api, toast, attempt, modal, confirmBox, pill, table, icon, tile, busy, fmtTime, form } from './ui.js';
+import { h, clear, api, toast, attempt, modal, confirmBox, pill, table, icon, tile, busy, fmtTime, fmtSecs, form } from './ui.js';
 
 // attempt() shows the error toast and re-throws; buttons just stop there.
 const quiet = (pr) => pr.catch(() => null);
@@ -40,11 +40,13 @@ export async function doorsPage(c, { header, route }) {
       } }, 'Delete')] },
   ], doors, 'No doorbells yet. Add one: you need its IP address and the username and password you use in the Reolink app.'));
 
+  if (doors.length) visitLog(c, doors);
+
   async function edit(d) {
     const used = new Set([...exts.map((e) => e.number), ...groups.map((g) => g.number), ...pages.map((g) => g.number), ...doors.map((x) => x.number)]);
     let free = '199'; for (let n = 199; n > 150 && used.has(String(n)); n--) free = String(n - 1);
     const v = d ? { ...d, ring_to: `${d.ring.type}:${d.ring.target}` } : { name: 'Front Door', number: free, rtsp_port: 554, username: 'admin', password: '', stream_path: 'h264Preview_01_sub',
-      talk: true, ring_seconds: 30, unlock_key: '#', visitor_entity: '', unlock_entity: '', ring_to: targets[0]?.[0] || '' };
+      talk: true, transcribe: true, ring_seconds: 30, unlock_key: '#', visitor_entity: '', unlock_entity: '', ring_to: targets[0]?.[0] || '' };
     let entities = [];
     if (settings.ha_token) { try { entities = await api('GET', '/ha/entities'); } catch { /* free text still works */ } }
     const visitors = entities.filter((e) => /^binary_sensor\..*(visitor|doorbell|press|ring)/.test(e.id));
@@ -59,6 +61,7 @@ export async function doorsPage(c, { header, route }) {
       { key: 'ring_to', label: 'When pressed, ring', type: 'select', options: targets.length ? targets : [['', 'Add a phone first']] },
       { key: 'ring_seconds', label: 'Ring for (seconds)', type: 'number', min: 5, max: 120, half: true },
       { key: 'talk', label: 'Talk through the doorbell speaker', type: 'checkbox', half: true, hint: 'Off = listen only.' },
+      { key: 'transcribe', label: 'Write down what’s said', type: 'checkbox', half: true, hint: 'Uses the Whisper server on the Voices page. Text only — no audio is kept.' },
       { key: 'visitor_entity', label: 'Home Assistant doorbell sensor', type: 'custom', render: (val) => {
         const i = h('input', { type: 'text', value: val || '', list: 'dl-vis', placeholder: 'binary_sensor.front_door_visitor', 'aria-label': 'Home Assistant doorbell sensor' });
         return { el: h('div', { class: 'field' }, h('label', {}, 'Home Assistant doorbell sensor'), i,
@@ -126,4 +129,65 @@ export async function doorsPage(c, { header, route }) {
         } }, 'New address')));
     } catch { /* PBX address not set */ }
   }
+}
+
+// The visit log: every press, with a snapshot, who answered and what was
+// said. While a visit is live it refreshes every two seconds.
+function visitLog(c, doors) {
+  const list = h('div', { class: 'visits' });
+  const clearBtn = h('button', { class: 'btn small danger', onclick: async () => {
+    if (!await confirmBox('Delete every finished visit, with its pictures and transcripts?', 'Delete all')) return;
+    if (await quiet(attempt(() => api('DELETE', '/visits'), 'Visit log cleared'))) refresh();
+  } }, 'Delete all');
+  c.append(h('div', { class: 'section-head mt' }, h('h2', {}, 'Visits'), clearBtn), list);
+  const many = doors.length > 1;
+  let last = '', timer = 0;
+
+  async function refresh() {
+    clearTimeout(timer);
+    if (!list.isConnected && last) return;
+    let vs;
+    try { vs = await api('GET', '/visits?limit=50'); } catch { vs = null; }
+    if (vs) {
+      const key = JSON.stringify(vs);
+      if (key !== last) { last = key; draw(vs); }
+    }
+    const busyNow = vs && vs.some((v) => v.status === 'live' || v.status === 'ringing' || v.pending > 0);
+    timer = setTimeout(() => { if (list.isConnected) refresh(); }, busyNow ? 2000 : 15000);
+  }
+
+  function status(v) {
+    const secs = v.answered && v.ended ? (new Date(v.ended) - new Date(v.answered)) / 1000 : 0;
+    switch (v.status) {
+      case 'ringing': return [pill('Ringing', 'accent')];
+      case 'live': return [pill('Live', 'ok'), v.answered_by ? ` ${v.answered_by}` : ''];
+      case 'missed': return [pill('Missed', 'warn')];
+      default: return [pill(v.kind === 'call' ? 'You called the door' : `Answered${v.answered_by ? ' by ' + v.answered_by : ''}`), ' ', h('span', { class: 'muted' }, fmtSecs(secs))];
+    }
+  }
+
+  function draw(vs) {
+    clear(list);
+    clearBtn.disabled = !vs.length;
+    if (!vs.length) { list.append(h('p', { class: 'muted' }, 'No visits yet. Each press shows up here with a picture and, if you turn it on, what was said.')); return; }
+    for (const v of vs) {
+      const pic = v.snapshot ? h('img', { class: 'visitpic', alt: `${v.door_name} at ${fmtTime(v.time)}`, src: `/api/visits/${v.id}/snapshot`, loading: 'lazy' })
+        : h('div', { class: 'visitpic none' }, icon('doorbell'));
+      const lines = v.lines.length ? h('ol', { class: 'chat' }, v.lines.map((l) => h('li', { class: l.who === 'you' ? 'you' : 'visitor' },
+        h('span', { class: 'who' }, l.who === 'you' ? 'You' : 'Visitor', ' · ', fmtSecs(l.at)), h('span', { class: 'said' }, l.text)))) : null;
+      list.append(h('div', { class: 'card visit' + (v.status === 'live' || v.status === 'ringing' ? ' now' : '') }, pic,
+        h('div', { class: 'visitbody' },
+          h('div', { class: 'row between' },
+            h('div', {}, h('b', {}, many ? `${v.door_name} · ` : '', fmtTime(v.time)), ' ', ...status(v), v.unlocked ? [' ', pill('Door opened', 'ok')] : null),
+            h('button', { class: 'btn small ghost', 'aria-label': 'Delete this visit', title: 'Delete', onclick: async () => {
+              if (await quiet(attempt(() => api('DELETE', '/visits/' + v.id), 'Visit deleted').then(() => true))) refresh();
+            } }, icon('x'))),
+          h('div', { class: 'muted small' }, v.via),
+          lines,
+          v.pending > 0 ? h('p', { class: 'muted small' }, 'Writing down what was said…') : null,
+          !lines && !v.pending && v.transcribe && v.ended ? h('p', { class: 'muted small' }, 'Nothing was said.') : null,
+          v.note ? h('div', { class: 'note warn small' }, v.note) : null)));
+    }
+  }
+  refresh();
 }

@@ -56,7 +56,7 @@ func (b *Bridge) Watch(ctx context.Context) {
 		go func() {
 			done <- ha.WatchOn(wctx, c.base, c.token, ents, func(entity string) {
 				if id := c.byEntity[entity]; id != "" {
-					go b.Ring(ctx, id, "Home Assistant "+entity)
+					go b.Ring(ctx, id, "Doorbell button ("+entity+")")
 				}
 			})
 		}()

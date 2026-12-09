@@ -103,7 +103,35 @@ func run(log *slog.Logger) error {
 	haButtons := &ha.Buttons{Store: st, Log: log}
 	pics := &pictures.Store{Dir: filepath.Join(cfg.DataDir, "pictures")}
 	appLinks := mobile.NewTokens()
-	doors := &door.Bridge{Store: st, PBX: p, Log: log, FFmpeg: cfg.FFmpegPath}
+	doors := &door.Bridge{Store: st, PBX: p, Log: log, FFmpeg: cfg.FFmpegPath,
+		Visits: &door.Visits{Dir: filepath.Join(cfg.DataDir, "visits")},
+		Transcriber: func() door.TranscribeFunc {
+			var sp store.Speech
+			st.Read(func(s *store.State) { sp = s.Speech })
+			c := web.SpeechConfig(sp)
+			if c.WhisperAddr == "" {
+				return nil
+			}
+			w := &speech.Wyoming{Addr: c.WhisperAddr, Timeout: 40 * time.Second}
+			return func(ctx context.Context, pcm []byte, rate int) (string, error) {
+				return w.Transcribe(ctx, pcm, rate, c.Language)
+			}
+		},
+		OnVisit: func(v door.Visit) {
+			var url string
+			st.Read(func(s *store.State) { url = s.Settings.HAWebhookURL })
+			var said []string
+			for _, l := range v.Lines {
+				who := "Visitor"
+				if l.Who == "you" {
+					who = "You"
+				}
+				said = append(said, who+": "+l.Text)
+			}
+			voicemail.PostWebhook(url, map[string]any{"event": "doorbell", "doorbell": v.DoorName, "status": v.Status,
+				"answered_by": v.AnsweredBy, "unlocked": v.Unlocked, "transcript": strings.Join(said, "\n"),
+				"time": v.Time.Format(time.RFC3339)}, log)
+		}}
 	go func() {
 		ln, err := net.Listen("tcp", cfg.DoorAudioAddr)
 		if err != nil {
@@ -115,7 +143,7 @@ func run(log *slog.Logger) error {
 	}()
 	go doors.Watch(ctx)
 	amiClient.Subscribe(func(m ami.Message) {
-		if m["Event"] == "DTMFEnd" {
+		if m["Event"] == "DTMFEnd" || m["Event"] == "DialEnd" {
 			doors.OnAMI(m)
 		}
 	})

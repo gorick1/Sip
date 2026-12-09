@@ -12,11 +12,15 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"net"
+	"os"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/gorick1/Sip/internal/speech"
 )
 
 const tag = "www.onvif.org/ver20/backchannel"
@@ -50,9 +54,26 @@ func ulawDecode(u byte) int16 {
 	return int16(v)
 }
 
+// voice is what the microphone says (-say); nil = a 1 kHz tone.
+var voice []int16
+
 func main() {
 	addr := flag.String("l", "127.0.0.3:8554", "listen")
+	say := flag.String("say", "", "8 kHz mono WAV the microphone plays 1 s after PLAY (default: a 1 kHz tone)")
 	flag.Parse()
+	if *say != "" {
+		b, err := os.ReadFile(*say)
+		if err != nil {
+			log.Fatal(err)
+		}
+		pcm, rate, err := speech.PCMFromWAV(b)
+		if err != nil || rate != 8000 {
+			log.Fatalf("%s: need an 8 kHz mono WAV (%v)", *say, err)
+		}
+		for i := 0; i+1 < len(pcm); i += 2 {
+			voice = append(voice, int16(binary.LittleEndian.Uint16(pcm[i:])))
+		}
+	}
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
 		panic(err)
@@ -182,7 +203,14 @@ func serve(c net.Conn) {
 					binary.BigEndian.PutUint32(pkt[4:], ts)
 					binary.BigEndian.PutUint32(pkt[8:], 0x1234)
 					for j := 0; j < 160; j++ {
-						pkt[12+j] = ulawEncode(int16(10000 * math.Sin(2*math.Pi*1000*float64(int(ts)+j)/8000)))
+						v := int16(10000 * math.Sin(2*math.Pi*1000*float64(int(ts)+j)/8000))
+						if voice != nil {
+							v = 0
+							if k := int(ts) + j - 8000; k >= 0 && k < len(voice) {
+								v = voice[k]
+							}
+						}
+						pkt[12+j] = ulawEncode(v)
 					}
 					seq++
 					ts += 160

@@ -589,3 +589,25 @@ details > summary { cursor: pointer; color: var(--accent); }
 .doorcheck li.bad svg.ic { color: var(--red); }
 .doorpic { display: block; width: 100%; max-height: 50vh; object-fit: contain; border-radius: 12px; background: #000; margin: 8px 0; }
 code.wrap { white-space: normal; }
+
+/* Doorbell visit log */
+.section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.section-head h2 { margin: 0; font-size: 18px; }
+.row.between { justify-content: space-between; align-items: flex-start; flex-wrap: nowrap; }
+.small { font-size: 13px; }
+.btn.ghost { background: transparent; border-color: transparent; }
+.visits { display: flex; flex-direction: column; gap: 10px; }
+.visit { display: flex; gap: 14px; align-items: flex-start; }
+.visit.now { box-shadow: 0 0 0 2px var(--ok); }
+.visitpic { flex: 0 0 160px; width: 160px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 10px; background: #000; }
+.visitpic.none { display: flex; align-items: center; justify-content: center; background: var(--fill); color: var(--muted); }
+.visitbody { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.chat { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.chat li { max-width: 85%; padding: 6px 11px; border-radius: 12px; background: var(--fill); display: flex; flex-direction: column; }
+.chat li.you { align-self: flex-end; background: var(--accent-2); }
+.chat .who { font-size: 11px; color: var(--muted); }
+.chat .said { overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .visit { flex-direction: column; }
+  .visitpic { width: 100%; flex-basis: auto; }
+}

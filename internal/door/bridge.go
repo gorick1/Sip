@@ -35,6 +35,11 @@ type Bridge struct {
 	PBX    Originator
 	Log    *slog.Logger
 	FFmpeg string
+	Visits *Visits // visit log (nil = none)
+	// Transcriber returns the speech-to-text engine, or nil when none is
+	// configured.
+	Transcriber func() TranscribeFunc
+	OnVisit     func(Visit) // called when a visit is over (and transcribed)
 
 	mu       sync.Mutex
 	pending  map[string]pendingCall // AudioSocket uuid -> doorbell
@@ -42,10 +47,12 @@ type Bridge struct {
 	active   map[string]int         // doorbell id -> live calls
 	bufs     map[string]*pcmBuf     // doorbell id -> audio to the phone (for beeps)
 	unlocked map[string]time.Time   // doorbell id -> last unlock (de-duplicates key events)
+	visit    map[string]string      // doorbell id -> visit ringing or in a call
 }
 
 type pendingCall struct {
 	door    string
+	visit   string // "" for a call a phone made to the door
 	expires time.Time
 }
 
@@ -60,6 +67,7 @@ func (b *Bridge) init() {
 		b.active = map[string]int{}
 		b.bufs = map[string]*pcmBuf{}
 		b.unlocked = map[string]time.Time{}
+		b.visit = map[string]string{}
 	}
 }
 
@@ -85,7 +93,7 @@ func (b *Bridge) door(id string) (store.Doorbell, bool) {
 	return d, ok
 }
 
-func (b *Bridge) register(doorID string, ttl time.Duration) string {
+func (b *Bridge) register(doorID, visit string, ttl time.Duration) string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.init()
@@ -96,7 +104,7 @@ func (b *Bridge) register(doorID string, ttl time.Duration) string {
 		}
 	}
 	id := newUUID()
-	b.pending[id] = pendingCall{door: doorID, expires: now.Add(ttl)}
+	b.pending[id] = pendingCall{door: doorID, visit: visit, expires: now.Add(ttl)}
 	return id
 }
 
@@ -117,7 +125,11 @@ func (b *Bridge) Ring(ctx context.Context, doorID, why string) error {
 	b.lastRing[doorID] = time.Now()
 	b.mu.Unlock()
 
-	id := b.register(doorID, time.Duration(d.RingSeconds+30)*time.Second)
+	var visit string
+	if b.Visits != nil {
+		visit = b.Visits.add(Visit{Door: d.ID, DoorName: d.Name, Kind: "ring", Via: why, Time: time.Now().UTC(), RingSeconds: d.RingSeconds})
+	}
+	id := b.register(doorID, visit, time.Duration(d.RingSeconds+30)*time.Second)
 	err := b.PBX.OriginateDoor(ctx, d.ID, id, d.Name, d.Number, d.RingSeconds)
 	now := time.Now().UTC()
 	b.Store.Update(false, func(st *store.State) error {
@@ -133,9 +145,29 @@ func (b *Bridge) Ring(ctx context.Context, doorID, why string) error {
 		b.mu.Lock()
 		delete(b.lastRing, doorID)
 		b.mu.Unlock()
+		if visit != "" {
+			b.Visits.Delete(visit)
+		}
 		return err
 	}
 	b.Log.Info("doorbell pressed", "doorbell", d.Name, "via", why)
+	if visit != "" {
+		b.mu.Lock()
+		b.visit[doorID] = visit
+		b.mu.Unlock()
+		if b.FFmpeg != "" {
+			go func() {
+				sctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				defer cancel()
+				if jpg, err := Snapshot(sctx, d, b.FFmpeg); err == nil {
+					b.Visits.saveSnapshot(visit, jpg)
+				} else {
+					b.Log.Info("doorbell snapshot", "doorbell", d.Name, "err", err)
+				}
+			}()
+		}
+		time.AfterFunc(time.Duration(d.RingSeconds+15)*time.Second, func() { b.missed(doorID, visit) })
+	}
 	return nil
 }
 
@@ -152,7 +184,7 @@ func (b *Bridge) RingByKey(ctx context.Context, key string) bool {
 	if id == "" {
 		return false
 	}
-	if err := b.Ring(ctx, id, "webhook"); err != nil {
+	if err := b.Ring(ctx, id, "Webhook"); err != nil {
 		b.Log.Warn("doorbell webhook", "err", err)
 	}
 	return true
@@ -168,7 +200,7 @@ func (b *Bridge) HandleAGI(ctx context.Context, a *agi.Session) error {
 	if !ok {
 		return a.SetVariable("SIPDECK_DOORUUID", "")
 	}
-	return a.SetVariable("SIPDECK_DOORUUID", b.register(d.ID, 30*time.Second))
+	return a.SetVariable("SIPDECK_DOORUUID", b.register(d.ID, "", 30*time.Second))
 }
 
 // Serve accepts AudioSocket connections from Asterisk.
@@ -223,7 +255,11 @@ func (b *Bridge) handle(ctx context.Context, c net.Conn) {
 	}
 	c.SetReadDeadline(time.Time{})
 	b.Log.Info("doorbell call connected", "doorbell", d.Name)
-	if err := b.talk(ctx, c, d); err != nil {
+
+	visit, tx := b.answered(d, pc.visit)
+	err = b.talk(ctx, c, d, tx)
+	b.finish(d, visit, tx)
+	if err != nil {
 		b.Log.Warn("doorbell call", "doorbell", d.Name, "err", err)
 		b.Store.Update(false, func(st *store.State) error {
 			for i := range st.Doorbells {
@@ -318,7 +354,7 @@ func (s *session) close() {
 }
 
 // talk runs one call until either side hangs up.
-func (b *Bridge) talk(ctx context.Context, c net.Conn, d store.Doorbell) error {
+func (b *Bridge) talk(ctx context.Context, c net.Conn, d store.Doorbell, tx *transcript) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	buf := &pcmBuf{}
@@ -342,7 +378,11 @@ func (b *Bridge) talk(ctx context.Context, c net.Conn, d store.Doorbell) error {
 		b.mu.Unlock()
 	}()
 
-	s, err := open(ctx, d, b.FFmpeg, buf.push)
+	in := buf.push
+	if tx != nil {
+		in = func(x []int16) { buf.push(x); tx.visitor.push(x) }
+	}
+	s, err := open(ctx, d, b.FFmpeg, in)
 	if err != nil {
 		// Tell the person who picked up, then hang up.
 		for _, f := range tone(440, 1500, 0.25) {
@@ -424,10 +464,13 @@ func (b *Bridge) talk(ctx context.Context, c net.Conn, d store.Doorbell) error {
 			case kindHangup, kindError:
 				return nil
 			case kindAudio:
+				smp := pcmToSamples(p)
+				if tx != nil {
+					tx.you.push(smp)
+				}
 				if rtp == nil {
 					continue
 				}
-				smp := pcmToSamples(p)
 				n := len(smp)
 				if s.backX2 {
 					n *= 2
@@ -458,6 +501,10 @@ func (b *Bridge) talk(ctx context.Context, c net.Conn, d store.Doorbell) error {
 // to a doorbell (Asterisk 20's AudioSocket doesn't pass keys on). It needs
 // the "dtmf" class in the AMI user's read permissions.
 func (b *Bridge) OnAMI(m map[string]string) {
+	if m["Event"] == "DialEnd" {
+		b.dialEnd(m)
+		return
+	}
 	if m["Event"] != "DTMFEnd" || m["Direction"] != "Received" || strings.HasPrefix(m["Channel"], "Local/") || len(m["Digit"]) != 1 {
 		return
 	}
@@ -504,6 +551,10 @@ func (b *Bridge) unlock(ctx context.Context, d store.Doorbell, buf *pcmBuf) {
 		return
 	}
 	b.Log.Info("door opened from a phone", "doorbell", d.Name, "entity", d.UnlockEntity)
+	b.mu.Lock()
+	visit := b.visit[d.ID]
+	b.mu.Unlock()
+	b.Visits.update(visit, func(v *Visit) { v.Unlocked = true })
 	buf.overlay(append(tone(880, 150, 0.3), append(tone(0, 80, 0), tone(1320, 200, 0.3)...)...))
 }
 

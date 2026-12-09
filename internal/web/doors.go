@@ -104,7 +104,7 @@ func (s *Server) handleDoorRing(w http.ResponseWriter, r *http.Request, sess *au
 		jsonErr(w, http.StatusNotFound, "not found")
 		return
 	}
-	if err := s.Door.Ring(r.Context(), id, "test by "+sess.Username); err != nil {
+	if err := s.Door.Ring(r.Context(), id, "Ring now button ("+sess.Username+")"); err != nil {
 		jsonErr(w, http.StatusBadGateway, err.Error())
 		return
 	}

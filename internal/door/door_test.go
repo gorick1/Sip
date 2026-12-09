@@ -240,6 +240,7 @@ func TestCall(t *testing.T) {
 	if err := st.Update(false, func(s *store.State) error {
 		s.Extensions = append(s.Extensions, store.Extension{ID: "fedcba9876543210", Number: "101", Name: "Kitchen", Secret: "Secret101abcdefgh", Codecs: []string{"ulaw"}, MaxContacts: 1})
 		d.Ring = store.Dest{Type: "extension", Target: "fedcba9876543210"}
+		d.Transcribe = true
 		s.Doorbells = []store.Doorbell{d}
 		s.Settings.HAURL, s.Settings.HAToken = ha.URL, strings.Repeat("t", 30)
 		return nil
@@ -247,7 +248,28 @@ func TestCall(t *testing.T) {
 		t.Fatal(err)
 	}
 	orig := &nopOriginator{}
-	b := &Bridge{Store: st, PBX: orig, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	// The fake transcriber names the side by pitch: the doorbell's
+	// microphone plays 1 kHz, the phone 500 Hz (16 kHz after upsampling).
+	finished := make(chan Visit, 1)
+	b := &Bridge{Store: st, PBX: orig, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Visits: &Visits{Dir: t.TempDir()},
+		Transcriber: func() TranscribeFunc {
+			return func(_ context.Context, pcm []byte, rate int) (string, error) {
+				smp := pcmToSamples(pcm)
+				cross := 0
+				for i := 1; i < len(smp); i++ {
+					if (smp[i] >= 0) != (smp[i-1] >= 0) {
+						cross++
+					}
+				}
+				hz := float64(cross) / 2 / (float64(len(smp)) / float64(rate))
+				if hz > 750 {
+					return "Hi, I have a parcel for you.", nil
+				}
+				return "Leave it on the porch, thanks!", nil
+			}
+		},
+		OnVisit: func(v Visit) { finished <- v }}
 	ln, _ := net.Listen("tcp", "127.0.0.1:0")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -352,6 +374,28 @@ func TestCall(t *testing.T) {
 	b.mu.Unlock()
 	if active != 0 {
 		t.Fatalf("call still counted as active")
+	}
+
+	// The visit log has the call, the unlock and both sides' words.
+	var v Visit
+	select {
+	case v = <-finished:
+	case <-time.After(5 * time.Second):
+		t.Fatal("visit never finished")
+	}
+	if v.Kind != "ring" || v.Via != "test" || v.Answered == nil || v.Ended == nil || !v.Unlocked || v.Status != "answered" || v.Pending != 0 {
+		t.Fatalf("visit %+v", v)
+	}
+	var who []string
+	for _, l := range v.Lines {
+		who = append(who, l.Who+": "+l.Text)
+	}
+	said := strings.Join(who, " | ")
+	if !strings.Contains(said, "visitor: Hi, I have a parcel for you.") || !strings.Contains(said, "you: Leave it on the porch, thanks!") {
+		t.Fatalf("transcript %q", said)
+	}
+	if l := b.Visits.List("", 0); len(l) != 1 || l[0].ID != v.ID {
+		t.Fatalf("visit list %+v", l)
 	}
 }
 

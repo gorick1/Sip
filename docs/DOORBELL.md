@@ -61,6 +61,40 @@ address rings the phones. Only devices on the networks allowed to fetch phone
 configs (`SIPDECK_PROV_ALLOW`) can reach it. The key in the address is the
 password, so keep it private. **New address** replaces it.
 
+## Visits and transcripts
+
+Every press shows up under **Visits** on the Doorbells page: when it was, how
+it was rung, a snapshot from the doorbell's camera, who picked up and for how
+long, and whether the door was opened. A press nobody answers is marked
+**Missed**. A call a phone makes to the door (dial `199`) is listed too.
+
+Turn on **Write down what's said** on the doorbell (it's on for new ones) and
+each call gets a transcript, shown like a chat: *Visitor* on the left, *You*
+on the right, each line with the time into the call. SipDeck uses the Whisper
+server set up on the **Voices** page (Home Assistant's *Whisper* add-on, or any
+Wyoming speech-to-text server).
+
+- Lines appear while you're still talking: SipDeck cuts each side's audio at
+  pauses and sends each phrase to Whisper on its own, and the page refreshes
+  every two seconds during a call.
+- The doorbell's microphone often hears your voice from its own speaker.
+  When a *Visitor* line repeats what *You* said a moment before, SipDeck keeps
+  only yours.
+- Whisper's habit of "hearing" things in silence ("Thanks for watching!",
+  "[Music]") is filtered out.
+- **No audio is ever saved**, only the text and one snapshot. Visits are kept
+  for 30 days (at most 1000), in `visits/` in the data folder, readable only
+  by SipDeck. Delete one with its ×, or everything with **Delete all**.
+
+When a visit ends, SipDeck also posts it to your Home Assistant webhook (if one
+is set on the Home Assistant page) as `{"event": "doorbell", "doorbell",
+"status": "answered" | "missed", "answered_by", "unlocked", "transcript",
+"time"}`, so an automation can send you a notification with what was said.
+
+Transcripts are only as good as the Whisper model. The *tiny* model gets most
+words; *base* or *small* do noticeably better on a doorbell's microphone if your
+Home Assistant box can run them.
+
 ## If something doesn't work
 
 | Test says | Try |
@@ -68,6 +102,7 @@ password, so keep it private. **New address** replaces it.
 | Couldn't connect / refused the password | Check the IP address, the RTSP port (554) and the username and password. Make sure RTSP is on. |
 | The stream has no audio | Turn on *Record audio* for the doorbell. |
 | Didn't offer two-way audio over RTSP | Update the doorbell's firmware and turn on ONVIF. Without it you can still listen; uncheck *Talk through the doorbell speaker*. |
+| No transcript | Set up the Whisper server on the **Voices** page; the visit says so if it's missing. |
 | `#` does nothing | The Asterisk manager user needs `dtmf` in its `read=` line (installs from this version have it). Check the lock entity and the Home Assistant token. |
 
 Some Reolink firmware only allows a few RTSP sessions at once (for example
@@ -76,9 +111,8 @@ during a call or a test, and closes it as soon as the call ends.
 
 ## Limits
 
-- **Video on the phone screen** isn't sent yet. Phone screens and their
-  door-camera features differ a lot between Yealink models, so the picture
-  shows only in SipDeck's **Test** for now.
+- **Video on the phone screen** isn't sent yet. The picture shows in the
+  visit log and in **Test**.
 - Talk-back needs the doorbell to accept the ONVIF backchannel in G.711
   (PCMU/PCMA). Doorbells that only take talk-back over Reolink's proprietary
   app protocol are listen-only.

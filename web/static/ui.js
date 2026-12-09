@@ -175,7 +175,8 @@ export function modal(title, body, { onSave, saveLabel = 'Save', wide = false, i
     document.addEventListener('keydown', esc);
     window.addEventListener('hashchange', onHash);
     if (init) init({ save, close, error: (m) => { err.textContent = m; err.hidden = !m; } });
-    setTimeout(() => form.querySelector('.body input:not([type=checkbox]),.body select,.body textarea')?.focus(), 40);
+    // Focus the first field, unless the user has already moved into the sheet.
+    setTimeout(() => { if (!form.contains(document.activeElement)) form.querySelector('.body input:not([type=checkbox]),.body select,.body textarea')?.focus(); }, 40);
   });
 }
 

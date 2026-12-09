@@ -240,6 +240,20 @@ if isinstance(exts,list) and exts:
         check(st==401, "doorbell picture needs a session -> %d"%st)
         req("DELETE","doorbells/"+d["id"])
 
+print("== 5e. doorbell visit log")
+for m,pth in [("GET","visits"),("GET","visits/0123456789abcdef"),("GET","visits/0123456789abcdef/snapshot"),("DELETE","visits/0123456789abcdef"),("DELETE","visits")]:
+    st,_,_=req(m,pth,ck=False)
+    check(st==401, "visit log %s %s needs a session -> %d"%(m,pth,st))
+st,_,_=req("DELETE","visits",csrf_on=False)
+check(st==403, "clearing the visit log needs the CSRF token -> %d"%st)
+st,_,_=req("GET","visits?door=../../etc")
+check(st==400, "visit filter rejects a bad doorbell id -> %d"%st)
+st,v,_=req("GET","visits?limit=999999")
+check(st==200 and isinstance(v,list) and len(v)<=200, "visit list is capped -> %d"%st)
+for bad in ["..%2F..%2Fstate", "0123456789ABCDEF", "0123456789abcdef.json", "%2e%2e"]:
+    st,_,_=req("GET","visits/%s/snapshot"%bad)
+    check(st in (400,404), "visit snapshot id %r refused -> %d"%(bad,st))
+
 print("== 6. request limits")
 st,_,_=req("POST","extensions",b'{"number":"1","name":"'+b"A"*(3<<20)+b'"}',raw=True)
 check(st in (400,413), "3 MB JSON body refused -> %d"%st)

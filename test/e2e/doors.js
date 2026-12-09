@@ -9,6 +9,19 @@ const URL = process.env.SIPDECK_URL || 'https://127.0.0.1:8443';
 const PROV = process.env.SIPDECK_PROV || '';
 const TOKEN = fs.readFileSync(process.env.SIPDECK_SETUP_TOKEN_FILE, 'utf8').trim();
 const SHOTS = process.env.SIPDECK_SHOTS || ''; let fails = 0;
+
+// Seed the visit log before the server first reads it: one answered visit
+// with a transcript and a picture, one missed.
+const VISITS = require('path').join(require('path').dirname(process.env.SIPDECK_SETUP_TOKEN_FILE), 'visits');
+fs.mkdirSync(VISITS, { recursive: true, mode: 0o700 });
+const t0 = new Date(Date.now() - 3600e3);
+const iso = (s) => new Date(t0.getTime() + s * 1000).toISOString();
+fs.writeFileSync(`${VISITS}/aaaaaaaaaaaaaaa1.json`, JSON.stringify({ id: 'aaaaaaaaaaaaaaa1', door: '0123456789abcdef', door_name: 'Front Door', kind: 'ring', via: 'Webhook',
+  time: iso(0), ring_seconds: 30, answered: iso(4), answered_by: 'Kitchen (101)', ended: iso(46), unlocked: true, snapshot: true, transcribe: true, pending: 0,
+  lines: [{ at: 0.9, who: 'visitor', text: 'Hi, I have a parcel for Sam.' }, { at: 6.5, who: 'you', text: 'Leave it on the porch, thanks! <img src=x onerror=alert(1)>' }] }));
+fs.writeFileSync(`${VISITS}/aaaaaaaaaaaaaaa1.jpg`, Buffer.from('/9j/4AAQSkZJRgABAgAAAQABAAD//gAQTGF2YzYwLjMxLjEwMgD/2wBDAAgEBAQEBAUFBQUFBQYGBgYGBgYGBgYGBgYHBwcICAgHBwcGBgcHCAgICAkJCQgICAgJCQoKCgwMCwsODg4RERT/xABMAAEBAAAAAAAAAAAAAAAAAAAABgEBAQAAAAAAAAAAAAAAAAAABgcQAQAAAAAAAAAAAAAAAAAAAAARAQAAAAAAAAAAAAAAAAAAAAD/wAARCAAIABADASIAAhEAAxEA/9oADAMBAAIRAxEAPwCtAR06f//Z', 'base64'));
+fs.writeFileSync(`${VISITS}/aaaaaaaaaaaaaaa2.json`, JSON.stringify({ id: 'aaaaaaaaaaaaaaa2', door: '0123456789abcdef', door_name: 'Front Door', kind: 'ring', via: 'Doorbell button (binary_sensor.front_door_visitor)',
+  time: iso(-600), ring_seconds: 30, ended: iso(-560), unlocked: false, snapshot: false, transcribe: false, pending: 0, lines: [] }));
 const check = (ok, m) => { console.log((ok ? 'PASS ' : 'FAIL ') + m); if (!ok) fails++; };
 
 (async () => {
@@ -17,7 +30,7 @@ const check = (ok, m) => { console.log((ok ? 'PASS ' : 'FAIL ') + m); if (!ok) f
   const ctx = await b.newContext({ viewport: { width: 1280, height: 900 }, ignoreHTTPSErrors: true });
   const p = await ctx.newPage(); const errs = [];
   p.on('pageerror', (e) => errs.push(e.message));
-  p.on('console', (m) => { if (m.type() === 'error' && !/service ?worker|SSL|502|503|Bad Gateway|status of 422|not connected to Asterisk/i.test(m.text())) errs.push(m.text()); });
+  p.on('console', (m) => { if (m.type() === 'error' && !/service ?worker|SSL|502|503|Bad Gateway|status of 422|status of 404|not connected to Asterisk/i.test(m.text())) errs.push(m.text()); });
   await p.goto(URL + '/');
   await p.getByLabel('Setup token').fill(TOKEN);
   await p.getByLabel('Admin username').fill('garrett');
@@ -91,6 +104,28 @@ const check = (ok, m) => { console.log((ok ? 'PASS ' : 'FAIL ') + m); if (!ok) f
     await p.getByRole('row', { name: /Front Door/ }).getByText(/Asterisk|AMI|not connected/i).first().waitFor({ timeout: 5000 }).catch(() => {});
     check(await p.getByRole('row', { name: /Front Door/ }).locator('.note.warn').count() === 1, 'a press that could not ring shows the error on the row');
   }
+
+  // Visit log
+  await p.getByRole('heading', { name: 'Visits' }).waitFor();
+  const cards = p.locator('.visit');
+  await cards.first().waitFor();
+  check(await cards.count() === 2, 'visit log lists the seeded visits');
+  const first = cards.first();
+  check(await first.getByText('Answered by Kitchen (101)').isVisible() && await first.getByText('Door opened').isVisible() && await first.getByText('0:42').isVisible(), 'answered visit shows who, how long, door opened');
+  check(await first.locator('.chat li.visitor').getByText('Hi, I have a parcel for Sam.').isVisible() && await first.locator('.chat li.you .who').innerText() === 'You · 0:07', 'transcript shows both sides with times');
+  check(await first.getByText('<img src=x onerror=alert(1)>', { exact: false }).isVisible() && await p.locator('.chat img').count() === 0, 'transcript text is shown as text, not HTML');
+  await p.waitForFunction(() => document.querySelector('img.visitpic')?.complete);
+  check(await p.evaluate(() => document.querySelector('img.visitpic').naturalWidth) > 0, 'visit snapshot loads');
+  check(await cards.nth(1).getByText('Missed').isVisible(), 'unanswered visit shows Missed');
+  const st2 = (path) => p.evaluate((path) => fetch('/api' + path).then((r) => r.status), path);
+  check(await st2('/visits/aaaaaaaaaaaaaaa1/snapshot') === 200 && await st2('/visits/..%2Fsetup-token/snapshot') === 404, 'snapshot by id only');
+  await cards.nth(1).getByRole('button', { name: 'Delete this visit' }).click();
+  await p.waitForFunction(() => document.querySelectorAll('.visit').length === 1);
+  check(!fs.existsSync(`${VISITS}/aaaaaaaaaaaaaaa2.json`), 'deleting a visit removes its file');
+  await p.getByRole('button', { name: 'Delete all' }).click();
+  await p.getByRole('dialog').getByRole('button', { name: 'Delete all' }).click();
+  await p.getByText('No visits yet').waitFor();
+  check(!fs.existsSync(`${VISITS}/aaaaaaaaaaaaaaa1.jpg`), 'Delete all removes pictures too');
 
   // Ring now without Asterisk: a clear error, no crash.
   await p.getByRole('row', { name: /Front Door/ }).getByRole('button', { name: 'Ring now' }).click();
