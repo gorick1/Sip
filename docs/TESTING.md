@@ -1,0 +1,60 @@
+# Testing & security review
+
+SipDeck was tested end-to-end against Asterisk 20 with SIPp (simulated phones,
+carrier and AI agent), real RTP, Piper and Whisper over Wyoming.
+
+## What was verified
+
+| Area | Result |
+|---|---|
+| SIP REGISTER auth (good / bad password / unknown user) | 200 / 401 / 401 |
+| Extension → extension call with two-way RTP | pass |
+| Echo test (`*43`) | 200/200 RTP packets echoed |
+| Voicemail deposit, MWI NOTIFY to phone | pass |
+| Outbound via Telnyx-style trunk, E.164 caller ID, display name stripped | pass |
+| Extension without outbound permission dialling out | denied |
+| Inbound DID → ring group / extension | pass |
+| Unknown DID | 404, not answered |
+| Unregistered stranger calling 911 / external / extensions | 401 |
+| Toll fraud: calls arriving on a trunk dialling back out | blocked |
+| AI trunk `X-Agent-Id` header | delivered |
+| Wake-up call-out with character audio | pass |
+| Phone re-sync NOTIFY | pass |
+| Voicemail → Whisper transcript → HA webhook | pass |
+| TLS transport | loads; transport edits trigger a graceful Asterisk restart |
+| `test/security/sec.py` (46 checks: auth, CSRF, CSP, headers, lockout, IDOR, path traversal, upload validation, dialplan injection, TLS versions, file permissions) | 46/46 |
+| `govulncheck ./...` | no vulnerabilities |
+| fail2ban filter vs. attack logs | matches |
+
+## Fixes made during the review
+
+- **Trunks were never dialled** when the far end ignored SIP OPTIONS (common for
+  AI agents / HA). Trunk qualify is now off.
+- **Changing SIP ports/TLS did nothing** until a manual restart (Asterisk can't
+  reload transports). SipDeck now schedules `core restart when convenient`.
+- **Unknown DIDs were answered**; now rejected with 404.
+- **Internal extension names leaked to the carrier** as caller name; now blanked.
+- **Go stdlib CVEs** (38 reachable): toolchain pinned to a patched Go release.
+- **Admin UI reachable from anywhere** if port-forwarded: now limited to private
+  networks by default (`SIPDECK_ADMIN_ALLOW`).
+- **No brute-force protection on SIP**: installer now sets up fail2ban
+  (5 failures / 10 min → escalating bans up to a week).
+
+## Accepted risks / deployment rules
+
+- AMI (5038) and FastAGI (4573) listen on loopback only. Keep it that way.
+- Provisioning (8088) serves phone configs containing SIP passwords. It is
+  LAN-only + Basic auth; never port-forward it.
+- Only forward SIP/RTP to the Internet if you need remote phones; prefer a VPN
+  (WireGuard/Tailscale — `100.64.0.0/10` is allowed by default).
+- Admins can point speech hosts and webhooks at any address (by design).
+
+## Re-running the tests on your own box
+
+```sh
+# Security suite (use a TEST install: it creates/deletes items and trips the lockout)
+SIPDECK_PASS='your admin password' python3 test/security/sec.py
+
+# SIP scenarios (sipp): see comments at the top of each file in test/sip/
+sipp -sf test/sip/reg.xml -s 100 -au 100 -ap SECRET 127.0.0.1 -m 1
+```

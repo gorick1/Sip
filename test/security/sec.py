@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+"""SipDeck security test suite. Run against a TEST install (it creates and
+deletes items, and deliberately triggers the login lockout at the end).
+
+  SIPDECK_HOST=127.0.0.1 SIPDECK_PORT=8443 SIPDECK_USER=admin SIPDECK_PASS='...' \
+  SIPDECK_CA=/var/lib/sipdeck/tls/cert.pem python3 test/security/sec.py
+"""
+import json, ssl, http.client, sys, re, time, uuid, os
+HOST=os.environ.get("SIPDECK_HOST","127.0.0.1"); PORT=int(os.environ.get("SIPDECK_PORT","8443"))
+USER=os.environ.get("SIPDECK_USER","admin"); PASS=os.environ["SIPDECK_PASS"]
+REPO=os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ASTDIR=os.environ.get("SIPDECK_ASTERISK_DIR","/etc/asterisk")
+ctx = ssl.create_default_context(cafile=os.environ.get("SIPDECK_CA","/var/lib/sipdeck/tls/cert.pem"))
+ctx.check_hostname = False
+cookie=None; csrf=None
+def req(method, path, body=None, headers=None, raw=False, ctype="application/json", origin=True, csrf_on=True, ck=True):
+    global cookie
+    c = http.client.HTTPSConnection(HOST, PORT, context=ctx, timeout=30)
+    h = dict(headers or {})
+    if cookie and ck: h["Cookie"] = cookie
+    if csrf and csrf_on and method != "GET": h.setdefault("X-CSRF-Token", csrf)
+    if origin and method != "GET": h.setdefault("Origin", "https://%s:%d" % (HOST, PORT))
+    data=None
+    if body is not None:
+        data = body if raw else json.dumps(body).encode(); h["Content-Type"]=ctype
+    c.request(method, path if path.startswith("/") else "/api/"+path, data, h)
+    r=c.getresponse(); out=r.read()
+    try: j=json.loads(out)
+    except Exception: j=out
+    return r.status, j, r
+fails=0
+def check(cond,msg):
+    global fails
+    print(("PASS " if cond else "FAIL ")+msg)
+    if not cond: fails+=1
+
+src="".join(open(os.path.join(REPO,"internal/web",f)).read() for f in os.listdir(os.path.join(REPO,"internal/web")) if f.endswith(".go") and not f.endswith("_test.go"))
+routes=[m.split(" ",1) for m in sorted(set(re.findall(r'HandleFunc\("([A-Z]+ /api/[^"]+)"',src)))]
+for n in re.findall(r'crud\[store\.\w+\]\(s, "([a-z]+)"',src):
+    routes += [["GET","/api/"+n],["POST","/api/"+n],["PUT","/api/"+n+"/{id}"],["DELETE","/api/"+n+"/{id}"]]
+public={"/api/session","/api/login","/api/setup"}
+def fill(p): return re.sub(r"\{[a-z]+\}", lambda m: {"{ext}":"100","{folder}":"INBOX"}.get(m.group(0),"0123456789abcdef"), p)
+
+print("== 1. every API route requires a session")
+bad=[]
+for m,p in routes:
+    if p in public: continue
+    st,_,_=req(m,fill(p),{} if m in("POST","PUT") else None)
+    if st!=401: bad.append((m,p,st))
+check(not bad, "%d routes return 401 without a session %s"%(len([r for r in routes if r[1] not in public]), bad))
+
+st,j,r=req("POST","login",{"username":USER,"password":PASS})
+cookie=r.getheader("Set-Cookie").split(";")[0]; csrf=j["csrf"]; sc=r.getheader("Set-Cookie")
+check(all(x in sc for x in ["__Host-","HttpOnly","Secure","SameSite=Strict","Path=/"]) and "Domain" not in sc, "session cookie flags: "+sc.split(";",1)[1].strip())
+
+print("== 2. every state-changing route needs the CSRF token and same origin")
+bad=[]; bad2=[]
+for m,p in routes:
+    if m=="GET" or p in public: continue
+    st,_,_=req(m,fill(p),{},csrf_on=False)
+    if st!=403: bad.append((m,p,st))
+    st,_,_=req(m,fill(p),{},headers={"Origin":"https://evil.example"})
+    if st!=403: bad2.append((m,p,st))
+check(not bad, "no CSRF token -> 403 on all %d mutating routes %s"%(len([r for r in routes if r[0]!="GET" and r[1] not in public]),bad))
+check(not bad2, "foreign Origin -> 403 on all mutating routes %s"%bad2)
+st,_,_=req("POST","login",{"username":USER,"password":"x"},headers={"Origin":"https://evil.example"})
+check(st==403, "login from a foreign origin refused (login CSRF)")
+
+print("== 3. path traversal / bad ids")
+for p in ["media/..%2f..%2f..%2fetc%2fpasswd/audio","media/../../etc/passwd/audio","voicemail/100/INBOX/..%2f..%2f..%2fetc%2fpasswd",
+          "voicemail/100/..%2fINBOX/msg0000","voicemail/..%2f..%2f/INBOX/msg0000","voicemail/100/INBOX/msg0000.wav%00.txt",
+          "tts/preview/..%2f..%2fstate","tts/preview/0123456789abcdef","/..%2f..%2fetc%2fpasswd","/%2e%2e/%2e%2e/etc/passwd",
+          "/app.js/..%2f..%2fstate.json","media/0123456789abcdeg/audio"]:
+    st,j,_=req("GET",p)
+    leaked = isinstance(j,bytes) and (b"root:" in j or b"password_hash" in j or b"argon2" in j)
+    check(st in (400,403,404,301,307) and not leaked, "GET %s -> %d"%(p,st))
+st,j,_=req("DELETE","voicemail/100/INBOX/..%2f..%2f..%2fetc")
+check(st in (400,404), "DELETE traversal on voicemail -> %d"%st)
+
+print("== 4. config / dialplan injection via every text field")
+payloads=["x\n[evil]\ntype=endpoint","x\rcontext=evil","a;b","${SHELL(id)}","$[1+1]","x y","x)\nexten => _X.,1,System(id)","\x00null","x,Dial(PJSIP/1@evil)","<script>alert(1)</script>"]
+targets=[("extensions",{"number":"150","name":None}),("ringgroups",{"number":"650","name":None,"members":[]}),
+         ("featurecodes",{"code":"*77","name":None,"enabled":True,"dest":{"type":"hangup"}}),
+         ("characters",{"name":None}),("menus",{"name":None,"options":[]}),("keyprofiles",{"name":None,"keys":[]}),
+         ("trunks",{"name":"T","kind":"generic","host":None,"enabled":True}),("trunks",{"name":"T","kind":"generic","host":"10.1.1.1","username":None,"secret":"abc","enabled":True}),
+         ("trunks",{"name":"T","kind":"generic","host":"10.1.1.1","caller_id_num":None,"enabled":True}),
+         ("outbound",{"name":"R","patterns":[None],"trunks":[]}),("inbound",{"name":"I","did":None,"dest":{"type":"hangup"}})]
+accepted=[]
+for path,tmpl in targets:
+    for pl in payloads:
+        body={k:(pl if v is None else v) for k,v in tmpl.items()}
+        if "patterns" in body: body["patterns"]=[pl]
+        st,j,_=req("POST",path,body)
+        if st in (200,201):
+            accepted.append((path,repr(pl)))
+            req("DELETE","%s/%s"%(path,j["id"]))
+xss_only=[a for a in accepted if "<script>" not in a[1]]
+check(not xss_only, "injection payloads rejected in every field (accepted: %s)"%accepted)
+for setting,val in [("external_address","1.2.3.4\nfoo=bar"),("pbx_host","a b"),("language","en\n[x]"),("vm_from_email","a@b.c\nX: y"),
+                    ("ha_webhook_url","file:///etc/passwd"),("ha_webhook_url","javascript:alert(1)"),("ha_webhook_url","http://user:pw@host/\nx"),("local_nets",["1.2.3.4/8\n"])]:
+    s0=req("GET","settings")[1]; s1=dict(s0); s1[setting]=val
+    st,_,_=req("PUT","settings",s1)
+    check(st==422, "settings.%s=%r rejected (%d)"%(setting,val,st))
+for k,v in [("piper_host","127.0.0.1;rm -rf /"),("piper_host","a\nb"),("default_voice","piper:../../x"),("openai_key","sk-abc\r\nX-Evil: 1"),("whisper_port",70000)]:
+    s0=req("GET","speech")[1]; s1=dict(s0); s1[k]=v
+    st,_,_=req("PUT","speech",s1); check(st==422,"speech.%s=%r rejected (%d)"%(k,v,st))
+conf="".join(open(os.path.join(ASTDIR,f)).read() for f in ("sipdeck_pjsip.conf","sipdeck_extensions.conf") if os.access(os.path.join(ASTDIR,f),os.R_OK))
+check("[evil]" not in conf and "System(" not in conf and "SHELL" not in conf, "no payload reached Asterisk config files")
+
+print("== 5. uploads that try to trick ffmpeg")
+def upload(name, data, ct="audio/mpeg"):
+    b=uuid.uuid4().hex
+    body=b"--"+b.encode()+b'\r\nContent-Disposition: form-data; name="file"; filename="'+name.encode()+b'"\r\nContent-Type: '+ct.encode()+b"\r\n\r\n"+data+b"\r\n--"+b.encode()+b"--\r\n"
+    return req("POST","media?category=moh",body,raw=True,ctype="multipart/form-data; boundary="+b)
+hls=b"#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:10.0,\nfile:///etc/passwd\n#EXT-X-ENDLIST\n"
+for name,data in [("song.mp3",hls),("song.m3u8",hls),("x.wav",b"ffconcat version 1.0\nfile /etc/passwd\n"),("../../evil.mp3",b"ID3"+b"\x00"*200),
+                  ("big.mp3",b"\xff\xfb"+b"\x00"*(51<<20))]:
+    st,j,_=upload(name,data)
+    check(st in (400,413,422), "upload %s (%d bytes) refused -> %d %s"%(name,len(data),st,(j.get("error") if isinstance(j,dict) else "")[:60]))
+st,j,_=upload("../../../tmp/pwn.mp3",open(os.path.join(REPO,"test/security/tone.mp3"),"rb").read())
+ok = st==201 and "/" not in j[0]["name"] and not os.path.exists("/tmp/pwn.mp3")
+check(ok, "filename with ../ is stored under a random id, not a path (%d)"%st)
+if st==201: req("DELETE","media/"+j[0]["id"])
+
+print("== 6. request limits")
+st,_,_=req("POST","extensions",b'{"number":"1","name":"'+b"A"*(3<<20)+b'"}',raw=True)
+check(st in (400,413), "3 MB JSON body refused -> %d"%st)
+st,_,_=req("POST","extensions",b'{"number":"151","name":"x","isAdmin":true}',raw=True)
+check(st==400, "unknown JSON fields refused -> %d"%st)
+st,_,_=req("POST","tts/preview",{"text":"a"*5000,"voice":"piper:en_US-lessac-high"})
+check(st==422, "TTS text over 1500 chars refused -> %d"%st)
+
+print("== 7. stored XSS cannot execute (UI never uses innerHTML)")
+js="\n".join(l for f in ("app.js","ui.js","voice.js") for l in open(os.path.join(REPO,"web/static",f)).read().split("\n") if not l.strip().startswith("//"))
+check(not re.search(r"innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function", js), "no HTML-string sinks in the front-end")
+
+print("== 8. login brute force")
+cookie_saved=cookie; cookie=None
+codes=[]
+for i in range(12):
+    st,j,_=req("POST","login",{"username":USER,"password":"wrong-%d"%i}); codes.append(st)
+check(429 in codes, "lockout kicks in after repeated failures: %s"%codes)
+st,j,_=req("POST","login",{"username":USER,"password":PASS})
+check(st==429, "even the right password is refused while locked out -> %d"%st)
+cookie=cookie_saved
+st,_,_=req("GET","extensions"); check(st==200, "existing session unaffected")
+print("FAILS:",fails); sys.exit(1 if fails else 0)

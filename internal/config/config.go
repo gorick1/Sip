@@ -30,8 +30,9 @@ type Config struct {
 	FFmpegPath     string
 	MaxUploadBytes int64
 	TimeZone       *time.Location
-	PBXHost        string // address phones should register to
-	TrustedProxy   bool   // honour X-Forwarded-For from 127.0.0.1 only
+	PBXHost        string         // address phones should register to
+	TrustedProxy   bool           // honour X-Forwarded-For from 127.0.0.1 only
+	AdminAllow     []netip.Prefix // client networks allowed to reach the admin UI
 }
 
 func env(key, def string) string {
@@ -66,6 +67,24 @@ func Load() (*Config, error) {
 			return nil, fmt.Errorf("read AMI secret file: %w", err)
 		}
 		c.AMISecret = strings.TrimSpace(string(b))
+	}
+	// Admin UI is LAN/VPN-only unless told otherwise. 100.64.0.0/10 covers
+	// Tailscale; fd00::/8 and fe80::/10 are local IPv6.
+	allow := env("SIPDECK_ADMIN_ALLOW", "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,fd00::/8,fe80::/10")
+	for _, part := range strings.Split(allow, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if part == "any" {
+			c.AdminAllow = append(c.AdminAllow, netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("::/0"))
+			continue
+		}
+		pfx, err := netip.ParsePrefix(part)
+		if err != nil {
+			return nil, fmt.Errorf("SIPDECK_ADMIN_ALLOW: bad network %q", part)
+		}
+		c.AdminAllow = append(c.AdminAllow, pfx.Masked())
 	}
 	mb, err := strconv.Atoi(env("SIPDECK_MAX_UPLOAD_MB", "50"))
 	if err != nil || mb < 1 || mb > 500 {

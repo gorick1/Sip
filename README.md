@@ -95,6 +95,7 @@ and upload your hold music.
 | `SIPDECK_TLS_CERT` / `SIPDECK_TLS_KEY` | self-signed | Certificate files. |
 | `SIPDECK_DISABLE_TLS` | — | `1` only behind a TLS proxy; requires a loopback `SIPDECK_LISTEN`. |
 | `SIPDECK_TRUSTED_PROXY` | — | `1` to read the client IP from `X-Forwarded-For` (loopback proxy only). |
+| `SIPDECK_ADMIN_ALLOW` | LAN + Tailscale | Comma-separated networks allowed to open the admin UI (default: loopback, 10/8, 172.16/12, 192.168/16, 100.64/10, fd00::/8, fe80::/10). `any` disables the check — don't. |
 | `SIPDECK_PROV_LISTEN` | `:8088` | Phone provisioning server (HTTP). |
 | `SIPDECK_PROV_ALLOW` | private ranges | CIDRs allowed to fetch configs. |
 | `SIPDECK_PBX_HOST` | — | Address phones register to (can be changed in Settings). |

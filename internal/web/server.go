@@ -84,6 +84,11 @@ func (s *Server) secure(next http.Handler) http.Handler {
 		"base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",
 	}, "; ")
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.adminAllowed(r) {
+			s.Log.Warn("admin UI request from outside allowed networks", "ip", s.clientIP(r))
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
 		h := w.Header()
 		h.Set("Content-Security-Policy", csp)
 		h.Set("X-Content-Type-Options", "nosniff")
@@ -144,6 +149,24 @@ func (s *Server) sameOrigin(r *http.Request) bool {
 		return o == "https://"+r.Host || (s.Cfg.DisableTLS && o == "http://"+r.Host)
 	}
 	return true
+}
+
+// adminAllowed checks the client against SIPDECK_ADMIN_ALLOW (LAN/VPN by default).
+func (s *Server) adminAllowed(r *http.Request) bool {
+	if len(s.Cfg.AdminAllow) == 0 {
+		return true // tests / embedded use without config
+	}
+	ip, err := netip.ParseAddr(s.clientIP(r))
+	if err != nil {
+		return false
+	}
+	ip = ip.Unmap()
+	for _, p := range s.Cfg.AdminAllow {
+		if p.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) clientIP(r *http.Request) string {

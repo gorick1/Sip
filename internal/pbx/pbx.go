@@ -32,6 +32,46 @@ type ApplyResult struct {
 	Changed  []string `json:"changed"`
 	Reloaded []string `json:"reloaded"`
 	Warning  string   `json:"warning,omitempty"`
+	// Restarting is set when SIP transports changed: Asterisk cannot reload
+	// those, so a graceful restart ("when convenient") was requested.
+	Restarting bool `json:"restarting,omitempty"`
+}
+
+// transportBlocks returns each [name] section whose body has
+// type=transport, keyed by name, from a pjsip config.
+func transportBlocks(conf string) map[string]string {
+	out := map[string]string{}
+	var name string
+	var body strings.Builder
+	flush := func() {
+		if name != "" && strings.Contains(body.String(), "\ntype=transport\n") {
+			out[name] = body.String()
+		}
+	}
+	for _, line := range strings.Split(conf, "\n") {
+		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
+			flush()
+			name = line
+			body.Reset()
+			body.WriteString("\n")
+			continue
+		}
+		body.WriteString(line + "\n")
+	}
+	flush()
+	return out
+}
+
+// transportsChanged reports whether an existing transport was modified or
+// removed (adding a new one is picked up by a reload).
+func transportsChanged(oldConf, newConf string) bool {
+	o, n := transportBlocks(oldConf), transportBlocks(newConf)
+	for k, v := range o {
+		if n[k] != v {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *PBX) Apply(ctx context.Context) (*ApplyResult, error) {
@@ -46,11 +86,16 @@ func (p *PBX) Apply(ctx context.Context) (*ApplyResult, error) {
 		return nil, fmt.Errorf("hold music folders: %w", err)
 	}
 	res := &ApplyResult{}
+	needRestart := false
 	for _, f := range gen.Owned {
 		content := []byte(files[f.Name])
 		path := filepath.Join(p.AsteriskDir, f.Name)
-		if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, content) {
+		old, err := os.ReadFile(path)
+		if err == nil && bytes.Equal(old, content) {
 			continue
+		}
+		if err == nil && strings.HasSuffix(f.Name, "pjsip.conf") && transportsChanged(string(old), string(content)) {
+			needRestart = true
 		}
 		if err := store.WriteFileAtomic(path, content, 0o640); err != nil {
 			return nil, fmt.Errorf("write %s: %w", f.Name, err)
@@ -67,6 +112,21 @@ func (p *PBX) Apply(ctx context.Context) (*ApplyResult, error) {
 						res.Reloaded = append(res.Reloaded, f.Reload)
 					}
 				}
+			}
+		}
+		if needRestart {
+			// Waits for active calls to end, then restarts.
+			// With no calls up Asterisk restarts at once and drops the AMI
+			// connection before replying, so a lost connection means success.
+			_, err := p.AMI.Command(ctx, "core restart when convenient")
+			for i := 0; err != nil && i < 30 && p.AMI.Connected(); i++ {
+				time.Sleep(100 * time.Millisecond) // let the client notice the drop
+			}
+			if err != nil && p.AMI.Connected() {
+				res.Warning = "SIP network settings changed but Asterisk could not be restarted: " + err.Error() + ". Restart Asterisk to apply them."
+			} else {
+				res.Restarting = true
+				res.Warning = "SIP network settings changed: Asterisk will restart as soon as no calls are active (phones re-register within a minute)."
 			}
 		}
 	} else if len(res.Changed) > 0 {

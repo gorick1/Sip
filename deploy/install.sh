@@ -12,10 +12,10 @@ HERE="$(cd "$(dirname "$0")/.." && pwd)"
 
 echo "==> Installing packages"
 apt-get update -q
-DEBIAN_FRONTEND=noninteractive apt-get install -y -q asterisk asterisk-core-sounds-en asterisk-moh-opsound-wav ffmpeg ca-certificates
+DEBIAN_FRONTEND=noninteractive apt-get install -y -q asterisk asterisk-core-sounds-en asterisk-moh-opsound-wav ffmpeg ca-certificates fail2ban
 
 if ! command -v go >/dev/null; then
-  echo "Go 1.24+ is needed to build SipDeck (https://go.dev/dl/), or copy a prebuilt binary to /usr/local/bin/sipdeck"; exit 1
+  echo "Go 1.24+ is needed (it fetches the pinned, patched toolchain automatically) to build SipDeck (https://go.dev/dl/), or copy a prebuilt binary to /usr/local/bin/sipdeck"; exit 1
 fi
 
 echo "==> Building SipDeck"
@@ -28,7 +28,7 @@ cp -a /etc/asterisk "$BACKUP"
 echo "    saved to $BACKUP"
 
 echo "==> Writing base Asterisk configuration"
-for f in pjsip.conf extensions.conf voicemail.conf musiconhold.conf manager.conf modules.conf; do
+for f in pjsip.conf extensions.conf voicemail.conf musiconhold.conf manager.conf modules.conf logger.conf; do
   install -o asterisk -g asterisk -m 0640 "$HERE/deploy/asterisk/$f" "/etc/asterisk/$f"
 done
 for f in sipdeck_pjsip.conf sipdeck_extensions.conf sipdeck_voicemail.conf sipdeck_musiconhold.conf; do
@@ -67,6 +67,11 @@ systemctl daemon-reload
 systemctl enable --now asterisk
 systemctl restart asterisk
 systemctl enable --now sipdeck
+
+echo "==> Blocking SIP password guessing (fail2ban)"
+install -m 0644 "$HERE/deploy/fail2ban/sipdeck.conf" /etc/fail2ban/jail.d/sipdeck.conf
+systemctl enable fail2ban >/dev/null 2>&1 || true
+systemctl restart fail2ban || echo "    fail2ban did not start; check: journalctl -u fail2ban"
 sleep 2
 
 echo

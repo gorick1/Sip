@@ -218,7 +218,10 @@ func (r *renderer) pjsip() string {
 		if hasAuth {
 			fmt.Fprintf(&b, "[%s-auth]\ntype=auth\nauth_type=userpass\nusername=%s\npassword=%s\n\n", name, v(t.Username), v(t.Secret))
 		}
-		fmt.Fprintf(&b, "[%s]\ntype=aor\ncontact=%s\nqualify_frequency=60\n\n", name, uri)
+		// No qualify on trunks: many AI agents / HA don't answer OPTIONS, and a
+		// failed qualify would make Asterisk refuse to dial the trunk at all.
+		// Failover still works from the real call result.
+		fmt.Fprintf(&b, "[%s]\ntype=aor\ncontact=%s\nqualify_frequency=0\n\n", name, uri)
 		fmt.Fprintf(&b, "[%s]\ntype=endpoint\ncontext=sipdeck-from-trunk\ndisallow=all\nallow=%s\naors=%s\n", name, v(strings.Join(t.Codecs, ",")), name)
 		if hasAuth {
 			fmt.Fprintf(&b, "outbound_auth=%s-auth\n", name)
@@ -377,6 +380,10 @@ exten => s,1,NoOp(SipDeck dial ${ARG1})
 		}
 		name := TrunkName(t.ID)
 		fmt.Fprintf(&b, "[sipdeck-trunk-%s]\n; %s\nexten => s,1,Set(NUM=${FILTER(0-9+*#,${ARG1})})\n", strict(t.ID), v(t.Name))
+		if t.Kind == "telnyx" || t.Kind == "generic" {
+			// Don't tell the outside world internal names like "Kitchen Phone".
+			b.WriteString(" same => n,Set(CALLERID(name)=)\n")
+		}
 		if t.E164 {
 			b.WriteString(` same => n,ExecIf($[${LEN(${NUM})} = 10 & "${NUM:0:1}" != "+"]?Set(NUM=+1${NUM}))
  same => n,ExecIf($[${LEN(${NUM})} = 11 & "${NUM:0:1}" = "1"]?Set(NUM=+${NUM}))
@@ -460,7 +467,10 @@ exten => s,1,NoOp(SipDeck dial ${ARG1})
 				fmt.Fprintf(&b, " same => n,%s\n", l)
 			}
 		} else {
-			b.WriteString(" same => n,Answer()\n same => n,Playback(ss-noservice)\n")
+			// Reject without answering (SIP 404): no billable answer, nothing
+			// for scanners to listen to.
+			b.WriteString(" same => n,Hangup(1)\n")
+			continue
 		}
 		b.WriteString(" same => n,Hangup()\n")
 	}
