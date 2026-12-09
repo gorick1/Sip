@@ -35,6 +35,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/extensions/{id}/reveal", a(s.handleRevealSecret))
 	s.speechRoutes()
 	s.intercomRoutes()
+	s.contactRoutes()
 	s.mux.HandleFunc("GET /api/phones/screens", a(func(w http.ResponseWriter, r *http.Request, _ *auth.Session) {
 		out := map[string]string{}
 		s.Store.Read(func(st *store.State) {
@@ -90,6 +91,14 @@ func (s *Server) routes() {
 			}
 			if e.Voicemail && e.VMPin == "" {
 				e.VMPin = store.RandomDigits(6)
+			}
+			// Follow-me has its own page; an edit without it keeps it.
+			if e.FollowMe.Numbers == nil && e.FollowMe.Mode == "" {
+				if old != nil {
+					e.FollowMe = old.FollowMe
+				} else {
+					e.FollowMe = store.FollowMe{Numbers: []string{}, Mode: "after", DeskSeconds: 15, CellSeconds: 25, Confirm: true}
+				}
 			}
 			return nil
 		},

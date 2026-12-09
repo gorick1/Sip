@@ -284,3 +284,53 @@ func (p *PBX) PageAnnounce(ctx context.Context, groupID, soundPath string, secon
 }
 
 var reSoundPath = regexp.MustCompile(`^/[A-Za-z0-9/_.-]{1,200}$`)
+
+var reDBFamily = regexp.MustCompile(`^SIPDECK_[A-Z]{2,12}$`)
+
+// DBFamily returns the keys and values of one AstDB family (e.g. which
+// extensions have follow-me or DND switched on).
+func (p *PBX) DBFamily(ctx context.Context, family string) (map[string]string, error) {
+	if !reDBFamily.MatchString(family) {
+		return nil, errors.New("bad family")
+	}
+	out, err := p.AMI.Command(ctx, "database show "+family)
+	if err != nil {
+		return nil, err
+	}
+	vals := map[string]string{}
+	for _, line := range strings.Split(out, "\n") {
+		k, v, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		k = strings.TrimSpace(k)
+		if rest, ok := strings.CutPrefix(k, "/"+family+"/"); ok && store.ValidExtNum(rest) {
+			vals[rest] = strings.TrimSpace(v)
+		}
+	}
+	return vals, nil
+}
+
+// DBSet sets (on) or deletes (off) family/ext in AstDB.
+func (p *PBX) DBSet(ctx context.Context, family, ext string, on bool) error {
+	if !reDBFamily.MatchString(family) || !store.ValidExtNum(ext) {
+		return errors.New("bad key")
+	}
+	var m ami.Message
+	var err error
+	if on {
+		m, err = p.AMI.Action(ctx, "DBPut", ami.Message{"Family": family, "Key": ext, "Val": "1"})
+	} else {
+		m, err = p.AMI.Action(ctx, "DBDel", ami.Message{"Family": family, "Key": ext})
+		if err == nil && m["Response"] != "Success" {
+			return nil // already off
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if m["Response"] != "Success" {
+		return fmt.Errorf("database: %s", m["Message"])
+	}
+	return nil
+}

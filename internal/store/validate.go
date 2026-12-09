@@ -48,7 +48,27 @@ var (
 	reService  = regexp.MustCompile(`^[a-z0-9_]{1,40}\.[a-z0-9_]{1,60}$`)
 	reEntity   = regexp.MustCompile(`^[a-z0-9_]{1,40}\.[a-z0-9_]{1,80}$`)
 	reHAToken  = regexp.MustCompile(`^[A-Za-z0-9._-]{20,1000}$`)
+	reScreenNo = regexp.MustCompile(`^\+?[0-9]{2,20}\*?$`)
+	reLogNo    = regexp.MustCompile(`^(\+?[0-9]{0,20}|anonymous)$`)
+	reKey19    = regexp.MustCompile(`^([1-9]|random)$`)
 )
+
+var (
+	ContactLabels = []string{"mobile", "home", "work", "other"}
+	Verdicts      = []string{"contact", "allowed", "passed", "failed", "blocked", "anonymous", "unknown"}
+)
+
+// ValidContactName allows letters in any language plus common punctuation;
+// names are XML-escaped on output and never reach a config file.
+func ValidContactName(s string) bool {
+	if s == "" || !validFreeText(s, 60) || strings.ContainsAny(s, "<>\"\\;$") {
+		return false
+	}
+	return strings.TrimSpace(s) == s
+}
+
+// ValidScreenNumber: digits (optional +), optionally ending in * for a prefix.
+func ValidScreenNumber(n string) bool { return reScreenNo.MatchString(n) }
 
 var (
 	AllowedCodecs  = []string{"ulaw", "alaw", "g722", "opus", "g729", "gsm"}
@@ -57,7 +77,7 @@ var (
 	Vendors        = []string{"yealink", "grandstream", "poly", "generic"}
 	KeyTypes       = []string{"none", "line", "blf", "speeddial", "park", "dtmf", "voicemail", "dnd", "intercom", "page", "ha"}
 	DestTypes      = []string{"extension", "ringgroup", "voicemail", "trunk", "playback", "wakeup", "hangup", "moh", "ivr", "timerule", "page"}
-	FeatureActions = []string{"vm_own", "vm_any", "wakeup", "echo", "pickup", "dnd", "intercom", "dest"}
+	FeatureActions = []string{"vm_own", "vm_any", "wakeup", "echo", "pickup", "dnd", "intercom", "followme", "block_last", "dest"}
 	MediaCats      = []string{"moh", "prompt", "wakeup", "greeting"}
 	MenuActions    = []string{"character", "menu", "review", "cancel_all", "hangup"}
 	Repeats        = []string{"once", "daily", "weekdays"}
@@ -223,10 +243,55 @@ func (s *State) Validate() error {
 		v.check(e.Email == "" || reEmail.MatchString(e.Email), "extension %s e-mail invalid", e.Number)
 		v.check(e.MOHClass == "" || ids[e.MOHClass] == "moh", "extension %s hold music not found", e.Number)
 		v.check(e.PickupGroup >= 0 && e.PickupGroup <= 63, "extension %s pickup group must be 0-63", e.Number)
+		fm := e.FollowMe
+		v.check(len(fm.Numbers) <= 3, "extension %s follow-me takes up to 3 numbers", e.Number)
+		for _, n := range fm.Numbers {
+			v.check(reCID.MatchString(n), "extension %s follow-me number %q must be digits", e.Number, n)
+		}
+		if len(fm.Numbers) > 0 {
+			v.check(fm.Mode == "after" || fm.Mode == "together", "extension %s follow-me mode invalid", e.Number)
+			v.check(fm.DeskSeconds >= 5 && fm.DeskSeconds <= 120, "extension %s follow-me desk ring time must be 5-120 seconds", e.Number)
+			v.check(fm.CellSeconds >= 10 && fm.CellSeconds <= 120, "extension %s follow-me cell ring time must be 10-120 seconds", e.Number)
+		}
 	}
 	extByID := map[string]bool{}
 	for _, e := range s.Extensions {
 		extByID[e.ID] = true
+	}
+
+	v.check(len(s.Contacts) <= 5000, "too many contacts (5000 max)")
+	for _, c := range s.Contacts {
+		addID("contact", c.ID)
+		v.check(ValidContactName(c.Name), "contact name %q invalid", c.Name)
+		v.check(c.Company == "" || ValidContactName(c.Company), "contact %s company invalid", c.Name)
+		v.check(len(c.Numbers) >= 1 && len(c.Numbers) <= 8, "contact %s needs 1-8 numbers", c.Name)
+		for _, n := range c.Numbers {
+			v.check(in(n.Label, ContactLabels), "contact %s number label invalid", c.Name)
+			v.check(reCID.MatchString(n.Number), "contact %s number %q must be digits", c.Name, n.Number)
+		}
+	}
+	sc := s.Screening
+	v.check(in(sc.Anonymous, []string{"allow", "challenge", "block"}), "screening: withheld numbers setting invalid")
+	v.check(in(sc.Unknown, []string{"allow", "challenge"}), "screening: unknown callers setting invalid")
+	v.check(in(sc.BlockAction, []string{"hangup", "busy", "disconnected"}), "screening: block action invalid")
+	v.check(reKey19.MatchString(sc.ChallengeKey), "screening: challenge key must be 1-9 or random")
+	v.check(sc.ChallengeMedia == "" || ids[sc.ChallengeMedia] == "media", "screening: challenge recording not found")
+	v.check(len(s.ScreenList) <= 5000, "too many blocked/allowed numbers (5000 max)")
+	listed := map[string]bool{}
+	for _, e := range s.ScreenList {
+		addID("screen", e.ID)
+		v.check(reScreenNo.MatchString(e.Number), "number %q must be digits (end with * for a prefix)", e.Number)
+		v.check(e.Kind == "block" || e.Kind == "allow", "list entry %s kind invalid", e.Number)
+		v.check(in(e.Source, []string{"manual", "challenge", "phone"}), "list entry %s source invalid", e.Number)
+		v.check(validFreeText(e.Label, 40) && !strings.ContainsAny(e.Label, "<>"), "list entry %s label invalid", e.Number)
+		v.check(e.Hits >= 0, "list entry hits invalid")
+		v.check(!listed[e.Number], "number %s is listed twice", e.Number)
+		listed[e.Number] = true
+	}
+	v.check(len(s.ScreenLog) <= 200, "screening log too long")
+	for _, e := range s.ScreenLog {
+		v.check(reLogNo.MatchString(e.Number) && in(e.Verdict, Verdicts) && validFreeText(e.Name, 60) && (e.DID == "" || reCID.MatchString(e.DID)),
+			"screening log entry invalid")
 	}
 
 	for _, g := range s.PageGroups {

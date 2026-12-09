@@ -253,3 +253,75 @@ func (s *Session) SetVariable(name, value string) error {
 	_, _, err := s.cmd(5*time.Second, "SET VARIABLE", name, quote(value))
 	return err
 }
+
+var reCNAM = regexp.MustCompile(`^[A-Za-z0-9 ._'&@/+-]{1,40}$`)
+
+// fold maps common accented letters to plain ASCII for caller ID names.
+var fold = func() map[rune]string {
+	m := map[rune]string{}
+	add := func(to string, from string) {
+		for _, r := range from {
+			m[r] = to
+		}
+	}
+	add("a", "àáâãäåāăą")
+	add("A", "ÀÁÂÃÄÅĀĂĄ")
+	add("c", "çćč")
+	add("C", "ÇĆČ")
+	add("e", "èéêëēėęě")
+	add("E", "ÈÉÊËĒĖĘĚ")
+	add("i", "ìíîïīį")
+	add("I", "ÌÍÎÏĪĮ")
+	add("n", "ñńň")
+	add("N", "ÑŃŇ")
+	add("o", "òóôõöøōő")
+	add("O", "ÒÓÔÕÖØŌŐ")
+	add("u", "ùúûüūůű")
+	add("U", "ÙÚÛÜŪŮŰ")
+	add("y", "ýÿ")
+	add("Y", "Ý")
+	add("s", "śšş")
+	add("S", "ŚŠŞ")
+	add("z", "źżž")
+	add("Z", "ŹŻŽ")
+	add("l", "ł")
+	add("L", "Ł")
+	add("ss", "ß")
+	add("ae", "æ")
+	add("AE", "Æ")
+	add("'", "’‘")
+	return m
+}()
+
+// SetCallerName sets CALLERID(name). Accented letters are folded to ASCII
+// and other characters outside a safe set are dropped; an empty result
+// leaves the name alone.
+func (s *Session) SetCallerName(name string) error {
+	n := CallerName(name)
+	if n == "" {
+		return nil
+	}
+	_, _, err := s.cmd(5*time.Second, "SET VARIABLE", "CALLERID(name)", quote(n))
+	return err
+}
+
+// CallerName cleans a name for CALLERID(name): accents folded, unsafe
+// characters dropped, at most 40 characters. "" means nothing usable.
+func CallerName(name string) string {
+	var b strings.Builder
+	for _, r := range name {
+		if f, ok := fold[r]; ok {
+			b.WriteString(f)
+		} else if r < 128 && reCNAM.MatchString(string(r)) {
+			b.WriteRune(r)
+		}
+	}
+	n := strings.Join(strings.Fields(b.String()), " ")
+	if len(n) > 40 {
+		n = strings.TrimSpace(n[:40])
+	}
+	if !reCNAM.MatchString(n) {
+		return ""
+	}
+	return n
+}

@@ -74,3 +74,13 @@ func TestSessionProtocol(t *testing.T) {
 		}
 	}
 }
+
+func TestCallerName(t *testing.T) {
+	cases := map[string]string{"Mom Zoë": "Mom Zoe", "Jürgen Müller": "Jurgen Muller", `Evil" <x>;$`: "Evil x", "日本": "", "O’Neil": "O'Neil",
+		strings.Repeat("a", 60): strings.Repeat("a", 40)}
+	for in, want := range cases {
+		if got := CallerName(in); got != want {
+			t.Errorf("CallerName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

@@ -14,7 +14,8 @@ import (
 func Sample() *store.State {
 	st := store.Defaults()
 	e1 := store.Extension{ID: store.NewID(), Number: "100", Name: "Kitchen", Secret: "Abcdefgh1234xyz", Codecs: []string{"g722", "ulaw"},
-		MaxContacts: 2, Outbound: true, Voicemail: true, VMPin: "4321", Email: "me@example.com", PickupGroup: 1}
+		MaxContacts: 2, Outbound: true, Voicemail: true, VMPin: "4321", Email: "me@example.com", PickupGroup: 1,
+		FollowMe: store.FollowMe{Numbers: []string{"+15551230000"}, Mode: "after", DeskSeconds: 15, CellSeconds: 25, Confirm: true}}
 	e2 := store.Extension{ID: store.NewID(), Number: "101", Name: "Bedroom O'Neil", Secret: "Zyxwvuts9876abc", Codecs: []string{"ulaw"},
 		MaxContacts: 1, Voicemail: false}
 	st.Extensions = []store.Extension{e1, e2}
@@ -69,6 +70,9 @@ func Sample() *store.State {
 		Dest: store.Dest{Type: "page", Target: st.PageGroups[0].ID}})
 	st.HAActions = []store.HAAction{{ID: store.NewID(), Name: "Lights off", Code: "*901", WebhookID: "sipdeck_abcdefgh12345678",
 		Service: "light.turn_off", EntityID: "light.kitchen,light.hall"}}
+	st.Contacts = []store.Contact{{ID: store.NewID(), Name: "Grand-mère Zoë", Numbers: []store.ContactNumber{{Label: "mobile", Number: "+15550001111"}}}}
+	st.ScreenList = []store.ScreenEntry{{ID: store.NewID(), Number: "1900*", Kind: "block", Source: "manual"}}
+	st.Screening.Enabled = true
 	return st
 }
 
@@ -87,7 +91,15 @@ func TestRenderSample(t *testing.T) {
 		"exten => _*80X.,1,Gosub(sipdeck-intercom,s,1(${FILTER(0-9,${EXTEN:3})}))", "Dial(PJSIP/${ARG1},20,b(sipdeck-autoanswer^s^1))",
 		"Call-Info)=<uri>\\;answer-after=0", "exten => 800,1,Goto(sipdeck-page-", "Set(PG=${PG}&PJSIP/101)",
 		"Page(${PG:1},idb(sipdeck-autoanswer^s^1),20)", "Page(${PG:1},ib(sipdeck-autoanswer^s^1)A(${SIPDECK_ANNOUNCE})n,20)",
-		"exten => *901,1,Answer()", "/ha,"} {
+		"exten => *901,1,Answer()", "/ha,",
+		// follow-me, screening, new feature codes
+		"exten => 100,1,Gosub(sipdeck-fm-", "[sipdeck-fm-has]", "Set(FMALL=Local/+15551230000@sipdeck-fmout)",
+		"Dial(${DIALDEST},15,tTkK)", "n(cells),Dial(${FMALL},25,tTkK)", "VoiceMail(100@sipdeck,u)",
+		"Set(SIPDECK_DIALOPTS=U(sipdeck-fm-confirm))", "Set(GOSUB_RESULT=CONTINUE)", ",,T${SIPDECK_DIALOPTS})",
+		"exten => 101,1,Gosub(sipdeck-dial-ext,s,1(101,25,0))",
+		"Gosub(sipdeck-screen,s,1(${FILTER(0-9+,${EXTEN})}))", "AGI(agi://127.0.0.1:4573/screen,${ARG1})",
+		"n(block),Progress()", "Playback(ss-noservice,noanswer)",
+		"exten => *21,1,Answer()", "Set(DB(SIPDECK_FM/${SIPDECK_EXT})=1)", "/screen-block,${SIPDECK_EXT})"} {
 		found := false
 		for _, c := range files {
 			if strings.Contains(c, want) {
@@ -153,6 +165,15 @@ func TestValidationRejectsInjection(t *testing.T) {
 		func(s *store.State) { s.PageGroups[0].Number = "100" },                                                // extension's number
 		func(s *store.State) { s.PageGroups[0].Members = append(s.PageGroups[0].Members, "0123456789abcdef") }, // missing
 		func(s *store.State) { s.HAActions[0].Code = "*9,1" },
+		func(s *store.State) { s.Extensions[0].FollowMe.Numbers = []string{"555,1,System(id)"} },
+		func(s *store.State) { s.Extensions[0].FollowMe.Numbers = []string{"1", "2", "3", "4"} },
+		func(s *store.State) { s.Extensions[0].FollowMe.Mode = "x" },
+		func(s *store.State) { s.Contacts[0].Name = "<img onerror=x>" },
+		func(s *store.State) { s.Contacts[0].Numbers[0].Number = "555;x" },
+		func(s *store.State) { s.ScreenList[0].Number = "1900*,1" },
+		func(s *store.State) { s.Screening.BlockAction = "System(id)" },
+		func(s *store.State) { s.Screening.ChallengeKey = "12" },
+		func(s *store.State) { s.FeatureCodes[0].Action = "followme2" },
 		func(s *store.State) { s.HAActions[0].WebhookID = "a b" },
 		func(s *store.State) { s.HAActions[0].EntityID = "light.x\nfoo: bar" },
 		func(s *store.State) { s.HAActions[0].Service = "light.turn_off\n- action: lock.unlock" },

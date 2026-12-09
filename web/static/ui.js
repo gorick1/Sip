@@ -76,6 +76,12 @@ export const ICONS = {
   megaphone: [P('M3 11v2a1 1 0 0 0 1 1h2l5 4V6L6 10H4a1 1 0 0 0-1 1z'), P('M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13')],
   bolt: [P('M13 2 4 14h7l-1 8 9-12h-7z')],
   image: [R(3, 4, 18, 16, 2), C(8.5, 9.5, 1.5), P('M21 16l-5-5-9 9')],
+  book: [P('M4 4.5A2.5 2.5 0 0 1 6.5 2H20v17H6.5A2.5 2.5 0 0 0 4 21.5z'), P('M4 21.5A2.5 2.5 0 0 1 6.5 19H20v3H6.5'), C(12, 8.5, 2.2), P('M8.5 15a3.5 3.5 0 0 1 7 0')],
+  ban: [C(12, 12, 9), P('M5.6 5.6l12.8 12.8')],
+  forward: [P('M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3'), P('M15 3h6v6M21 3l-7 7')],
+  qr: [R(3, 3, 7, 7), R(14, 3, 7, 7), R(3, 14, 7, 7), P('M14 14h3v3h-3zM20 14v.01M14 20h.01M17 20h4v-3')],
+  star: [P('M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4 6.1 20.5l1.2-6.5L2.5 9.4l6.6-.9z')],
+  tablet: [R(4, 2, 16, 20, 2), P('M11 18h2')],
 };
 
 export function icon(name, cls = '') {
@@ -115,6 +121,7 @@ export async function api(method, path, body, opts = {}) {
   const init = { method, headers: {}, credentials: 'same-origin' };
   if (method !== 'GET') init.headers['X-CSRF-Token'] = csrf;
   if (body instanceof FormData) init.body = body;
+  else if (body instanceof Blob) { init.headers['Content-Type'] = body.type || 'application/octet-stream'; init.body = body; }
   else if (body !== undefined) { init.headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(body); }
   const res = await fetch('/api' + path, init);
   if (res.status === 401 && !opts.allow401) { window.dispatchEvent(new Event('sipdeck:logout')); throw new ApiError('Please log in again'); }

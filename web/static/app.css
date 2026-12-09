@@ -164,10 +164,10 @@ td.actions .btn + .btn { margin-left: 4px; }
 .form { display: grid; gap: 16px; }
 .field > label { display: block; font-weight: 500; margin-bottom: 6px; font-size: 13px; color: var(--muted); }
 .field .hint { color: var(--muted); font-size: 12px; margin-top: 5px; }
-input[type=text], input[type=number], input[type=password], input[type=email], input[type=time], input[type=search], select, textarea {
+input[type=text], input[type=number], input[type=password], input[type=email], input[type=time], input[type=search], input[type=tel], select, textarea {
   width: 100%; padding: 8px 11px; border: .5px solid transparent; border-radius: 9px; background-color: var(--fill-2);
   transition: box-shadow .12s, background-color .12s; }
-.card input[type=text], .card input[type=number], .card input[type=password], .card input[type=email], .card input[type=time], .card select, .card textarea { background-color: var(--panel-2); }
+.card input[type=text], .card input[type=number], .card input[type=password], .card input[type=email], .card input[type=time], .card input[type=tel], .card select, .card textarea { background-color: var(--panel-2); }
 input:hover, select:hover, textarea:hover { background-color: var(--fill); }
 input:focus, select:focus, textarea:focus { outline: 0; box-shadow: 0 0 0 3.5px var(--accent-2), 0 0 0 1px var(--accent); background-color: var(--panel); }
 .btn:focus-visible, a:focus-visible, .switch:focus-visible { outline: 0; box-shadow: 0 0 0 3.5px var(--accent-2), 0 0 0 1px var(--accent); }
@@ -352,7 +352,7 @@ a.group-row.link, button.group-row.link { color: var(--text); width: 100%; borde
   #toasts { bottom: calc(env(safe-area-inset-bottom) + 76px); }
 
   /* touch-friendly controls; 16px inputs stop iOS zooming in */
-  input[type=text], input[type=number], input[type=password], input[type=email], input[type=time], input[type=search], select, textarea { font-size: 16px; padding: 10px 12px; }
+  input[type=text], input[type=number], input[type=password], input[type=email], input[type=time], input[type=search], input[type=tel], select, textarea { font-size: 16px; padding: 10px 12px; }
   .btn.small { padding: 7px 12px; font-size: 14px; }
   .group-row { flex-wrap: wrap; }
   .group-row .gt { flex-basis: calc(100% - 50px); }
@@ -563,4 +563,20 @@ button.lnode:hover { background: var(--fill-2); }
 .hasteps { display: flex; flex-direction: column; gap: 16px; }
 .hastep { display: flex; flex-direction: column; gap: 8px; }
 .hastep code { word-break: break-all; }
-.toolbar > input[type=search], .toolbar > select { width: auto; flex: 0 1 260px; min-width: 150px; }
+.toolbar > input[type=search], .toolbar > input[type=text], .toolbar > input[type=tel], .toolbar > select { width: auto; flex: 0 1 260px; min-width: 150px; }
+
+/* Phase 2: contacts, screening, follow-me, phone app QR */
+.hidden { display: none !important; }
+.star { color: #f5a623; display: inline-flex; vertical-align: -3px; margin-right: 4px; }
+.star .ic { width: 16px; height: 16px; fill: currentColor; }
+.qrgrid { display: grid; grid-template-columns: 240px 1fr; gap: 20px; align-items: start; }
+.qrimg { width: 240px; height: 240px; image-rendering: pixelated; border-radius: 12px; border: 1px solid var(--line); background: #fff; display: block; }
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 10px 0 0; }
+.kv dt { color: var(--muted); }
+.kv dd { margin: 0; }
+details > summary { cursor: pointer; color: var(--accent); }
+@media (max-width: 640px) {
+  .qrgrid { grid-template-columns: 1fr; justify-items: center; }
+}
+.qrgrid .steps { color: var(--text); font-size: 15px; } .qrgrid .steps li { margin: 6px 0; }
+.field > input + input { margin-top: 6px; }

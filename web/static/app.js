@@ -4,6 +4,7 @@ import { ttsSheet, voicePage, voicePicker, playButton, voiceLabel } from './voic
 import { flowPage } from './flow.js';
 import { phoneSettingsPage } from './phonesettings.js';
 import { intercomPage, haPage } from './intercom.js';
+import { contactsPage, screeningPage, followMePage, phoneAppSheet } from './people.js';
 
 const app = document.getElementById('app');
 let session = null;
@@ -30,10 +31,13 @@ const NAV = [
   ['', 'Phones & discovery', 'phones', 'phone', 'green'],
   ['', 'Key layouts', 'keyprofiles', 'keys', 'indigo'],
   ['', 'Phone settings', 'phonesettings', 'sliders', 'gray'],
+  ['', 'Contacts', 'contacts', 'book', 'green'],
   ['Calls', null],
   ['', 'Call flow', 'flow', 'tree', 'indigo'],
   ['', 'Ring groups', 'ringgroups', 'users', 'orange'],
   ['', 'Intercom & paging', 'intercom', 'megaphone', 'orange'],
+  ['', 'Follow-me', 'followme', 'forward', 'teal'],
+  ['', 'Spam screening', 'screening', 'ban', 'red'],
   ['', 'Trunks', 'trunks', 'cloud', 'teal'],
   ['', 'Routes', 'routes', 'route', 'purple'],
   ['', 'Feature codes', 'featurecodes', 'hash', 'pink'],
@@ -416,6 +420,7 @@ PAGES.extensions = crudPage({
     { key: 'moh_class', label: 'Hold music', type: 'select', blank: 'System default', options: mohOpts, half: true },
     { key: 'pickup_group', label: 'Pickup group (0 = none)', type: 'number', min: 0, max: 63, half: true },
   ],
+  rowActions: (e) => [h('button', { class: 'btn small', onclick: () => phoneAppSheet(e, { route }) }, icon('qr'), 'iPhone app'), ' '],
 });
 
 PAGES.ringgroups = crudPage({
@@ -511,7 +516,8 @@ PAGES.routes = async (c) => {
       lede: 'Where calls to your phone numbers go. Use “any” as a catch-all.',
       defaults: { did: '', dest: { type: 'ringgroup' } },
       cols: [{ label: 'Name', get: (r) => h('b', {}, r.name) }, { label: 'Number', get: (r) => h('span', { class: 'mono' }, r.did) }, { label: 'Goes to', get: (r) => destLabel(r.dest) }],
-      fields: [{ key: 'name', label: 'Name', half: true }, { key: 'did', label: 'Phone number (DID)', placeholder: '+15551234567 or any', half: true }, destField('Send calls to', 'dest')],
+      fields: [{ key: 'name', label: 'Name', half: true }, { key: 'did', label: 'Phone number (DID)', placeholder: '+15551234567 or any', half: true }, destField('Send calls to', 'dest'),
+        { key: 'skip_screening', label: 'Skip spam screening', type: 'checkbox', hint: 'For calls you trust, e.g. your AI agent transferring back or Home Assistant. Caller names from contacts are skipped too.' }],
     })(inner);
   }
 };
@@ -531,7 +537,7 @@ PAGES.featurecodes = async (c) => {
     lede: 'Star codes anyone can dial. Change the built-ins, or add your own — e.g. *200 to talk to your AI agent or *300 for Home Assistant.',
     defaults: { code: '*', enabled: true, dest: { type: 'trunk' } },
     cols: [{ label: 'Code', get: (f) => h('b', { class: 'mono' }, f.code) }, { label: 'Name', get: (f) => f.name },
-      { label: 'Does', get: (f) => f.builtin ? h('span', { class: 'muted' }, f.action === 'intercom' ? `Built-in · then an extension, e.g. ${f.code}101` : 'Built-in') : destLabel(f.dest) }, { label: '', get: (f) => f.enabled ? pill('On', 'ok') : pill('Off') }],
+      { label: 'Does', get: (f) => f.builtin ? h('span', { class: 'muted' }, ({ intercom: `Built-in · then an extension, e.g. ${f.code}101`, followme: 'Built-in · cell phone follow-me on/off', block_last: 'Built-in · block the last outside caller' }[f.action] || 'Built-in')) : destLabel(f.dest) }, { label: '', get: (f) => f.enabled ? pill('On', 'ok') : pill('Off') }],
     fields: (o) => [{ key: 'code', label: 'Code', placeholder: '*200', half: true }, { key: 'name', label: 'Name', half: true }, { key: 'enabled', label: 'Enabled', type: 'checkbox' },
       ...(o.builtin ? [] : [destField('When dialled', 'dest', { wakeup: true })])],
   })(c);
@@ -549,6 +555,9 @@ PAGES.phonesettings = async (c) => { await lookups('extensions'); return phoneSe
 PAGES.settingprofiles = (c) => { sessionStorage.setItem('psTab', 'profiles'); return PAGES.phonesettings(c); };
 PAGES.intercom = async (c) => { await lookups('extensions'); return intercomPage(c, { header, route, L, extOpts, extName }); };
 PAGES.homeassistant = (c) => haPage(c, { header, route, extName });
+PAGES.contacts = (c) => contactsPage(c, { header, route });
+PAGES.screening = (c) => screeningPage(c, { header, route });
+PAGES.followme = (c) => followMePage(c, { header, route });
 
 PAGES.phones = async (c) => {
   await lookups('extensions', 'keyprofiles', 'settingprofiles', 'pagegroups', 'haactions');

@@ -7,14 +7,14 @@ committed; pick what you want.
 Done: call menus with submenus, schedules with force open/closed, and the
 Call flow map (see [CALLFLOW.md](CALLFLOW.md)); intercom, paging and Home
 Assistant phone buttons ([INTERCOM.md](INTERCOM.md)); the bulk phone-settings
-editor and pictures on phones ([PHONES.md](PHONES.md)).
+editor and pictures on phones ([PHONES.md](PHONES.md)); contacts and the phone
+directory, spam screening, follow-me and iPhone QR setup ([PEOPLE.md](PEOPLE.md)).
 
 ## Strong candidates
 
 | Feature | Why | Size |
 |---|---|---|
 | **Call history (CDR) + live calls** | See who called, when, how long, which trunk; hang up or transfer a live call from the browser. Asterisk already writes CDRs (CSV or SQLite). | M |
-| **Spam / anonymous call blocking** | Block lists, “reject withheld numbers”, and a short challenge (“press 5 to be connected”) for unknown callers on the Telnyx line. | S |
 | **Backups & restore** | One-click download of `state.json` + sounds + voicemail as an encrypted archive; nightly copy to a share or the HA box. | S |
 | **Home Assistant integration (two-way)** | HA service calls to start a wake-up, page a phone, force a schedule open/closed (night mode); SipDeck sensors for missed calls and new voicemail (beyond today’s webhook). | M |
 

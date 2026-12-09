@@ -286,10 +286,8 @@ func (r *renderer) pjsip() string {
 // ---------------- dialplan ----------------
 
 func (r *renderer) extensions() string {
-	s := r.st.Settings
 	var b strings.Builder
 	b.WriteString(header)
-	ring := s.RingSeconds
 	agi := "agi://" + strict(r.p.AGIAddr)
 
 	// Internal context: what registered phones can reach.
@@ -319,13 +317,9 @@ exten => s,1,NoOp(SipDeck dial ${ARG1})
 
 	// Local extensions and ring groups.
 	b.WriteString("[sipdeck-local]\n")
-	for _, e := range r.st.Extensions {
-		vm := "0"
-		if e.Voicemail {
-			vm = "1"
-		}
-		fmt.Fprintf(&b, "exten => %s,1,Gosub(sipdeck-dial-ext,s,1(%s,%d,%s))\n same => n,Hangup()\n",
-			strict(e.Number), strict(e.Number), ring, vm)
+	for i := range r.st.Extensions {
+		e := &r.st.Extensions[i]
+		fmt.Fprintf(&b, "exten => %s,1,%s\n same => n,Hangup()\n", strict(e.Number), r.extDial(e))
 	}
 	for _, g := range r.st.RingGroups {
 		fmt.Fprintf(&b, "exten => %s,1,Goto(sipdeck-rg-%s,s,1)\n", strict(g.Number), strict(g.ID))
@@ -339,6 +333,8 @@ exten => s,1,NoOp(SipDeck dial ${ARG1})
 		fmt.Fprintf(&b, "exten => %s,1,Goto(sipdeck-page-%s,s,1)\n", strict(g.Number), strict(g.ID))
 	}
 	b.WriteString("\n")
+	r.followMeContexts(&b)
+	r.screenContext(&b, agi)
 	r.pageContexts(&b)
 	r.ivrContexts(&b, agi)
 	r.timeContexts(&b, agi)
@@ -381,6 +377,18 @@ exten => s,1,NoOp(SipDeck dial ${ARG1})
 				`GotoIf($["${DB(SIPDECK_DND/${SIPDECK_EXT})}" = "1"]?off)`,
 				"Set(DB(SIPDECK_DND/${SIPDECK_EXT})=1)", "Playback(do-not-disturb&activated)", "Hangup()",
 				"n(off),Set(DB_RESULT=${DB_DELETE(SIPDECK_DND/${SIPDECK_EXT})})", "Playback(do-not-disturb&de-activated)"}
+		case "followme":
+			// Only extensions with follow-me numbers can switch it on.
+			lines = []string{"Answer()",
+				`GotoIf($[!${DIALPLAN_EXISTS(sipdeck-fm-has,${SIPDECK_EXT},1)}]?none)`,
+				`GotoIf($["${DB(SIPDECK_FM/${SIPDECK_EXT})}" = "1"]?off)`,
+				"Set(DB(SIPDECK_FM/${SIPDECK_EXT})=1)", "Playback(call-fwd-unconditional&activated)", "Hangup()",
+				"n(off),Set(DB_RESULT=${DB_DELETE(SIPDECK_FM/${SIPDECK_EXT})})", "Playback(call-fwd-unconditional&de-activated)", "Hangup()",
+				"n(none),Playback(feature-not-avail-line)"}
+		case "block_last":
+			lines = []string{"Answer()", "AGI(" + agi + "/screen-block,${SIPDECK_EXT})",
+				`Playback(${IF($["${SIPDECK_BLOCKED}" != ""]?beep:beeperr)})`,
+				`ExecIf($["${SIPDECK_BLOCKED}" != ""]?SayDigits(${SIPDECK_BLOCKED}))`}
 		case "intercom":
 			// The code is a prefix: *80 then the extension, e.g. *80101.
 			fmt.Fprintf(&b, "; %s\nexten => _%sX.,1,Gosub(sipdeck-intercom,s,1(${FILTER(0-9,${EXTEN:%d})}))\n same => n,Hangup()\n",
@@ -435,9 +443,9 @@ exten => s,1,NoOp(SipDeck dial ${ARG1})
 			opts = ",b(sipdeck-hdr-" + strict(t.ID) + "^s^1)"
 		}
 		if opts == "" {
-			fmt.Fprintf(&b, " same => n,Dial(PJSIP/${NUM}@%s,,T)\n", name)
+			fmt.Fprintf(&b, " same => n,Dial(PJSIP/${NUM}@%s,,T${SIPDECK_DIALOPTS})\n", name)
 		} else {
-			fmt.Fprintf(&b, " same => n,Dial(PJSIP/${NUM}@%s,%s)\n", name, "300"+opts)
+			fmt.Fprintf(&b, " same => n,Dial(PJSIP/${NUM}@%s,%s${SIPDECK_DIALOPTS})\n", name, "300"+opts)
 		}
 		b.WriteString(" same => n,Return()\n\n")
 		if len(t.Headers) > 0 {
@@ -490,6 +498,9 @@ exten => s,1,NoOp(SipDeck dial ${ARG1})
 		}
 		for _, did := range forms {
 			fmt.Fprintf(&b, "; %s\nexten => %s,1,NoOp(Inbound ${EXTEN})\n", v(rt.Name), strict(did))
+			if !rt.SkipScreening {
+				b.WriteString(" same => n,Gosub(sipdeck-screen,s,1(${FILTER(0-9+,${EXTEN})}))\n")
+			}
 			for _, l := range r.dest(rt.Dest, agi) {
 				fmt.Fprintf(&b, " same => n,%s\n", l)
 			}
@@ -499,6 +510,9 @@ exten => s,1,NoOp(SipDeck dial ${ARG1})
 	for _, catch := range []string{"_[+0-9].", "s"} {
 		fmt.Fprintf(&b, "exten => %s,1,NoOp(Inbound ${EXTEN} unmatched)\n", catch)
 		if anyRoute != nil {
+			if !anyRoute.SkipScreening {
+				b.WriteString(" same => n,Gosub(sipdeck-screen,s,1(${FILTER(0-9+,${EXTEN})}))\n")
+			}
 			for _, l := range r.dest(anyRoute.Dest, agi) {
 				fmt.Fprintf(&b, " same => n,%s\n", l)
 			}
@@ -542,18 +556,13 @@ func hdrValue(s string) string {
 
 // dest returns dialplan application lines (without priority) for a destination.
 func (r *renderer) dest(d store.Dest, agi string) []string {
-	ring := r.st.Settings.RingSeconds
 	switch d.Type {
 	case "extension":
 		e := r.exts[d.Target]
 		if e == nil {
 			return []string{"Congestion(5)"}
 		}
-		vm := "0"
-		if e.Voicemail {
-			vm = "1"
-		}
-		return []string{fmt.Sprintf("Gosub(sipdeck-dial-ext,s,1(%s,%d,%s))", strict(e.Number), ring, vm)}
+		return []string{r.extDial(e)}
 	case "voicemail":
 		e := r.exts[d.Target]
 		if e == nil || !e.Voicemail {
@@ -634,6 +643,114 @@ exten => s,1,GotoIf($["${ARG1}" = "" | "${ARG1}" = "${SIPDECK_EXT}"]?bad)
 // pageContexts writes the auto-answer helper, the one-to-one intercom and one
 // context per page group. SIPDECK_ANNOUNCE (set only by SipDeck itself when
 // paging from the web or Home Assistant) plays a recording instead of a voice.
+// extDial is the dialplan line that rings an extension: through its
+// follow-me context when it has cell numbers, else the plain helper.
+func (r *renderer) extDial(e *store.Extension) string {
+	if len(e.FollowMe.Numbers) > 0 {
+		return fmt.Sprintf("Gosub(sipdeck-fm-%s,s,1)", strict(e.ID))
+	}
+	vm := "0"
+	if e.Voicemail {
+		vm = "1"
+	}
+	return fmt.Sprintf("Gosub(sipdeck-dial-ext,s,1(%s,%d,%s))", strict(e.Number), r.st.Settings.RingSeconds, vm)
+}
+
+// followMeContexts rings the desk phone and then (or together with) the
+// cell phones, through the normal outbound routes. Whether follow-me is on
+// is read from AstDB at call time, so *21 and the web page act instantly.
+func (r *renderer) followMeContexts(b *strings.Builder) {
+	any := false
+	for _, e := range r.st.Extensions {
+		if len(e.FollowMe.Numbers) > 0 {
+			any = true
+		}
+	}
+	if !any {
+		return
+	}
+	b.WriteString("[sipdeck-fm-has]\n")
+	for _, e := range r.st.Extensions {
+		if len(e.FollowMe.Numbers) > 0 {
+			fmt.Fprintf(b, "exten => %s,1,Return()\n", strict(e.Number))
+		}
+	}
+	// Outside leg: allowed to use outbound routes; optional caller number
+	// and "press 1 to accept" on the far end.
+	b.WriteString(`
+[sipdeck-fmout]
+exten => _[+0-9].,1,Set(SIPDECK_OUTBOUND=1)
+ same => n,ExecIf($["${FMSHOW}" = "1" & "${FILTER(0-9+,${CALLERID(num)})}" != ""]?Set(SIPDECK_CID=${FILTER(0-9+,${CALLERID(num)})}))
+ same => n,ExecIf($["${FMCONFIRM}" = "1"]?Set(SIPDECK_DIALOPTS=U(sipdeck-fm-confirm)))
+ same => n,Goto(sipdeck-outbound,${EXTEN},1)
+
+[sipdeck-fm-confirm]
+exten => s,1,Read(FMKEY,followme/call-from&followme/options,1,,2,6)
+ same => n,ExecIf($["${FMKEY}" != "1"]?Set(GOSUB_RESULT=CONTINUE))
+ same => n,Return()
+
+`)
+	for _, e := range r.st.Extensions {
+		fm := e.FollowMe
+		if len(fm.Numbers) == 0 {
+			continue
+		}
+		num := strict(e.Number)
+		vm := "0"
+		if e.Voicemail {
+			vm = "1"
+		}
+		var cells []string
+		for _, n := range fm.Numbers {
+			cells = append(cells, "Local/"+strict(n)+"@sipdeck-fmout")
+		}
+		fmt.Fprintf(b, "[sipdeck-fm-%s]\n; follow-me for %s\n", strict(e.ID), v(e.Name))
+		fmt.Fprintf(b, "exten => s,1,GotoIf($[\"${DB(SIPDECK_FM/%s)}\" != \"1\" | \"${DB(SIPDECK_DND/%s)}\" = \"1\"]?plain)\n", num, num)
+		fmt.Fprintf(b, " same => n,Set(__FMSHOW=%s)\n same => n,Set(__FMCONFIRM=%s)\n", b01(fm.ShowCaller), b01(fm.Confirm))
+		fmt.Fprintf(b, " same => n,Set(DIALDEST=${PJSIP_DIAL_CONTACTS(%s)})\n", num)
+		fmt.Fprintf(b, " same => n,Set(FMALL=%s)\n", strings.Join(cells, "&"))
+		b.WriteString(" same => n,GotoIf($[\"${DIALDEST}\" = \"\"]?cells)\n")
+		if fm.Mode == "together" {
+			b.WriteString(" same => n,Set(FMALL=${DIALDEST}&${FMALL})\n")
+		} else {
+			fmt.Fprintf(b, " same => n,Dial(${DIALDEST},%d,tTkK)\n", fm.DeskSeconds)
+		}
+		fmt.Fprintf(b, " same => n(cells),Dial(${FMALL},%d,tTkK)\n", fm.CellSeconds)
+		if e.Voicemail {
+			fmt.Fprintf(b, " same => n,VoiceMail(%s@sipdeck,u)\n", num)
+		} else {
+			b.WriteString(" same => n,Congestion(5)\n")
+		}
+		b.WriteString(" same => n,Return()\n")
+		fmt.Fprintf(b, " same => n(plain),Gosub(sipdeck-dial-ext,s,1(%s,%d,%s))\n same => n,Return()\n\n", num, r.st.Settings.RingSeconds, vm)
+	}
+}
+
+// screenContext runs every outside call past SipDeck (AGI), which names
+// callers from contacts and applies spam screening. If SipDeck doesn't
+// answer, the call goes through (fail open).
+func (r *renderer) screenContext(b *strings.Builder, agi string) {
+	sc := r.st.Screening
+	block := map[string][]string{
+		"hangup":       {"Hangup(21)"},
+		"busy":         {"Busy(5)"},
+		"disconnected": {"Progress()", "Playback(ss-noservice,noanswer)", "Hangup(1)"},
+	}[sc.BlockAction]
+	if block == nil {
+		block = []string{"Hangup(21)"}
+	}
+	fmt.Fprintf(b, "[sipdeck-screen]\nexten => s,1,AGI(%s/screen,${ARG1})\n", agi)
+	b.WriteString(" same => n,GotoIf($[\"${SIPDECK_SCREEN}\" = \"block\"]?block)\n same => n,Return()\n")
+	for i, l := range block {
+		if i == 0 {
+			fmt.Fprintf(b, " same => n(block),%s\n", l)
+		} else {
+			fmt.Fprintf(b, " same => n,%s\n", l)
+		}
+	}
+	b.WriteString(" same => n,Hangup()\n\n")
+}
+
 func (r *renderer) pageContexts(b *strings.Builder) {
 	b.WriteString(autoAnswerCtx)
 	b.WriteString(intercomCtx)
@@ -845,3 +962,10 @@ func (r *renderer) moh() string {
 
 // MOHDir is the directory that holds a class's (linked) files.
 func MOHDir(soundsDir, id string) string { return strict(filepath.Join(soundsDir, "moh", id)) }
+
+func b01(b bool) string {
+	if b {
+		return "1"
+	}
+	return "0"
+}

@@ -22,12 +22,15 @@ carrier and AI agent), real RTP, Piper and Whisper over Wyoming.
 | Phone re-sync NOTIFY | pass |
 | Voicemail → Whisper transcript → HA webhook | pass |
 | TLS transport | loads; transport edits trigger a graceful Asterisk restart |
-| `test/security/sec.py` (65 checks: auth, CSRF, CSP, headers, lockout, IDOR, path traversal, upload validation incl. picture bombs/SVG, dialplan and Home Assistant YAML injection, TLS versions, file permissions) | 65/65 |
+| `test/security/sec.py` (security checks: auth, CSRF, CSP, headers, lockout, IDOR, path traversal, upload validation incl. picture bombs/SVG, dialplan and Home Assistant YAML injection, TLS versions, file permissions, contact import sanitising, CSV formula defusing, screening/follow-me injection, one-time iPhone links and phonebook keys) | all pass |
 | Accounts (Go tests): invites, single-use links, confirm-it's-you gate, session revoke, self-removal guard | pass |
 | Accounts in Chromium: setup, invite → password on an iPhone-sized screen, single-use link, sign out/in | pass |
 | Call menus & schedules in real Asterisk (Local channels sending DTMF): number → schedule → menu → key 1 rings the phone; submenu → `*` back → `0` ring group; wrong key replays; silence → fallback; direct-dial `101`; schedule follows the real clock and the `mon&tue` day syntax; Force closed renders a fixed branch | pass |
 | Call flow map in Chromium (`test/e2e/callflow.js`): search, add a key that builds a new submenu, change a schedule branch, force open, rename/remove keys, collapse dots, drag/zoom, add a catch-all number, list view, apply, iPhone layout | pass |
 | Intercom & paging in real Asterisk (SIPp phones): `*80101` reaches only 101 with `Call-Info: answer-after=0` + `Alert-Info: alert-autoanswer`; page group `800` reaches every member but not the caller; a phone on DND is skipped; *Play a recording* pages the group with the file | pass |
+| Spam screening in real Asterisk (SIPp carrier calls): a contact rings through showing the contact's name (accents folded); `1900*` prefix and withheld callers rejected; an unknown caller who presses nothing is hung up, one who presses the key is connected and remembered; `*32` from an extension blocks the last outside caller; blocked/failed callers never reach a phone | pass |
+| Follow-me in real Asterisk: unregistered desk phone → cell leg goes out the trunk to the follow-me number (stored in the route's dialable form); cell pressing nothing → call returns; cell pressing 1 → caller connected, hang-up propagates; on/off state in AstDB via the API; a number no route can dial is refused | pass |
+| Contacts, screening, follow-me, iPhone QR in Chromium (`test/e2e/people.js`): vCard import incl. an XSS name, edit, search, export, screening settings and lists, follow-me setup and route check, QR sheet, one-time link fetched like Linphone, iPhone layout | pass |
 | Home Assistant button in real Asterisk: dialling `*901` runs the AGI, the webhook receives `{"extension":"100",…}`, the caller hears a beep; with HA down the caller hears the error tone; automation pushed to HA's config API with the token | pass |
 | Provisioning: Yealink HA key = URL key (`type 17`) with the webhook URL, Grandstream falls back to the code; wallpaper served at the phone's screen size (480×272 JPEG for a T54W), needs auth, unknown picture → 404 | pass |
 | Phone settings, pictures, intercom and HA pages in Chromium (`test/e2e/phones.js`, 28 checks): bulk change, per-cell edit, reset to profile, brand warnings, picture upload/assign, profile editor, page group, intercom key, HA button with an existing webhook URL, call flow page node, iPhone layout | pass |
@@ -69,7 +72,7 @@ carrier and AI agent), real RTP, Piper and Whisper over Wyoming.
 
 ```sh
 # Security suite (use a TEST install: it creates/deletes items and trips the lockout)
-SIPDECK_PASS='your admin password' python3 test/security/sec.py
+SIPDECK_PASS='your admin password' SIPDECK_PROV=http://127.0.0.1:8088 python3 test/security/sec.py
 
 # Accounts / invites / phone layout in a real browser (fresh test install)
 SIPDECK_URL=https://127.0.0.1:8443 SIPDECK_SETUP_TOKEN_FILE=/var/lib/sipdeck/setup-token node test/e2e/accounts.js
@@ -78,6 +81,10 @@ SIPDECK_URL=https://127.0.0.1:8443 SIPDECK_SETUP_TOKEN_FILE=/var/lib/sipdeck/set
 SIPDECK_URL=https://127.0.0.1:8443 SIPDECK_SETUP_TOKEN_FILE=/var/lib/sipdeck/setup-token node test/e2e/callflow.js
 SIPDECK_URL=https://127.0.0.1:8443 SIPDECK_SETUP_TOKEN_FILE=/var/lib/sipdeck/setup-token node test/e2e/phones.js
 
+# Contacts, spam screening, follow-me, iPhone QR (fresh test install)
+SIPDECK_URL=https://127.0.0.1:8443 SIPDECK_SETUP_TOKEN_FILE=/var/lib/sipdeck/setup-token SIPDECK_PROV=http://127.0.0.1:8088 node test/e2e/people.js
+
 # SIP scenarios (sipp): see comments at the top of each file in test/sip/
 sipp -sf test/sip/reg.xml -s 100 -au 100 -ap SECRET 127.0.0.1 -m 1
+sipp -sf test/sip/carrier_followme.xml -i 127.0.0.2 -p 5070 -m 1   # follow-me cell that presses 1
 ```

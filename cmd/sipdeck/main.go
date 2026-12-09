@@ -31,9 +31,11 @@ import (
 	"github.com/gorick1/Sip/internal/gen"
 	"github.com/gorick1/Sip/internal/ha"
 	"github.com/gorick1/Sip/internal/media"
+	"github.com/gorick1/Sip/internal/mobile"
 	"github.com/gorick1/Sip/internal/pbx"
 	"github.com/gorick1/Sip/internal/pictures"
 	"github.com/gorick1/Sip/internal/provision"
+	"github.com/gorick1/Sip/internal/screen"
 	"github.com/gorick1/Sip/internal/speech"
 	"github.com/gorick1/Sip/internal/store"
 	"github.com/gorick1/Sip/internal/voicemail"
@@ -77,6 +79,7 @@ func run(log *slog.Logger) error {
 	p := &pbx.PBX{Store: st, AMI: amiClient, Media: conv, AsteriskDir: cfg.AsteriskDir,
 		Paths: gen.Paths{SoundsDir: cfg.SoundsDir, AGIAddr: cfg.AGIListenAddr}}
 	wk := wakeup.New(st, p, cfg.SoundsDir, cfg.TimeZone, log)
+	screener := &screen.Service{Store: st, SoundsDir: cfg.SoundsDir, Log: log}
 	go wk.Run(ctx)
 
 	// Devices that try to register with an unknown account are probably
@@ -98,10 +101,14 @@ func run(log *slog.Logger) error {
 
 	haButtons := &ha.Buttons{Store: st, Log: log}
 	pics := &pictures.Store{Dir: filepath.Join(cfg.DataDir, "pictures")}
+	appLinks := mobile.NewTokens()
 	go func() {
 		route := func(ctx context.Context, a *agi.Session) error {
-			if a.Path == "ha" {
+			switch a.Path {
+			case "ha":
 				return haButtons.Handle(ctx, a)
+			case "screen", "screen-block":
+				return screener.Handle(ctx, a)
 			}
 			return wk.Handle(ctx, a)
 		}
@@ -139,7 +146,7 @@ func run(log *slog.Logger) error {
 		}}
 	go tr.Run(ctx)
 
-	webSrv := &web.Server{Cfg: cfg, Store: st, PBX: p, Media: conv, Wakeup: wk, Log: log, Static: webui.FS(), SetupToken: setupToken, Transcriber: tr, HA: haButtons, Pictures: pics}
+	webSrv := &web.Server{Cfg: cfg, Store: st, PBX: p, Media: conv, Wakeup: wk, Log: log, Static: webui.FS(), SetupToken: setupToken, Transcriber: tr, HA: haButtons, Pictures: pics, Mobile: appLinks}
 	adminHTTP := &http.Server{
 		Addr:              cfg.ListenAddr,
 		Handler:           webSrv.Handler(),
@@ -150,7 +157,7 @@ func run(log *slog.Logger) error {
 		MaxHeaderBytes:    64 << 10,
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelDebug),
 	}
-	provSrv := &provision.Server{Pictures: pics, Store: st, Allow: cfg.ProvAllowCIDRs, Log: log, Server: func() string {
+	provSrv := &provision.Server{Pictures: pics, Mobile: appLinks, Store: st, Allow: cfg.ProvAllowCIDRs, Log: log, Server: func() string {
 		h := cfg.PBXHost
 		st.Read(func(s *store.State) {
 			if s.Settings.PBXHost != "" {

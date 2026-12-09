@@ -3,7 +3,7 @@
 deletes items, and deliberately triggers the login lockout at the end).
 
   SIPDECK_HOST=127.0.0.1 SIPDECK_PORT=8443 SIPDECK_USER=admin SIPDECK_PASS='...' \
-  SIPDECK_CA=/var/lib/sipdeck/tls/cert.pem python3 test/security/sec.py
+  SIPDECK_CA=/var/lib/sipdeck/tls/cert.pem SIPDECK_PROV=http://127.0.0.1:8088 python3 test/security/sec.py
 """
 import json, ssl, http.client, sys, re, time, uuid, os
 HOST=os.environ.get("SIPDECK_HOST","127.0.0.1"); PORT=int(os.environ.get("SIPDECK_PORT","8443"))
@@ -161,6 +161,52 @@ check(st==422, "Home Assistant address with a path refused -> %d"%st)
 st,j,_=req("GET","settings")
 check(isinstance(j,dict) and j.get("ha_token","") in ("","•"*8), "Home Assistant token never sent back to the browser")
 
+print("== 5c. contacts, spam screening, follow-me, iPhone links, phonebook")
+vcf=b'BEGIN:VCARD\r\nVERSION:3.0\r\nFN:<img src=x onerror=alert(1)>"; $(reboot)\r\nTEL;TYPE=CELL:+1 (555) 010-9999\r\nEND:VCARD\r\nBEGIN:VCARD\r\nVERSION:3.0\r\nFN:=HYPERLINK("http://x")\r\nTEL:5550109998\r\nEND:VCARD\r\n'
+st,j,_=req("POST","contacts/import",vcf,raw=True,ctype="text/vcard")
+check(st==200, "vCard import accepted -> %d"%st)
+st,cs,_=req("GET","contacts")
+mine=[c for c in cs if any(n["number"].endswith(("5550109999","5550109998")) for n in c.get("numbers",[]))] if isinstance(cs,list) else []
+check(len(mine)==2 and all(not re.search(r'[<>"\;$]',c["name"]) for c in mine), "imported names stripped of markup/shell characters: %s"%[c["name"] for c in mine])
+st,csv,_=req("GET","contacts/export?format=csv")
+check(isinstance(csv,bytes) and b"\n=HYPERLINK" not in csv and b",=HYPERLINK" not in csv, "CSV export defuses spreadsheet formulas")
+for c in mine: req("DELETE","contacts/"+c["id"])
+for num in ["1900)\nexten => s,1,System(id)","*","12345678901234567890123","555abc","1900**"]:
+    st,_,_=req("POST","screenlist",{"number":num,"label":"x","kind":"block"})
+    check(st==422, "screen list number %r refused -> %d"%(num[:16],st))
+st,scr,_=req("GET","screening")
+st,_,_=req("PUT","screening",{**scr,"challenge_media":"../../../etc/passwd"})
+check(st==422, "challenge greeting path traversal refused -> %d"%st)
+st,_,_=req("PUT","screening",{**scr,"block_action":"System(reboot)"})
+check(st==422, "unknown block action refused -> %d"%st)
+st,exts,_=req("GET","extensions")
+if isinstance(exts,list) and exts:
+    eid=exts[0]["id"]
+    base={"numbers":[],"mode":"after","desk_seconds":15,"cell_seconds":25,"confirm":True,"show_caller":False}
+    for nums in [["5551112222&PJSIP/evil"],["555)1112222"],["5551112222","5551112223","5551112224","5551112225"]]:
+        st,_,_=req("PUT","extensions/%s/followme"%eid,{"config":{**base,"numbers":nums}})
+        check(st==422, "follow-me numbers %r refused -> %d"%(nums[0][:18],st))
+    for h in ["evil.com/x","a b","x\r\nHost: y","-oProxyCommand=x"]:
+        st,_,_=req("POST","extensions/%s/mobile"%eid,{"host":h,"transport":"udp"})
+        check(st in (400,422), "iPhone app server %r refused -> %d"%(h[:16],st))
+    st,j,_=req("POST","extensions/%s/mobile"%eid,{"host":"","transport":"udp"})
+    check(st==200 and str(j.get("qr","")).startswith("data:image/png;base64,"), "iPhone app QR code issued -> %d"%st)
+    prov=re.sub(r"^https?://","",os.environ.get("SIPDECK_PROV","")).rstrip("/")
+    if st==200 and prov:
+        path=re.sub(r"^https?://[^/]+","",j["link"])
+        def pget(pth):
+            c=http.client.HTTPConnection(*prov.split(":"),timeout=10); c.request("GET",pth); r=c.getresponse(); return r.status, r.read()
+        s1,b1=pget(path); s2,_=pget(path)
+        check(s1==200 and b"auth_info_0" in b1 and s2==404, "one-time iPhone link works once, then is gone -> %d, %d"%(s1,s2))
+        t0=time.time(); misses=[pget("/m/"+uuid.uuid4().hex)[0] for _ in range(4)]
+        check(all(x==404 for x in misses) and time.time()-t0>=1.5, "guessed iPhone links refused and slowed down: %s"%misses)
+        s3,_=pget("/pb/"+"0"*24+"/yealink.xml")
+        check(s3 in (403,404), "phonebook with a wrong key refused -> %d"%s3)
+        s4,_=pget("/pb/../../etc/passwd")
+        check(s4 in (400,401,403,404), "phonebook path traversal refused -> %d"%s4)
+    else:
+        print("SKIP one-time link checks (set SIPDECK_PROV=http://host:8088)")
+
 print("== 6. request limits")
 st,_,_=req("POST","extensions",b'{"number":"1","name":"'+b"A"*(3<<20)+b'"}',raw=True)
 check(st in (400,413), "3 MB JSON body refused -> %d"%st)
@@ -170,7 +216,7 @@ st,_,_=req("POST","tts/preview",{"text":"a"*5000,"voice":"piper:en_US-lessac-hig
 check(st==422, "TTS text over 1500 chars refused -> %d"%st)
 
 print("== 7. stored XSS cannot execute (UI never uses innerHTML)")
-js="\n".join(l for f in ("app.js","ui.js","voice.js","flow.js","accounts.js","phonesettings.js","intercom.js") for l in open(os.path.join(REPO,"web/static",f)).read().split("\n") if not l.strip().startswith("//"))
+js="\n".join(l for f in ("app.js","ui.js","voice.js","flow.js","accounts.js","phonesettings.js","intercom.js","people.js") for l in open(os.path.join(REPO,"web/static",f)).read().split("\n") if not l.strip().startswith("//"))
 check(not re.search(r"innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function", js), "no HTML-string sinks in the front-end")
 
 print("== 8. login brute force")

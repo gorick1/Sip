@@ -20,6 +20,10 @@ type State struct {
 	PageGroups      []PageGroup      `json:"page_groups"`
 	HAActions       []HAAction       `json:"ha_actions"`
 	Pictures        []Picture        `json:"pictures"`
+	Contacts        []Contact        `json:"contacts"`
+	Screening       Screening        `json:"screening"`
+	ScreenList      []ScreenEntry    `json:"screen_list"`
+	ScreenLog       []ScreenEvent    `json:"screen_log"`
 	TimeRules       []TimeRule       `json:"time_rules"`
 	FeatureCodes    []FeatureCode    `json:"feature_codes"`
 	Media           []Media          `json:"media"`
@@ -76,6 +80,19 @@ type Extension struct {
 	Email       string   `json:"email"`
 	MOHClass    string   `json:"moh_class"` // MOH class id, optional
 	PickupGroup int      `json:"pickup_group"`
+	FollowMe    FollowMe `json:"follow_me"`
+}
+
+// FollowMe rings your cell phone(s) when the desk phone isn't answered.
+// Whether it is switched on lives in Asterisk's database (like DND), so the
+// *21 code and the web page change it instantly.
+type FollowMe struct {
+	Numbers     []string `json:"numbers"`      // up to 3 outside numbers
+	Mode        string   `json:"mode"`         // after|together
+	DeskSeconds int      `json:"desk_seconds"` // "after": ring the desk phone this long first
+	CellSeconds int      `json:"cell_seconds"` // how long the cell phones ring
+	Confirm     bool     `json:"confirm"`      // "press 1 to accept", so cell voicemail can't take the call
+	ShowCaller  bool     `json:"show_caller"`  // send the caller's number (else your own)
 }
 
 func (e *Extension) GetID() string   { return e.ID }
@@ -197,10 +214,11 @@ func (o *OutboundRoute) GetID() string   { return o.ID }
 func (o *OutboundRoute) SetID(id string) { o.ID = id }
 
 type InboundRoute struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	DID  string `json:"did"` // digits with optional leading +, or "any"
-	Dest Dest   `json:"dest"`
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	DID           string `json:"did"` // digits with optional leading +, or "any"
+	Dest          Dest   `json:"dest"`
+	SkipScreening bool   `json:"skip_screening,omitempty"` // e.g. calls back from your AI agent
 }
 
 func (i *InboundRoute) GetID() string   { return i.ID }
@@ -444,4 +462,58 @@ func (w *WakeupCall) SetID(id string) { w.ID = id }
 type Provisioning struct {
 	Username string `json:"username"`
 	Password string `json:"password"`
+}
+
+// Contact is a phone book entry. Contacts show on phones' directories, name
+// incoming calls, and always get past spam screening.
+type Contact struct {
+	ID       string          `json:"id"`
+	Name     string          `json:"name"`
+	Company  string          `json:"company,omitempty"`
+	Numbers  []ContactNumber `json:"numbers"`
+	Favorite bool            `json:"favorite,omitempty"`
+}
+
+type ContactNumber struct {
+	Label  string `json:"label"`  // mobile|home|work|other
+	Number string `json:"number"` // digits, optional leading +
+}
+
+func (c *Contact) GetID() string   { return c.ID }
+func (c *Contact) SetID(id string) { c.ID = id }
+
+// Screening decides what happens to calls from outside before they ring.
+type Screening struct {
+	Enabled        bool   `json:"enabled"`
+	Anonymous      string `json:"anonymous"`       // allow|challenge|block — withheld numbers
+	Unknown        string `json:"unknown"`         // allow|challenge — not a contact or allowed
+	BlockAction    string `json:"block_action"`    // hangup|busy|disconnected
+	ChallengeKey   string `json:"challenge_key"`   // "1"-"9", or "random"
+	ChallengeMedia string `json:"challenge_media"` // optional recording that asks for the key
+	RememberPassed bool   `json:"remember_passed"` // allow numbers that passed the challenge
+}
+
+// ScreenEntry is a number on the block or allow list. A number ending in
+// "*" is a prefix (e.g. 1900*).
+type ScreenEntry struct {
+	ID        string     `json:"id"`
+	Number    string     `json:"number"`
+	Label     string     `json:"label,omitempty"`
+	Kind      string     `json:"kind"`   // block|allow
+	Source    string     `json:"source"` // manual|challenge|phone
+	CreatedAt time.Time  `json:"created_at"`
+	Hits      int        `json:"hits"`
+	LastHit   *time.Time `json:"last_hit,omitempty"`
+}
+
+func (e *ScreenEntry) GetID() string   { return e.ID }
+func (e *ScreenEntry) SetID(id string) { e.ID = id }
+
+// ScreenEvent is one screened call (the newest 200 are kept).
+type ScreenEvent struct {
+	Time    time.Time `json:"time"`
+	Number  string    `json:"number"`
+	Name    string    `json:"name,omitempty"`
+	DID     string    `json:"did,omitempty"`
+	Verdict string    `json:"verdict"` // contact|allowed|passed|failed|blocked|anonymous|unknown
 }

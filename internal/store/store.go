@@ -195,6 +195,8 @@ func Defaults() *State {
 		{Code: "*8", Name: "Call pickup", Action: "pickup"},
 		{Code: "*76", Name: "Toggle do not disturb", Action: "dnd"},
 		{Code: "*80", Name: "Intercom", Action: "intercom"},
+		{Code: "*21", Name: "Toggle follow-me", Action: "followme"},
+		{Code: "*32", Name: "Block the last caller", Action: "block_last"},
 	}
 	for i := range codes {
 		codes[i].ID = NewID()
@@ -250,6 +252,34 @@ func fillDefaults(st *State) {
 		sp.Language = "en"
 	}
 	ensureBuiltin(st, FeatureCode{Code: "*80", Name: "Intercom", Action: "intercom"})
+	ensureBuiltin(st, FeatureCode{Code: "*21", Name: "Toggle follow-me", Action: "followme"})
+	ensureBuiltin(st, FeatureCode{Code: "*32", Name: "Block the last caller", Action: "block_last"})
+	sc := &st.Screening
+	if sc.Anonymous == "" {
+		sc.Anonymous = "allow"
+	}
+	if sc.Unknown == "" {
+		sc.Unknown = "allow"
+	}
+	if sc.BlockAction == "" {
+		sc.BlockAction = "disconnected"
+	}
+	if sc.ChallengeKey == "" {
+		sc.ChallengeKey = "random"
+		sc.RememberPassed = true
+	}
+	for i := range st.Extensions {
+		fm := &st.Extensions[i].FollowMe
+		if fm.Mode == "" {
+			fm.Mode = "after"
+		}
+		if fm.DeskSeconds == 0 {
+			fm.DeskSeconds = 15
+		}
+		if fm.CellSeconds == 0 {
+			fm.CellSeconds = 25
+		}
+	}
 	w := &st.Wakeup
 	if w.SnoozeMinutes == 0 {
 		w.SnoozeMinutes = 9

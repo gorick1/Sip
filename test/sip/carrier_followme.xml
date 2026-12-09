@@ -1,0 +1,57 @@
+<?xml version="1.0"?>
+<!-- Fake carrier for follow-me: answers the call to the cell, presses 1 at the
+     "press 1 to accept" prompt, talks for 4 s, then hangs up.
+     sipp -sf test/sip/carrier_followme.xml -i 127.0.0.2 -p 5070 -m 1 -min_rtp_port 16400 -max_rtp_port 16500
+     (point a trunk at 127.0.0.2:5070, turn follow-me on for an extension, call it) -->
+<scenario name="carrier answers">
+<recv request="INVITE"><action><ereg regexp=".*" search_in="hdr" header="From:" check_it="true" assign_to="1"/><ereg regexp="sip:[^>;]*" search_in="hdr" header="Contact:" check_it="true" assign_to="2"/></action></recv>
+<send><![CDATA[
+SIP/2.0 180 Ringing
+[last_Via:]
+[last_From:]
+[last_To:];tag=[pid]u
+[last_Call-ID:]
+[last_CSeq:]
+Content-Length: 0
+
+]]></send>
+<pause milliseconds="1000"/>
+<send><![CDATA[
+SIP/2.0 200 OK
+[last_Via:]
+[last_From:]
+[last_To:];tag=[pid]u
+[last_Call-ID:]
+[last_CSeq:]
+Contact: <sip:cell@[local_ip]:[local_port]>
+Content-Type: application/sdp
+Content-Length: [len]
+
+v=0
+o=u 1 1 IN IP4 [local_ip]
+s=-
+c=IN IP4 [local_ip]
+t=0 0
+m=audio [media_port] RTP/AVP 0 101
+a=rtpmap:0 PCMU/8000
+a=rtpmap:101 telephone-event/8000
+a=fmtp:101 0-16
+
+]]></send>
+<recv request="ACK"/>
+<pause milliseconds="2500"/>
+<nop><action><exec play_pcap_audio="/usr/share/sip-tester/dtmf_2833_1.pcap"/></action></nop>
+<pause milliseconds="4000"/>
+<send retrans="500"><![CDATA[
+BYE [$2] SIP/2.0
+Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]
+From: <sip:cell@[local_ip]>;tag=[pid]u
+To: [$1]
+Call-ID: [call_id]
+CSeq: 1 BYE
+Max-Forwards: 70
+Content-Length: 0
+
+]]></send>
+<recv response="200"/>
+</scenario>

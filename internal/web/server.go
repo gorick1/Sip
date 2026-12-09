@@ -20,6 +20,7 @@ import (
 	"github.com/gorick1/Sip/internal/config"
 	"github.com/gorick1/Sip/internal/ha"
 	"github.com/gorick1/Sip/internal/media"
+	"github.com/gorick1/Sip/internal/mobile"
 	"github.com/gorick1/Sip/internal/pbx"
 	"github.com/gorick1/Sip/internal/pictures"
 	"github.com/gorick1/Sip/internal/store"
@@ -40,6 +41,7 @@ type Server struct {
 	Transcriber *voicemail.Transcriber
 	HA          *ha.Buttons
 	Pictures    *pictures.Store
+	Mobile      *mobile.Tokens
 
 	prevOnce  sync.Once
 	prev      *previewStore

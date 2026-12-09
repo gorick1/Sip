@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/gorick1/Sip/internal/discovery"
+	"github.com/gorick1/Sip/internal/mobile"
 	"github.com/gorick1/Sip/internal/pictures"
 	"github.com/gorick1/Sip/internal/store"
 )
@@ -40,6 +41,9 @@ type Input struct {
 	// call the webhook straight from the phone.
 	HABase     string
 	HAWebhooks map[string]string
+	// Phonebook is the base URL of the shared phone book
+	// (http://host:port/pb/<key>), set when served over HTTP.
+	Phonebook string
 }
 
 // BuildInput resolves a phone's extension and profiles. ok is false when the
@@ -299,6 +303,13 @@ func yealink(in Input) string {
 		w("wallpaper_upload.url", in.Wallpaper)
 		w("phone_setting.backgrounds", "Config:"+in.WallpaperFile)
 	}
+	if in.Phonebook != "" {
+		w("remote_phonebook.data.1.url", in.Phonebook+"/yealink.xml")
+		w("remote_phonebook.data.1.name", "Contacts")
+		w("features.remote_phonebook.enable", "1")
+		w("features.remote_phonebook.flash_time", "3600")
+		w("directory.incoming_call_match_enable", "1")
+	}
 	return b.String()
 }
 
@@ -361,6 +372,11 @@ func grandstream(in Input) string {
 	if in.Wallpaper != "" {
 		set(2916, "1") // wallpaper source: download
 		set(2917, in.Wallpaper)
+	}
+	if in.Phonebook != "" {
+		set(330, "1")                                         // phone book XML download: HTTP
+		set(331, strings.TrimPrefix(in.Phonebook, "http://")) // server path; the phone adds /phonebook.xml
+		set(332, "240")                                       // refresh every 4 hours
 	}
 	type cfg struct {
 		XMLName xml.Name `xml:"gs_provision"`
@@ -463,6 +479,7 @@ type Server struct {
 	Allow    []netip.Prefix
 	Server   func() string // PBX address phones should use
 	Log      *slog.Logger
+	Mobile   *mobile.Tokens
 }
 
 var (
@@ -472,6 +489,9 @@ var (
 	rePolyC   = regexp.MustCompile(`^/([0-9a-fA-F]{12})-sipdeck\.cfg$`)
 	reCommon  = regexp.MustCompile(`^/(y0000000000[0-9a-f]{2}\.cfg|000000000000\.cfg|cfg\.xml)$`)
 	reWall    = regexp.MustCompile(`^/wp-([0-9a-f]{12})-([0-9a-f]{16})\.jpg$`)
+	reMobile  = regexp.MustCompile(`^/m/([A-Za-z0-9_-]{32})$`)
+	rePB      = regexp.MustCompile(`^/pb/([0-9a-f]{24})/(phonebook|yealink)\.xml$`)
+	rePolyDir = regexp.MustCompile(`^/([0-9a-fA-F]{12})-directory\.xml$`)
 	reHostHdr = regexp.MustCompile(`^[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$|^\[[0-9a-fA-F:.]{2,45}\](:[0-9]{1,5})?$`)
 )
 
@@ -499,6 +519,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ua := r.UserAgent()
 
+	// One-time app setup links and the phone book carry their own secret
+	// in the URL (apps and some phones can't send a password).
+	if m := reMobile.FindStringSubmatch(path); m != nil {
+		s.serveMobile(w, m[1])
+		return
+	}
+	if m := rePB.FindStringSubmatch(path); m != nil {
+		s.servePhonebook(w, m[1], m[2])
+		return
+	}
+
 	var mac, kind string
 	if m := rePolyC.FindStringSubmatch(path); m != nil {
 		mac, kind = m[1], "poly-config"
@@ -508,6 +539,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		mac, kind = m[1], "grandstream"
 	} else if m := reWall.FindStringSubmatch(path); m != nil {
 		mac, kind = m[1], "wallpaper"
+	} else if m := rePolyDir.FindStringSubmatch(path); m != nil {
+		mac, kind = m[1], "poly-directory"
 	} else if reCommon.MatchString(path) {
 		kind = "common"
 	} else {
@@ -545,6 +578,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.serveWallpaper(w, r, mac, reWall.FindStringSubmatch(path)[2])
 		return
 	}
+	if kind == "poly-directory" {
+		var body string
+		s.Store.Read(func(st *store.State) { body = PolyDirectory(Phonebook(st)) })
+		w.Header().Set("Content-Type", "application/xml")
+		w.Write([]byte(body))
+		return
+	}
 
 	var in Input
 	var found, hasExt bool
@@ -562,6 +602,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if reHostHdr.MatchString(r.Host) {
 		in.SetWallpaper("http://" + creds.Username + ":" + creds.Password + "@" + r.Host)
+		in.Phonebook = "http://" + r.Host + "/pb/" + PhonebookKey(creds)
 	}
 	var body, ctype string
 	switch {
@@ -626,4 +667,55 @@ func (s *Server) serveWallpaper(w http.ResponseWriter, r *http.Request, mac, pic
 	}
 	w.Header().Set("Content-Type", "image/jpeg")
 	w.Write(b)
+}
+
+func (s *Server) servePhonebook(w http.ResponseWriter, key, kind string) {
+	var body string
+	ok := false
+	s.Store.Read(func(st *store.State) {
+		if subtle.ConstantTimeCompare([]byte(key), []byte(PhonebookKey(st.Provisioning))) != 1 {
+			return
+		}
+		ok = true
+		es := Phonebook(st)
+		if kind == "yealink" {
+			body = YealinkPhonebook(es)
+		} else {
+			body = GrandstreamPhonebook(es)
+		}
+	})
+	if !ok {
+		time.Sleep(500 * time.Millisecond)
+		http.NotFound(w, nil)
+		return
+	}
+	w.Header().Set("Content-Type", "application/xml")
+	w.Write([]byte(body))
+}
+
+func (s *Server) serveMobile(w http.ResponseWriter, tok string) {
+	if s.Mobile == nil {
+		http.NotFound(w, nil)
+		return
+	}
+	extID, host, transport, ok := s.Mobile.Take(tok)
+	var body string
+	if ok {
+		ok = false
+		s.Store.Read(func(st *store.State) {
+			for _, e := range st.Extensions {
+				if e.ID == extID {
+					body, ok = mobile.LinphoneXML(e, host, st.Settings.SIPPort, transport), true
+				}
+			}
+		})
+	}
+	if !ok {
+		time.Sleep(500 * time.Millisecond)
+		http.Error(w, "This setup link was already used or has expired. Make a new QR code in SipDeck.", http.StatusNotFound)
+		return
+	}
+	s.Log.Info("phone app set up by QR", "extension_id", extID)
+	w.Header().Set("Content-Type", "application/xml")
+	w.Write([]byte(body))
 }
