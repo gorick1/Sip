@@ -1,0 +1,26 @@
+# Test SipDeck on any Linux machine on your LAN without touching FreePBX:
+#   docker compose up -d --build && docker compose logs sipdeck | grep -A4 "test server"
+#
+# Uses host networking, so the machine must not already run something on
+# 5060/udp, 8443, 8088 or 10000-20000/udp. If it does (e.g. the FreePBX box),
+# change the SIP port in SipDeck > Settings (e.g. 5062) before adding phones.
+services:
+  sipdeck:
+    build: .
+    image: sipdeck:test
+    container_name: sipdeck
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      TZ: America/New_York
+      # SIPDECK_PBX_HOST: 192.168.1.50   # auto-detected if omitted
+    volumes:
+      - sipdeck-data:/var/lib/sipdeck
+      - sipdeck-asterisk:/etc/asterisk
+      - sipdeck-voicemail:/var/spool/asterisk/voicemail
+      - sipdeck-sounds:/var/lib/asterisk/sounds/sipdeck
+volumes:
+  sipdeck-data:
+  sipdeck-asterisk:
+  sipdeck-voicemail:
+  sipdeck-sounds:

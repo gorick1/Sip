@@ -27,6 +27,20 @@ See [`docs/DESIGN.md`](docs/DESIGN.md) for the full plan and security design.
 | **Voicemail** | Per-extension boxes; listen to and delete messages in the browser; MWI on phones. Optional **Whisper** transcription shown next to each message and sent to Home Assistant. |
 | **Wake-up calls** | Callers dial `*62`, pick a **character** from your **menus**, key in the time (HHMM; optional AM/PM and repeat prompts), and hear the character confirm. At wake time SipDeck calls the extension, plays that character’s wake-up recording, and offers “1 = I’m up, 2 = snooze”. Retries if unanswered, daily/weekday repeats, schedule from the web too, and optional **Home Assistant webhook** events (scheduled / done / missed) for automations. |
 
+## Try it first with Docker (any Linux box, leaves FreePBX alone)
+
+```sh
+git clone https://github.com/gorick1/Sip && cd Sip
+docker compose up -d --build
+docker compose logs sipdeck | grep -A3 "test server"   # URL + one-time setup token
+```
+
+The container runs Asterisk and SipDeck together with host networking (SIP and
+RTP need it). The host must not already use 5060/udp, 8443, 8088 or
+10000-20000/udp; on a machine that does, change the SIP port in Settings first.
+Data lives in Docker volumes; `docker compose down -v` wipes the test install.
+Run the test suites from `docs/TESTING.md` against it.
+
 ## Install (Debian 12 / Ubuntu 22.04+)
 
 ```bash
