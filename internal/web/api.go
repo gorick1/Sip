@@ -1,7 +1,6 @@
 package web
 
 import (
-	"bufio"
 	"fmt"
 	"net/http"
 	"os"
@@ -17,6 +16,7 @@ import (
 	"github.com/gorick1/Sip/internal/media"
 	"github.com/gorick1/Sip/internal/provision"
 	"github.com/gorick1/Sip/internal/store"
+	"github.com/gorick1/Sip/internal/voicemail"
 )
 
 // Telnyx SIP signalling ranges (editable per trunk in the UI).
@@ -33,6 +33,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/provisioning", a(s.handleProvInfo))
 	s.mux.HandleFunc("POST /api/provisioning/rotate", a(s.handleProvRotate))
 	s.mux.HandleFunc("POST /api/extensions/{id}/reveal", a(s.handleRevealSecret))
+	s.speechRoutes()
 
 	s.mux.HandleFunc("GET /api/discovery", a(s.handleDiscoveryList))
 	s.mux.HandleFunc("POST /api/discovery/scan", a(s.handleScan))
@@ -916,14 +917,6 @@ var (
 	reVMMsg    = regexp.MustCompile(`^msg[0-9]{4}$`)
 )
 
-type vmMessage struct {
-	Folder   string    `json:"folder"`
-	ID       string    `json:"id"`
-	CallerID string    `json:"callerid"`
-	Time     time.Time `json:"time"`
-	Duration int       `json:"duration"`
-}
-
 func (s *Server) vmBox(ext string) (string, bool) {
 	ok := false
 	s.Store.Read(func(st *store.State) {
@@ -940,42 +933,21 @@ func (s *Server) vmBox(ext string) (string, bool) {
 }
 
 func (s *Server) handleVMList(w http.ResponseWriter, r *http.Request, _ *auth.Session) {
-	dir, ok := s.vmBox(r.PathValue("ext"))
-	if !ok {
+	ext := r.PathValue("ext")
+	if _, ok := s.vmBox(ext); !ok {
 		jsonErr(w, http.StatusNotFound, "no such mailbox")
 		return
 	}
-	out := []vmMessage{}
-	for _, folder := range []string{"INBOX", "Old", "Urgent"} {
-		entries, _ := os.ReadDir(filepath.Join(dir, folder))
-		for _, e := range entries {
-			name := strings.TrimSuffix(e.Name(), ".txt")
-			if !strings.HasSuffix(e.Name(), ".txt") || !reVMMsg.MatchString(name) {
-				continue
-			}
-			m := vmMessage{Folder: folder, ID: name}
-			if f, err := os.Open(filepath.Join(dir, folder, e.Name())); err == nil {
-				sc := bufio.NewScanner(f)
-				for sc.Scan() {
-					k, v, _ := strings.Cut(sc.Text(), "=")
-					switch k {
-					case "callerid":
-						m.CallerID = discovery.Clean(v)
-					case "origtime":
-						if n, err := strconv.ParseInt(v, 10, 64); err == nil {
-							m.Time = time.Unix(n, 0)
-						}
-					case "duration":
-						m.Duration, _ = strconv.Atoi(v)
-					}
-				}
-				f.Close()
-			}
-			out = append(out, m)
+	msgs := voicemail.List(s.Cfg.VoicemailDir, ext)
+	for i := range msgs {
+		if s.Transcriber != nil {
+			msgs[i].Transcript = s.Transcriber.Transcript(msgs[i].MsgID)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Time.After(out[j].Time) })
-	jsonOut(w, http.StatusOK, out)
+	if msgs == nil {
+		msgs = []voicemail.Message{}
+	}
+	jsonOut(w, http.StatusOK, msgs)
 }
 
 func (s *Server) vmPath(r *http.Request) (string, string, bool) {

@@ -238,6 +238,16 @@ func fillDefaults(st *State) {
 	if s.LocalNets == nil {
 		s.LocalNets = []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"}
 	}
+	sp := &st.Speech
+	if sp.PiperPort == 0 {
+		sp.PiperPort = 10200
+	}
+	if sp.WhisperPort == 0 {
+		sp.WhisperPort = 10300
+	}
+	if sp.Language == "" {
+		sp.Language = "en"
+	}
 	w := &st.Wakeup
 	if w.SnoozeMinutes == 0 {
 		w.SnoozeMinutes = 9

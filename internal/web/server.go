@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gorick1/Sip/internal/auth"
@@ -19,6 +20,7 @@ import (
 	"github.com/gorick1/Sip/internal/media"
 	"github.com/gorick1/Sip/internal/pbx"
 	"github.com/gorick1/Sip/internal/store"
+	"github.com/gorick1/Sip/internal/voicemail"
 	"github.com/gorick1/Sip/internal/wakeup"
 )
 
@@ -32,6 +34,10 @@ type Server struct {
 	Static     fs.FS
 	SetupToken string
 
+	Transcriber *voicemail.Transcriber
+
+	prevOnce  sync.Once
+	prev      *previewStore
 	sessions  *auth.Sessions
 	limiter   *auth.Limiter
 	uploadSem chan struct{}

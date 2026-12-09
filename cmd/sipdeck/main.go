@@ -32,7 +32,9 @@ import (
 	"github.com/gorick1/Sip/internal/media"
 	"github.com/gorick1/Sip/internal/pbx"
 	"github.com/gorick1/Sip/internal/provision"
+	"github.com/gorick1/Sip/internal/speech"
 	"github.com/gorick1/Sip/internal/store"
+	"github.com/gorick1/Sip/internal/voicemail"
 	"github.com/gorick1/Sip/internal/wakeup"
 	"github.com/gorick1/Sip/internal/web"
 	webui "github.com/gorick1/Sip/web"
@@ -113,7 +115,21 @@ func run(log *slog.Logger) error {
 		os.Remove(filepath.Join(cfg.DataDir, "setup-token"))
 	}
 
-	webSrv := &web.Server{Cfg: cfg, Store: st, PBX: p, Media: conv, Wakeup: wk, Log: log, Static: webui.FS(), SetupToken: setupToken}
+	tr := &voicemail.Transcriber{Store: st, Spool: cfg.VoicemailDir, Dir: filepath.Join(cfg.DataDir, "transcripts"), Log: log,
+		Config: func() (speech.Config, bool) {
+			var sp store.Speech
+			st.Read(func(s *store.State) { sp = s.Speech })
+			return web.SpeechConfig(sp), sp.Transcribe
+		},
+		OnNew: func(m voicemail.Message) {
+			var url string
+			st.Read(func(s *store.State) { url = s.Settings.HAWebhookURL })
+			voicemail.PostWebhook(url, map[string]any{"event": "voicemail", "mailbox": m.Mailbox, "callerid": m.CallerID,
+				"duration": m.Duration, "transcript": m.Transcript, "time": m.Time.Format(time.RFC3339)}, log)
+		}}
+	go tr.Run(ctx)
+
+	webSrv := &web.Server{Cfg: cfg, Store: st, PBX: p, Media: conv, Wakeup: wk, Log: log, Static: webui.FS(), SetupToken: setupToken, Transcriber: tr}
 	adminHTTP := &http.Server{
 		Addr:              cfg.ListenAddr,
 		Handler:           webSrv.Handler(),

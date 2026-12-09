@@ -22,6 +22,7 @@ type State struct {
 	Wakeup          Wakeup           `json:"wakeup"`
 	WakeupCalls     []WakeupCall     `json:"wakeup_calls"`
 	Provisioning    Provisioning     `json:"provisioning"`
+	Speech          Speech           `json:"speech"`
 	Dirty           bool             `json:"dirty"`
 	AppliedAt       *time.Time       `json:"applied_at,omitempty"`
 }
@@ -211,6 +212,10 @@ type Media struct {
 	Seconds   float64   `json:"seconds"`
 	Bytes     int64     `json:"bytes"`
 	CreatedAt time.Time `json:"created_at"`
+	// Set when the file was generated from text, so it can be edited later.
+	Text  string `json:"text,omitempty"`
+	Voice string `json:"voice,omitempty"`
+	Style string `json:"style,omitempty"`
 }
 
 type MOHClass struct {
@@ -275,6 +280,21 @@ type Character struct {
 	Wake    string `json:"wake"`     // the wake-up message itself
 	Snooze  string `json:"snooze"`   // played when snoozing
 	Goodbye string `json:"goodbye"`  // played once awake
+	Voice   string `json:"voice"`    // default text-to-speech voice for this character
+	Style   string `json:"style"`    // delivery directions, e.g. "a cheerful pirate"
+}
+
+// Speech configures text-to-speech and transcription engines.
+type Speech struct {
+	PiperHost     string `json:"piper_host"` // Home Assistant / Wyoming Piper
+	PiperPort     int    `json:"piper_port"`
+	WhisperHost   string `json:"whisper_host"` // Wyoming Whisper
+	WhisperPort   int    `json:"whisper_port"`
+	Language      string `json:"language"`
+	DefaultVoice  string `json:"default_voice"`
+	Transcribe    bool   `json:"transcribe"` // transcribe voicemail with Whisper
+	OpenAIKey     string `json:"openai_key,omitempty"`
+	ElevenLabsKey string `json:"elevenlabs_key,omitempty"`
 }
 
 func (c *Character) GetID() string   { return c.ID }

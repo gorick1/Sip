@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Every value that can end up in an Asterisk config file, a dialplan
@@ -36,6 +38,8 @@ var (
 	reDigit    = regexp.MustCompile(`^[0-9*#]$`)
 	reProvUser = regexp.MustCompile(`^[a-z0-9]{6,32}$`)
 	reProvPass = regexp.MustCompile(`^[A-Za-z0-9]{16,64}$`)
+	reVoice    = regexp.MustCompile(`^(piper|openai|elevenlabs):[A-Za-z0-9_.\-]{1,64}(#[A-Za-z0-9_.\-]{1,64})?$`)
+	reAPIKey   = regexp.MustCompile(`^[A-Za-z0-9_\-.:]{10,256}$`)
 	reHHMM     = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
 	reKeyValue = regexp.MustCompile(`^[0-9*#+]{0,32}$`)
 )
@@ -188,6 +192,8 @@ func (s *State) Validate() error {
 		addID("media", m.ID)
 		v.check(len(m.Name) > 0 && len(m.Name) <= 80 && reUA.MatchString(m.Name), "media name invalid")
 		v.check(in(m.Category, MediaCats), "media category invalid")
+		v.check(validFreeText(m.Text, 1500) && validFreeText(m.Style, 500), "media text invalid")
+		v.check(m.Voice == "" || reVoice.MatchString(m.Voice), "media voice invalid")
 	}
 	for _, c := range s.MOHClasses {
 		addID("moh", c.ID)
@@ -391,6 +397,8 @@ func (s *State) Validate() error {
 	for _, c := range w.Characters {
 		addID("character", c.ID)
 		v.check(reName.MatchString(c.Name), "character name %q invalid", c.Name)
+		v.check(c.Voice == "" || reVoice.MatchString(c.Voice), "character %s voice invalid", c.Name)
+		v.check(validFreeText(c.Style, 500), "character %s style is too long", c.Name)
 		for name, id := range map[string]string{"intro": c.Intro, "ask time": c.AskTime, "confirm": c.Confirm,
 			"wake": c.Wake, "snooze": c.Snooze, "goodbye": c.Goodbye} {
 			mediaRef("character "+c.Name+" "+name, id)
@@ -430,9 +438,33 @@ func (s *State) Validate() error {
 		v.check(reHHMM.MatchString(c.Time), "wake-up call time must be HH:MM")
 	}
 
+	sp := s.Speech
+	v.check(sp.PiperHost == "" || ValidHost(sp.PiperHost), "Piper host is not a valid host name or IP")
+	v.check(sp.WhisperHost == "" || ValidHost(sp.WhisperHost), "Whisper host is not a valid host name or IP")
+	v.check(sp.PiperPort >= 1 && sp.PiperPort <= 65535 && sp.WhisperPort >= 1 && sp.WhisperPort <= 65535, "voice server ports must be 1-65535")
+	v.check(reLanguage.MatchString(sp.Language), "speech language must look like en or en_US")
+	v.check(sp.DefaultVoice == "" || reVoice.MatchString(sp.DefaultVoice), "default voice invalid")
+	v.check(sp.OpenAIKey == "" || reAPIKey.MatchString(sp.OpenAIKey), "OpenAI key has unexpected characters")
+	v.check(sp.ElevenLabsKey == "" || reAPIKey.MatchString(sp.ElevenLabsKey), "ElevenLabs key has unexpected characters")
+	v.check(!sp.Transcribe || sp.WhisperHost != "", "set a Whisper address to transcribe voicemail")
+
 	v.check(reProvUser.MatchString(s.Provisioning.Username) && reProvPass.MatchString(s.Provisioning.Password),
 		"provisioning credentials invalid")
 	return v.err()
+}
+
+// validFreeText accepts UTF-8 text without control characters (metadata only:
+// never written to Asterisk or phone configs).
+func validFreeText(s string, max int) bool {
+	if !utf8.ValidString(s) || utf8.RuneCountInString(s) > max {
+		return false
+	}
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
 }
 
 func checkKeys(v *verr, where string, keys []Key) {
