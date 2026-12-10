@@ -1,4 +1,4 @@
-import { h, clear, api, setCSRF, toast, attempt, modal, confirmBox, fmtTime, fmtSecs, pill, field, form, table, icon, tile, busy, onReauth } from './ui.js';
+import { h, clear, api, setCSRF, toast, attempt, modal, confirmBox, fmtTime, fmtSecs, pill, field, form, table, icon, tile, busy, onReauth, setPageIcon, provURL } from './ui.js';
 import { accountsPage, reauthSheet, inviteScreen, installHint, installCard, isStandalone, initial } from './accounts.js';
 import { ttsSheet, voicePage, voicePicker, playButton, voiceLabel } from './voice.js';
 import { flowPage } from './flow.js';
@@ -56,7 +56,7 @@ const NAV = [
   ['Audio', null],
   ['', 'Voice studio', 'voice', 'wave', 'purple'],
   ['', 'Media & hold music', 'media', 'music', 'red'],
-  ['', 'Music', 'music', 'wave', 'pink'],
+  ['', 'Music', 'music', 'speaker', 'pink'],
   ['', 'Voicemail', 'voicemail', 'voicemail', 'cyan'],
   ['', 'Wake-up calls', 'wakeup', 'alarm', 'orange'],
   ['System', null],
@@ -246,6 +246,7 @@ async function route() {
   for (const a of tabbar.querySelectorAll('a')) a.classList.toggle('active', a.dataset.route === name || (inMore && a.dataset.route === 'more'));
   window.scrollTo(0, 0);
   const label = NAV.find((n) => n[2] === name)?.[1] || (name === 'more' ? 'More' : null);
+  setPageIcon(NAV.find((n) => n[2] === name)?.[3]);
   document.title = label && name !== 'dashboard' ? `${label} · SipDeck` : 'SipDeck';
   // Each visit renders into its own view: if you move on before a slow page
   // finishes, its late output lands in a detached element, not on top of the
@@ -361,15 +362,15 @@ function keysField(label, key, hint) {
             h('button', { class: 'btn small danger', type: 'button', title: 'Remove', onclick: () => { rows.splice(i, 1); draw(); } }, '✕')];
         })),
       h('datalist', { id: 'extlist' }, L.extensions.map((e) => h('option', { value: e.number }, e.name))),
-      h('div', { class: 'row mt' }, h('button', { class: 'btn small', type: 'button', onclick: () => { rows.push({ type: 'blf', value: '', label: '' }); draw(); } }, '+ Add key'),
+      h('div', { class: 'row mt' }, h('button', { class: 'btn small', type: 'button', onclick: () => { rows.push({ type: 'blf', value: '', label: '' }); draw(); } }, icon('plus'), 'Add key'),
         h('button', { class: 'btn small', type: 'button', onclick: () => {
           for (const e of L.extensions) if (!rows.some((r) => r.type === 'blf' && r.value === e.number)) rows.push({ type: 'blf', value: e.number, label: e.name.slice(0, 24) });
           draw();
-        } }, '+ BLF for every extension'),
+        } }, icon('plus'), 'BLF for every extension'),
         h('button', { class: 'btn small', type: 'button', onclick: () => {
           for (const e of L.extensions) if (!rows.some((r) => r.type === 'intercom' && r.value === e.number)) rows.push({ type: 'intercom', value: e.number, label: ('Intercom ' + e.name).slice(0, 24) });
           draw();
-        } }, '+ Intercom for every extension')));
+        } }, icon('plus'), 'Intercom for every extension')));
     };
     draw();
     return { el: h('div', { class: 'field' }, h('label', {}, label), box, hint ? h('div', { class: 'hint' }, hint) : null),
@@ -471,7 +472,7 @@ PAGES.dashboard = async (c) => {
 
   c.append(h('h2', {}, 'Next wake-up calls'));
   c.append(table([{ label: 'When', get: (w) => fmtTime(w.at) }, { label: 'Extension', get: (w) => extName(w.extension_id) }, { label: 'Status', get: (w) => pill(w.status) }],
-    s.upcoming_wakeups || [], 'None scheduled.'));
+    s.upcoming_wakeups || [], 'None scheduled.', { icon: 'alarm', class: 'compact' }));
 };
 
 PAGES.extensions = crudPage({
@@ -546,7 +547,7 @@ PAGES.trunks = async (c) => {
           h('input', { type: 'text', placeholder: 'X-Agent-Id', value: r.name, oninput: (e) => { r.name = e.target.value.trim(); } }),
           h('input', { type: 'text', placeholder: 'value', value: r.value, oninput: (e) => { r.value = e.target.value; } }),
           h('button', { class: 'btn small danger', type: 'button', onclick: () => { rows.splice(i, 1); draw(); } }, '✕'))));
-        box.append(h('button', { class: 'btn small', type: 'button', onclick: () => { rows.push({ name: 'X-', value: '' }); draw(); } }, '+ Header')); };
+        box.append(h('button', { class: 'btn small', type: 'button', onclick: () => { rows.push({ name: 'X-', value: '' }); draw(); } }, icon('plus'), 'Header')); };
         draw();
         return { el: h('div', { class: 'field' }, h('label', {}, 'Extra SIP headers (sent on every call — e.g. which AI agent or prompt to use)'), box), get: () => rows };
       } }] : []),
@@ -560,7 +561,7 @@ PAGES.trunks = async (c) => {
     if (ok) { toast('Saved'); route(); }
   };
   header(c, 'Trunks', 'Connections to the outside world: Telnyx for phone numbers, your AI voice agent, and Home Assistant Assist.',
-    Object.entries(KIND).map(([k, l]) => h('button', { class: 'btn' + (k === 'telnyx' ? ' primary' : ''), onclick: () => edit(null, k) }, '+ ' + l)));
+    Object.entries(KIND).map(([k, l]) => h('button', { class: 'btn' + (k === 'telnyx' ? ' primary' : ''), onclick: () => edit(null, k) }, icon('plus'), l)));
   c.append(table([{ label: 'Name', get: (t) => h('b', {}, t.name) }, { label: 'Type', get: (t) => KIND[t.kind] }, { label: 'Server', get: (t) => h('span', { class: 'mono' }, `${t.host}:${t.port}/${t.transport}`) },
     { label: 'Status', get: (t) => {
       if (!t.enabled) return pill('Off');
@@ -717,7 +718,7 @@ PAGES.phones = async (c) => {
   };
 
   c.append(h('div', { class: 'toolbar mt' }, h('h2', {}, `Your phones (${phones?.length || 0})`), h('span', { class: 'spacer' }),
-    h('button', { class: 'btn', onclick: () => editPhone(null) }, '+ Add manually')));
+    h('button', { class: 'btn', onclick: () => editPhone(null) }, icon('plus'), 'Add manually')));
   const all = h('input', { type: 'checkbox', title: 'Select all', onchange: (e) => {
     for (const cb of c.querySelectorAll('input[data-phone]')) { cb.checked = e.target.checked; cb.dispatchEvent(new Event('change')); }
   } });
@@ -736,10 +737,10 @@ PAGES.phones = async (c) => {
       h('button', { class: 'btn small danger', onclick: async () => { if (await confirmBox('Remove this phone? Its extension is kept.')) { await attempt(() => api('DELETE', '/phones/' + p.id), 'Removed'); route(); } } }, 'Remove')] }],
   phones || [], 'No phones adopted yet.'));
 
-  const url = h('code', { class: 'mono' }, prov.url);
+  const pu = provURL(prov);
   c.append(h('div', { class: 'card mt' }, h('h2', { class: 'mb' }, 'Provisioning server'),
     h('p', {}, 'Set this as the phones’ provisioning / auto-provision server URL, or hand it out with DHCP option 66:'),
-    h('div', { class: 'row' }, url, h('button', { class: 'btn small', onclick: () => navigator.clipboard.writeText(prov.url).then(() => toast('Copied')) }, 'Copy'),
+    h('div', { class: 'row' }, pu.code, pu.show, pu.copy,
       h('button', { class: 'btn small', onclick: async () => { if (await confirmBox('Phones using the old password will stop updating until you change their URL.', 'Rotate password')) { await attempt(() => api('POST', '/provisioning/rotate'), 'Password rotated'); route(); } } }, 'Rotate password')),
     h('p', { class: 'muted' }, 'It only answers devices on your local networks, and only gives configs to phones you have adopted.')));
 
@@ -866,7 +867,7 @@ PAGES.wakeup = async (c) => {
         { key: 'character_id', label: 'Character', type: 'select', blank: 'Default (time announcement)', options: charOpts }]);
       if (await modal('Schedule a wake-up call', f.el, { onSave: () => api('POST', '/wakeupcalls', f.values()) })) { toast('Scheduled'); route(); }
     };
-    inner.append(h('div', { class: 'toolbar' }, h('span', { class: 'spacer' }), h('button', { class: 'btn primary', onclick: add }, '+ Schedule')));
+    inner.append(h('div', { class: 'toolbar' }, h('span', { class: 'spacer' }), h('button', { class: 'btn primary', onclick: add }, icon('plus'), 'Schedule')));
     const kind = { scheduled: 'ok', calling: 'warn', missed: 'bad', done: '', cancelled: '' };
     inner.append(table([
       { label: 'When', get: (w) => [h('b', {}, fmtTime(w.at)), w.repeat !== 'once' ? [' ', pill(w.repeat)] : null] },
@@ -923,7 +924,7 @@ PAGES.wakeup = async (c) => {
               fill();
               box.append(h('div', { class: 'row ordrow' }, 'Press', d, act, tgt, h('button', { class: 'btn small danger', type: 'button', onclick: () => { rows.splice(i, 1); draw(); } }, '✕')));
             });
-            box.append(h('button', { class: 'btn small', type: 'button', onclick: () => { rows.push({ digit: String(rows.length + 1 > 9 ? 0 : rows.length + 1), action: 'character', target: '' }); draw(); } }, '+ Option'));
+            box.append(h('button', { class: 'btn small', type: 'button', onclick: () => { rows.push({ digit: String(rows.length + 1 > 9 ? 0 : rows.length + 1), action: 'character', target: '' }); draw(); } }, icon('plus'), 'Option'));
           };
           draw();
           return { el: h('div', { class: 'field' }, h('label', {}, 'Options'), box), get: () => rows };

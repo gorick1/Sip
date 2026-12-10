@@ -346,3 +346,31 @@ func ago(d time.Duration) string {
 	}
 	return fmt.Sprintf("%d days", int(d.Hours()/24))
 }
+
+// MusicProbe: are SipDeck's Music Assistant players connected?
+// players returns how many players run and how many are connected.
+func MusicProbe(st Reader, players func() (total, connected int)) Probe {
+	return func(ctx context.Context) []Check {
+		var m store.MusicSettings
+		st.Read(func(s *store.State) { m = s.Music })
+		c := Check{ID: "music", Group: "Services", Title: "Music Assistant", Fix: "music"}
+		if !m.Enabled {
+			c.Level, c.Detail = Off, "Not set up."
+			return []Check{c}
+		}
+		total, up := players()
+		c.Alert, c.Grace = true, 3*time.Minute
+		switch {
+		case total == 0:
+			c.Level, c.Detail = OK, "On. Add a speaker or a Music Assistant hold-music playlist to use it."
+		case up == 0:
+			c.Level, c.Title = Warn, "Music Assistant is unreachable"
+			c.Detail = "No player is connected, so speakers stay quiet and hold music uses the backup files."
+		case up < total:
+			c.Level, c.Detail = Warn, fmt.Sprintf("%d of %d players connected.", up, total)
+		default:
+			c.Level, c.Detail = OK, fmt.Sprintf("%d player%s connected.", total, map[bool]string{true: "", false: "s"}[total == 1])
+		}
+		return []Check{c}
+	}
+}

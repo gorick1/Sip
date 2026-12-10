@@ -17,6 +17,7 @@ again when it's fixed.
 | Services | Web certificate | expires within 14 days (warning) or has expired | at once |
 | Services | Voicemail e-mail | the last attempt failed | at once (warning) |
 | Services | Piper, Whisper, Home Assistant | can't be reached | 3 minutes (warning) |
+| Services | Music Assistant | no player connected, or only some | 3 minutes (warning) |
 
 Each row links to the page that fixes it. **This box** shows the SipDeck and
 Asterisk versions and uptime, load and memory. The Overview shows a banner

@@ -75,8 +75,10 @@ blocked`. A phone still using an old provisioning password (after *Rotate
 password*) will hit this: update its provisioning URL, and it can fetch again
 once the 15 minutes are up or SipDeck restarts.
 
-Showing a phone's SIP password and rotating the provisioning password ask
-you to confirm it's you if you signed in more than 10 minutes ago.
+The Phones page shows the provisioning URL with its password hidden. **Show**
+and **Copy** reveal it. Revealing it, showing a phone's SIP password, and
+rotating the provisioning password ask you to confirm it's you if you signed
+in more than 10 minutes ago.
 
 ## Two-step sign-in
 

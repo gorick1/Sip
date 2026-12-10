@@ -85,6 +85,7 @@ export const ICONS = {
   tablet: [R(4, 2, 16, 20, 2), P('M11 18h2')],
   x: [P('M6 6l12 12M18 6L6 18')],
   doorbell: [R(6, 2, 12, 20, 3), C(12, 15, 2.5), R(9, 5, 6, 4, 1)],
+  speaker: [R(5, 2, 14, 20, 3), C(12, 14, 4), C(12, 6.5, 1.2)],
 };
 
 export function icon(name, cls = '') {
@@ -294,10 +295,35 @@ export function form(specs, obj = {}) {
   return { el: h('div', { class: 'form' }, layout), values: () => Object.fromEntries(fs.filter(([, f]) => f).map(([s, f]) => [s.key, f.get()])) };
 }
 
+// Empty tables show the current page's own icon unless told otherwise.
+let pageIcon = 'list';
+export function setPageIcon(name) { pageIcon = name || 'list'; }
+
 export function table(cols, rows, empty = 'Nothing here yet.', opts = {}) {
   const cls = 'table-wrap' + (opts.class ? ' ' + opts.class : '');
-  if (!rows.length) return h('div', { class: cls }, h('div', { class: 'empty' }, h('span', { class: 'empty-ic' }, icon(opts.icon || 'list')), h('div', {}, empty)));
+  if (!rows.length) return h('div', { class: cls }, h('div', { class: 'empty' }, h('span', { class: 'empty-ic' }, icon(opts.icon || pageIcon)), h('div', {}, empty)));
   return h('div', { class: cls }, h('table', {},
     h('thead', {}, h('tr', {}, cols.map((c) => h('th', {}, c.label)))),
     h('tbody', {}, rows.map((r) => h('tr', {}, cols.map((c) => h('td', { class: c.class, 'data-label': typeof c.label === 'string' && c.label ? c.label : null }, c.get(r))))))));
+}
+
+// The provisioning URL, password hidden until asked for (it gives every
+// phone its SIP password, so revealing it may ask "confirm it's you").
+export function provURL(prov, cls = 'mono') {
+  const code = h('code', { class: cls, id: 'prov-url' }, prov.url);
+  let full = null;
+  const reveal = async () => { if (!full) full = (await api('POST', '/provisioning/reveal')).url; return full; };
+  const show = h('button', { class: 'btn small', type: 'button', id: 'prov-show' }, 'Show');
+  show.onclick = () => busy(show, async () => {
+    if (show.textContent === 'Hide') { code.textContent = prov.url; show.textContent = 'Show'; return; }
+    try { code.textContent = await reveal(); show.textContent = 'Hide'; } catch (e) { toast(e.message, true); }
+  });
+  const copy = h('button', { class: 'btn small', type: 'button', id: 'prov-copy' }, 'Copy');
+  copy.onclick = () => busy(copy, async () => {
+    try { await navigator.clipboard.writeText(await reveal()); toast('Copied'); } catch (e) {
+      // Safari refuses the clipboard after a password prompt: show it to copy by hand.
+      if (full) { code.textContent = full; show.textContent = 'Hide'; toast('Select the address to copy it'); } else toast(e.message || 'Copy failed', true);
+    }
+  });
+  return { code, show, copy };
 }

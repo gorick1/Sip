@@ -111,6 +111,25 @@ carrier and AI agent), real RTP, Piper and Whisper over Wyoming.
 - The loopback music listeners accept at most 128 connections each.
 - Fixed a data race between the Music Assistant control connection and the
   audio decoder (format update).
+- The Phones page and guided setup show the provisioning URL with its
+  password hidden. **Show** and **Copy** reveal it, after a recent sign-in.
+- Health now checks Music Assistant (players connected).
+
+### UI polish (December 2026)
+
+- Segmented tabs scroll sideways on iPhone instead of wrapping onto two
+  lines (Wake-up calls).
+- Row buttons on iPhone cards share the width evenly, with no stray button
+  left alone on a line.
+- Empty lists show the page's own icon instead of a generic list.
+- Music has its own speaker icon. The hold-music source picker on Music uses
+  the shared segmented style; its separate CSS had restyled the call flow
+  inspector's controls.
+- Add buttons use the same plus icon everywhere ("+ Telnyx", "+ Schedule",
+  "+ Weekends" …). *Play a recording* is no longer a loud primary button in
+  every page-group row.
+- The screenshot tour (`test/e2e/tour.js`) now covers the Music page, with
+  the fake Music Assistant when `SIPDECK_FAKEMA` is set.
 
 ## Accepted risks / deployment rules
 

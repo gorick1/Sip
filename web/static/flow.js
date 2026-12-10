@@ -154,9 +154,9 @@ export async function flowPage(c, ctx) {
           h('button', { class: 'btn small danger', type: 'button', 'aria-label': 'Remove these hours', onclick: () => { rows.splice(i, 1); draw(); } }, '✕'))));
       });
       box.append(h('div', { class: 'row' },
-        h('button', { class: 'btn small', type: 'button', onclick: () => { rows.push({ days: ['mon', 'tue', 'wed', 'thu', 'fri'], start: '09:00', end: '17:00' }); draw(); } }, '+ Weekdays 9–5'),
-        h('button', { class: 'btn small', type: 'button', onclick: () => { rows.push({ days: ['sat', 'sun'], start: '10:00', end: '16:00' }); draw(); } }, '+ Weekends'),
-        h('button', { class: 'btn small', type: 'button', onclick: () => { rows.push({ days: DAYS.map((d) => d[0]), start: '07:00', end: '22:00' }); draw(); } }, '+ Every day')));
+        h('button', { class: 'btn small', type: 'button', onclick: () => { rows.push({ days: ['mon', 'tue', 'wed', 'thu', 'fri'], start: '09:00', end: '17:00' }); draw(); } }, icon('plus'), 'Weekdays 9–5'),
+        h('button', { class: 'btn small', type: 'button', onclick: () => { rows.push({ days: ['sat', 'sun'], start: '10:00', end: '16:00' }); draw(); } }, icon('plus'), 'Weekends'),
+        h('button', { class: 'btn small', type: 'button', onclick: () => { rows.push({ days: DAYS.map((d) => d[0]), start: '07:00', end: '22:00' }); draw(); } }, icon('plus'), 'Every day')));
     };
     draw();
     return { el: h('div', { class: 'field' }, h('label', {}, 'Open hours'), box, h('div', { class: 'hint' }, `Uses the server’s clock (now ${F.server_time}). For hours past midnight, add two rows.`)), get: () => rows };

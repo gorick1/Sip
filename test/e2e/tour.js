@@ -9,11 +9,12 @@ const URL = process.env.SIPDECK_URL || 'https://127.0.0.1:8443';
 const TOKEN = fs.readFileSync(process.env.SIPDECK_SETUP_TOKEN_FILE, 'utf8').trim();
 const DATA = path.dirname(process.env.SIPDECK_SETUP_TOKEN_FILE);
 const SHOTS = process.env.SIPDECK_SHOTS || '/tmp/tour';
+let stopMA = () => {};
 const ONLY = (process.env.TOUR_ONLY || '').split(',').filter(Boolean);
 fs.mkdirSync(SHOTS, { recursive: true });
 const ROUTES = ['dashboard', 'health', 'extensions', 'phones', 'keyprofiles', 'phonesettings', 'contacts', 'calls', 'flow', 'ringgroups', 'intercom', 'doors',
   'followme', 'screening', 'trunks', 'routes', 'featurecodes', 'voice', 'media', 'voicemail', 'wakeup', 'homeassistant', 'accounts', 'security',
-  'activity', 'backups', 'settings', 'more'];
+  'activity', 'backups', 'settings', 'music', 'more'];
 
 function seedCalls(trunk) {
   const dir = path.join(DATA, 'calls'); fs.mkdirSync(dir, { recursive: true });
@@ -64,7 +65,15 @@ function seedCalls(trunk) {
   for (const [n, num] of [['Mom', '+15551112222'], ['Dentist', '+15556667777'], ['Pizza place', '+15554443333'], ['School office', '+15559998888']]) await must('POST', '/contacts', { name: n, numbers: [{ label: 'mobile', number: num }] });
   await must('POST', '/phones', { name: 'Kitchen T48', mac: '805ec0112233', vendor: 'yealink', model: 'T48U', extension_id: kitchen?.id || '' });
   await must('POST', '/phones', { name: 'Office T46', mac: '805ec0445566', vendor: 'yealink', model: 'T46U', extension_id: office?.id || '' });
-  await must('POST', '/pagegroups', { number: '800', name: 'All phones', members: [kitchen?.id, office?.id, garage?.id].filter(Boolean) });
+  const pgAll = await must('POST', '/pagegroups', { number: '800', name: 'All phones', members: [kitchen?.id, office?.id, garage?.id].filter(Boolean) });
+  if (process.env.SIPDECK_FAKEMA && pgAll) {
+    // A fake Music Assistant (test/fakema), so the Music page shows live speakers.
+    const ma = require('child_process').spawn(process.env.SIPDECK_FAKEMA, ['-token', 'ma-token-abcdefghijklmnopqrstuvwxyz'], { stdio: 'ignore' });
+    ma.unref(); stopMA = () => ma.kill();
+    await new Promise((r) => setTimeout(r, 500));
+    await must('PUT', '/music', { enabled: true, url: 'http://127.0.0.1:18095', token: 'ma-token-abcdefghijklmnopqrstuvwxyz', server: '127.0.0.1:13483',
+      speakers: [{ name: 'Whole house', page_group: pgAll.id }] });
+  }
   await must('POST', '/apply');
 
   // --- tour ---
@@ -104,4 +113,5 @@ function seedCalls(trunk) {
   }
   console.log(problems.length ? problems.join('\n') : 'no problems found');
   await b.close();
+  stopMA();
 })().catch((e) => { console.error(e); process.exit(1); });

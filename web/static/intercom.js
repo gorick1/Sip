@@ -64,7 +64,7 @@ export async function intercomPage(c, ctx) {
     { label: 'Phones', get: (g) => h('div', { class: 'chips' }, g.members.map((m) => pill(extName(m)))) },
     { label: 'Type', get: (g) => [g.duplex ? pill('Two-way', 'ok') : pill('Announce'), g.beep ? ' ' : null, g.beep ? pill('beep') : null] },
     { label: '', class: 'actions', get: (g) => [
-      h('button', { class: 'btn small primary', onclick: () => pageNow(g) }, 'Play a recording…'), ' ',
+      h('button', { class: 'btn small', onclick: () => pageNow(g) }, icon('play'), 'Play a recording…'), ' ',
       h('button', { class: 'btn small', onclick: () => putOnPhones(`Page key for ${g.name}`, { type: 'page', value: g.number, label: g.name.slice(0, 24) }, ctx) }, 'Add key…'), ' ',
       h('button', { class: 'btn small', onclick: () => edit(g) }, 'Edit'), ' ',
       h('button', { class: 'btn small danger', onclick: async () => { if (await confirmBox(`Delete page group “${g.name}”?`)) { await attempt(() => api('DELETE', '/pagegroups/' + g.id), 'Deleted — press Apply changes'); route(); } } }, 'Delete')] },

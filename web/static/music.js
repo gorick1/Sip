@@ -68,11 +68,11 @@ export function mohSourceField(obj) {
   return {
     key: 'source', label: 'Plays', type: 'custom', render: (v) => {
       let src = v || '';
-      const files = h('button', { type: 'button', class: 'seg-btn', id: 'moh-src-files' }, 'Our own files');
-      const ma = h('button', { type: 'button', class: 'seg-btn', id: 'moh-src-ma' }, 'Music Assistant playlist');
+      const files = h('button', { type: 'button', id: 'moh-src-files' }, 'Our own files');
+      const ma = h('button', { type: 'button', id: 'moh-src-ma' }, 'Music Assistant playlist');
       const pl = h('div', { class: 'row mt' });
       const draw = () => {
-        files.classList.toggle('on', src === ''); ma.classList.toggle('on', src === 'ma');
+        files.classList.toggle('active', src === ''); ma.classList.toggle('active', src === 'ma');
         files.setAttribute('aria-pressed', String(src === '')); ma.setAttribute('aria-pressed', String(src === 'ma'));
         clear(pl);
         if (src !== 'ma') { pl.hidden = true; return; }

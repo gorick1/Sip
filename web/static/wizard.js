@@ -1,5 +1,5 @@
 // Guided setup: address → trust → people → phones → outside line → apply.
-import { h, clear, api, toast, icon, tile, form, busy, pill } from './ui.js';
+import { h, clear, api, toast, icon, tile, form, busy, pill, provURL } from './ui.js';
 
 const VENDORS = { yealink: 'Yealink', grandstream: 'Grandstream', poly: 'Poly', generic: 'SIP device' };
 
@@ -157,7 +157,7 @@ export async function wizardPage(c, { refreshStatus }) {
       h('p', { class: 'muted small-text' }, 'Adopted so far: ', adopted),
       prov ? h('details', { class: 'mt' }, h('summary', {}, 'Phones not showing up?'),
         h('p', { class: 'muted' }, 'Set this as the provisioning server in your router’s DHCP options (option 66), or type it into the phone’s web page under Auto Provision, then reboot the phone:'),
-        h('code', { class: 'mono wrap' }, prov.url)) : null,
+        (() => { const pu = provURL(prov, 'mono wrap'); return h('div', {}, pu.code, h('div', { class: 'row mt' }, pu.show, pu.copy)); })()) : null,
     ];
     shell('Find your desk phones', 'Plug the phones in, then scan your network. Adopt each one and pick whose extension it is; it sets itself up on the next reboot.', body,
       [nextBtn]);

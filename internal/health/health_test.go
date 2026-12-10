@@ -293,3 +293,20 @@ func TestMailProbe(t *testing.T) {
 		t.Fatal("mail off should report nothing")
 	}
 }
+
+func TestMusicProbe(t *testing.T) {
+	st, _ := store.Open(filepath.Join(t.TempDir(), "s.json"))
+	n, up := 2, 0
+	probe := MusicProbe(st, func() (int, int) { return n, up })
+	if c := probe(context.Background()); len(c) != 1 || c[0].Level != Off {
+		t.Fatalf("off: %+v", c)
+	}
+	st.Update(false, func(s *store.State) error { s.Music.Enabled, s.Music.URL = true, "http://127.0.0.1:8095"; return nil })
+	if c := probe(context.Background()); c[0].Level != Warn || !c[0].Alert {
+		t.Fatalf("none connected: %+v", c)
+	}
+	up = 2
+	if c := probe(context.Background()); c[0].Level != OK || c[0].Detail != "2 players connected." {
+		t.Fatalf("all connected: %+v", c)
+	}
+}

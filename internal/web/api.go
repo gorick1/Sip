@@ -33,6 +33,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("PUT /api/settings", a(s.handlePutSettings))
 	s.mux.HandleFunc("GET /api/provisioning", a(s.handleProvInfo))
 	s.mux.HandleFunc("POST /api/provisioning/rotate", a(s.handleProvRotate))
+	s.mux.HandleFunc("POST /api/provisioning/reveal", a(s.handleProvReveal))
 	s.mux.HandleFunc("POST /api/extensions/{id}/reveal", a(s.handleRevealSecret))
 	s.speechRoutes()
 	s.intercomRoutes()
@@ -468,7 +469,8 @@ func (s *Server) pbxHost() string {
 	return h
 }
 
-func (s *Server) handleProvInfo(w http.ResponseWriter, r *http.Request, _ *auth.Session) {
+// provInfo describes the provisioning URL; full includes the password.
+func (s *Server) provInfo(full bool) map[string]any {
 	var p store.Provisioning
 	s.Store.Read(func(st *store.State) { p = st.Provisioning })
 	_, port, _ := strings.Cut(s.Cfg.ProvListenAddr, ":")
@@ -476,10 +478,29 @@ func (s *Server) handleProvInfo(w http.ResponseWriter, r *http.Request, _ *auth.
 	if host == "" {
 		host = "<pbx-ip>"
 	}
-	jsonOut(w, http.StatusOK, map[string]string{
-		"url":      fmt.Sprintf("http://%s:%s@%s:%s/", p.Username, p.Password, host, port),
-		"username": p.Username, "password": p.Password,
-	})
+	pw := Mask
+	if full {
+		pw = p.Password
+	}
+	out := map[string]any{"url": fmt.Sprintf("http://%s:%s@%s:%s/", p.Username, pw, host, port), "username": p.Username, "revealed": full}
+	if full {
+		out["password"] = p.Password
+	}
+	return out
+}
+
+// handleProvInfo shows the provisioning URL with its password hidden: it
+// gives every phone its SIP password, so seeing it needs a fresh sign-in.
+func (s *Server) handleProvInfo(w http.ResponseWriter, r *http.Request, _ *auth.Session) {
+	jsonOut(w, http.StatusOK, s.provInfo(false))
+}
+
+func (s *Server) handleProvReveal(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
+	if !s.requireRecent(w, sess) {
+		return
+	}
+	s.Log.Info("provisioning password revealed", "user", sess.Username)
+	jsonOut(w, http.StatusOK, s.provInfo(true))
 }
 
 func (s *Server) handleProvRotate(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
@@ -494,7 +515,7 @@ func (s *Server) handleProvRotate(w http.ResponseWriter, r *http.Request, sess *
 		s.fail(w, err)
 		return
 	}
-	s.handleProvInfo(w, r, nil)
+	jsonOut(w, http.StatusOK, s.provInfo(true))
 }
 
 func (s *Server) handleRevealSecret(w http.ResponseWriter, r *http.Request, sess *auth.Session) {

@@ -177,7 +177,7 @@ async function seed() {
   // ---- key layout editor knows the new key types ----
   await p.goto(URL + '/#/keyprofiles'); await p.getByRole('button', { name: 'Add' }).click();
   const kl = sheet('New key layout');
-  await kl.getByRole('button', { name: '+ Intercom for every extension' }).click();
+  await kl.getByRole('button', { name: 'Intercom for every extension' }).click();
   check(await kl.locator('.keygrid select').first().inputValue() === 'intercom', 'layout editor adds intercom keys');
   await kl.getByRole('button', { name: 'Cancel' }).click();
 
@@ -189,6 +189,13 @@ async function seed() {
   await shot('flow-page');
 
   // ---- phone layout on an iPhone ----
+  // Provisioning URL: password hidden until Show (fresh sign-in, so no prompt).
+  await p.goto(URL + '/#/phones'); await p.locator('#prov-url').waitFor();
+  check((await p.locator('#prov-url').innerText()).includes('••••••••'), 'provisioning URL hides its password');
+  await p.click('#prov-show');
+  await p.waitForFunction(() => !document.querySelector('#prov-url').textContent.includes('••••'));
+  check(/^http:\/\/prov[a-z0-9]+:[^@•]{20,}@/.test(await p.locator('#prov-url').innerText()) && (await p.locator('#prov-show').innerText()) === 'Hide', 'Show reveals the full URL');
+
   const m = await b.newContext({ ...require('playwright').devices['iPhone 14'], ignoreHTTPSErrors: true, storageState: await ctx.storageState() });
   const mp = await m.newPage(); mp.on('pageerror', (e) => errs.push('mobile: ' + e.message));
   await mp.goto(URL + '/#/phonesettings'); await mp.locator('tbody tr').first().waitFor();

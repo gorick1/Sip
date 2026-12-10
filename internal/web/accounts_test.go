@@ -219,7 +219,10 @@ func TestSecretsNeedRecentSignIn(t *testing.T) {
 	s, h := newTestServer(t)
 	b := login(t, h, "admin", "correct horse battery")
 	ageSessions(s)
-	for _, path := range []string{"/api/extensions/nope/reveal", "/api/provisioning/rotate"} {
+	if rec, out := b.do("GET", "/api/provisioning", nil); rec.Code != 200 || out["password"] != nil || !strings.Contains(out["url"].(string), Mask) {
+		t.Fatalf("provisioning info shows the password: %d %v", rec.Code, out)
+	}
+	for _, path := range []string{"/api/extensions/nope/reveal", "/api/provisioning/rotate", "/api/provisioning/reveal"} {
 		rec, out := b.do("POST", path, nil)
 		if rec.Code != 403 || out["reauth"] != true {
 			t.Fatalf("%s without a fresh sign-in: %d %v", path, rec.Code, out)
@@ -233,5 +236,10 @@ func TestSecretsNeedRecentSignIn(t *testing.T) {
 	}
 	if rec, _ := b.do("POST", "/api/provisioning/rotate", nil); rec.Code != 200 {
 		t.Fatalf("rotate after reauth: %d", rec.Code)
+	}
+	var pw string
+	s.Store.Read(func(st *store.State) { pw = st.Provisioning.Password })
+	if rec, out := b.do("POST", "/api/provisioning/reveal", nil); rec.Code != 200 || out["password"] != pw || !strings.Contains(out["url"].(string), ":"+pw+"@") {
+		t.Fatalf("reveal after reauth: %d %v", rec.Code, out)
 	}
 }

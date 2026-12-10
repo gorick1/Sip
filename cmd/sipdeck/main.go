@@ -360,6 +360,15 @@ func run(log *slog.Logger) error {
 				return &health.BackupResult{Time: r.Time, OK: r.OK, Error: r.Error}
 			}, time.Now),
 			health.CertProbe(certPath, time.Now),
+			health.MusicProbe(st, func() (total, up int) {
+				for _, pl := range musicMgr.Players() {
+					total++
+					if pl.Connected {
+						up++
+					}
+				}
+				return
+			}),
 			health.MailProbe(st, func() health.MailStatus {
 				s := vmMail.Status()
 				return health.MailStatus{LastSent: s.LastSent, LastError: s.LastError, LastErrorAt: s.LastErrorAt}

@@ -126,7 +126,7 @@ const maState = async () => JSON.parse((await getJSON('http://127.0.0.1:18095/st
   check(await until(async () => (await maState()).players.some((x) => x.name === 'SipDeck hold: Lobby'), 10000), 'its player shows up in Music Assistant');
   // Back to files: the playlist is dropped.
   await p.locator('tr', { hasText: 'Lobby' }).getByRole('button', { name: 'Edit' }).click();
-  check(await p.locator('#moh-src-ma.on').count() === 1, 'editor reopens on Music Assistant');
+  check(await p.locator('#moh-src-ma.active').count() === 1, 'editor reopens on Music Assistant');
   await p.click('#moh-src-files');
   await p.locator('.modal button[type=submit]').click();
   await p.waitForSelector('.modal', { state: 'detached' });
@@ -159,7 +159,7 @@ const maState = async () => JSON.parse((await getJSON('http://127.0.0.1:18095/st
   check((await api('POST', '/music/ringtone', { uri: 'library://track/11', name: 'x', start: -4 })).status === 422, 'start must be in the song');
   const ph = (await api('POST', '/phones', { mac: '805ec0aa0042', vendor: 'yealink', model: 'SIP-T46U', extension_id: ext.id, settings: { ringtone: rt.id } }));
   check(ph.status === 201, 'phone set to the ringtone');
-  const prov = (await api('GET', '/provisioning')).body;
+  const prov = (await api('POST', '/provisioning/reveal')).body;
   const auth = prov.username + ':' + prov.password;
   const cfg = (await getJSON(PROV + '/805ec0aa0042.cfg', auth)).body.toString();
   check(cfg.includes(`phone_setting.ring_type = Custom:sipdeck-${rt.id}.wav`) && /ringtone\.url = http:\/\/.*\/sipdeck-[0-9a-f]{16}\.wav/.test(cfg), 'phone config points at the ringtone');

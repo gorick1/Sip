@@ -534,6 +534,14 @@ check(st==429, "even the right password is refused while locked out -> %d"%st)
 cookie=cookie_saved
 st,_,_=req("GET","extensions"); check(st==200, "existing session unaffected")
 
+print("== 8b. provisioning password stays hidden")
+st,pi,_=req("GET","provisioning")
+check(st==200 and "password" not in pi and "••••" in pi.get("url",""), "provisioning info hides the password -> %d"%st)
+st,_,_=req("POST","provisioning/reveal",{},csrf_on=False)
+check(st==403, "revealing it needs the CSRF token -> %d"%st)
+st,pr,_=req("POST","provisioning/reveal",{})
+check((st==200 and pr.get("password") and pr["password"] in pr.get("url","")) or (st==403 and pr.get("reauth")), "revealing it works for a recent sign-in, else asks to confirm -> %d"%st)
+
 print("== 9. provisioning brute force (runs last: blocks this address for 15 min)")
 if PROV:
     import base64, concurrent.futures
