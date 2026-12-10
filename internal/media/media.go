@@ -5,6 +5,7 @@ package media
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -163,6 +164,74 @@ func (c *Converter) Remove(id string) {
 	}
 	os.Remove(filepath.Join(c.SoundsDir, id+".wav"))
 	os.Remove(filepath.Join(c.SoundsDir, id+".wav16"))
+	os.Remove(filepath.Join(c.SoundsDir, id+".ring.wav"))
+}
+
+// SaveWAV8k stores 8 kHz 16-bit mono samples (e.g. a ringtone recorded
+// from Music Assistant) as id's file.
+func (c *Converter) SaveWAV8k(id string, pcm []byte) (float64, int64, error) {
+	if !store.ValidID(id) || len(pcm) == 0 || len(pcm) > 8000*2*600 {
+		return 0, 0, errors.New("bad recording")
+	}
+	b := make([]byte, 44, 44+len(pcm))
+	copy(b[0:], "RIFF")
+	binary.LittleEndian.PutUint32(b[4:], uint32(36+len(pcm)))
+	copy(b[8:], "WAVEfmt ")
+	binary.LittleEndian.PutUint32(b[16:], 16)
+	binary.LittleEndian.PutUint16(b[20:], 1)
+	binary.LittleEndian.PutUint16(b[22:], 1)
+	binary.LittleEndian.PutUint32(b[24:], 8000)
+	binary.LittleEndian.PutUint32(b[28:], 16000)
+	binary.LittleEndian.PutUint16(b[32:], 2)
+	binary.LittleEndian.PutUint16(b[34:], 16)
+	copy(b[36:], "data")
+	binary.LittleEndian.PutUint32(b[40:], uint32(len(pcm)))
+	b = append(b, pcm...)
+	out := filepath.Join(c.SoundsDir, id+".wav")
+	if err := os.WriteFile(out+".part", b, 0o640); err != nil {
+		return 0, 0, err
+	}
+	if err := os.Rename(out+".part", out); err != nil {
+		return 0, 0, err
+	}
+	return float64(len(pcm)) / 16000, int64(len(b)), nil
+}
+
+// RingtoneSeconds is the longest ringtone phones get: Yealink phones take
+// custom ringtones up to about 100 KB, which is 10 s of 8 kHz G.711.
+const RingtoneSeconds = 10
+
+// Ringtone returns id's audio as a phone ringtone: 8 kHz G.711 µ-law WAV,
+// at most RingtoneSeconds long and faded out. It is made on first use.
+func (c *Converter) Ringtone(ctx context.Context, id string) ([]byte, error) {
+	if !store.ValidID(id) {
+		return nil, errors.New("bad id")
+	}
+	src := filepath.Join(c.SoundsDir, id+".wav")
+	dst := filepath.Join(c.SoundsDir, id+".ring.wav")
+	si, err := os.Stat(src)
+	if err != nil {
+		return nil, err
+	}
+	if di, err := os.Stat(dst); err == nil && !di.ModTime().Before(si.ModTime()) {
+		return os.ReadFile(dst)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	fade := fmt.Sprintf("afade=t=out:st=%d:d=1", RingtoneSeconds-1)
+	cmd := exec.CommandContext(ctx, c.FFmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+		"-protocol_whitelist", "file", "-f", "wav", "-i", "file:"+src,
+		"-map", "0:a:0", "-map_metadata", "-1", "-t", fmt.Sprint(RingtoneSeconds), "-af", fade,
+		"-ac", "1", "-ar", "8000", "-c:a", "pcm_mulaw", "-f", "wav", "file:"+dst+".part")
+	cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin"}
+	if err := cmd.Run(); err != nil {
+		os.Remove(dst + ".part")
+		return nil, errors.New("couldn't make the ringtone")
+	}
+	if err := os.Rename(dst+".part", dst); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(dst)
 }
 
 // Path8k returns the 8 kHz WAV path for id (for streaming to the browser).

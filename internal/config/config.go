@@ -28,6 +28,8 @@ type Config struct {
 	AMISecret      string
 	AGIListenAddr  string
 	DoorAudioAddr  string // AudioSocket server for doorbell calls (loopback)
+	MusicAudioAddr string // AudioSocket server for Music Assistant speakers (loopback)
+	MusicHoldAddr  string // hold-music hub moh-stream reads from (loopback)
 	FFmpegPath     string
 	MaxUploadBytes int64
 	TimeZone       *time.Location
@@ -62,6 +64,8 @@ func Load() (*Config, error) {
 		AMISecret:      env("SIPDECK_AMI_SECRET", ""),
 		AGIListenAddr:  env("SIPDECK_AGI_LISTEN", "127.0.0.1:4573"),
 		DoorAudioAddr:  env("SIPDECK_DOOR_AUDIO_LISTEN", "127.0.0.1:4574"),
+		MusicAudioAddr: env("SIPDECK_MUSIC_AUDIO_LISTEN", "127.0.0.1:4575"),
+		MusicHoldAddr:  env("SIPDECK_MUSIC_HOLD_LISTEN", "127.0.0.1:4576"),
 		FFmpegPath:     env("SIPDECK_FFMPEG", "ffmpeg"),
 		PBXHost:        env("SIPDECK_PBX_HOST", ""),
 		TrustedProxy:   env("SIPDECK_TRUSTED_PROXY", "") == "1",
@@ -131,6 +135,15 @@ func Load() (*Config, error) {
 	}
 	if ip, err := netip.ParseAddr(host); err != nil || !ip.IsLoopback() {
 		return nil, fmt.Errorf("SIPDECK_DOOR_AUDIO_LISTEN must be a loopback address")
+	}
+	for name, addr := range map[string]string{"SIPDECK_MUSIC_AUDIO_LISTEN": c.MusicAudioAddr, "SIPDECK_MUSIC_HOLD_LISTEN": c.MusicHoldAddr} {
+		host, _, err = splitHost(addr)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+		if ip, err := netip.ParseAddr(host); err != nil || !ip.IsLoopback() {
+			return nil, fmt.Errorf("%s must be a loopback address", name)
+		}
 	}
 	if c.DisableTLS {
 		h, _, err := splitHost(c.ListenAddr)

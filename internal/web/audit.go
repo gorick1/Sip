@@ -103,6 +103,11 @@ var actions = map[string]string{
 	"POST /api/update/install":                   "Installed an update",
 	"POST /api/update/rollback":                  "Went back to the previous version",
 	"POST /api/tls/renew":                        "Made a new HTTPS certificate",
+	"PUT /api/music":                             "Changed Music Assistant settings",
+	"POST /api/music/check":                      "Checked the Music Assistant connection",
+	"POST /api/music/speakers/{id}/play":         "Played music on a speaker",
+	"POST /api/music/speakers/{id}/stop":         "Stopped music on a speaker",
+	"POST /api/music/ringtone":                   "Made a ringtone from Music Assistant",
 }
 
 // quiet routes change nothing worth logging.

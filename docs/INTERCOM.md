@@ -39,6 +39,9 @@ provisions each phone to honour them:
 
 Turn it off per phone or per profile with **Answer intercom & pages = Off**.
 
+A page group can also be a **Music Assistant speaker**: music played to it in
+Music Assistant comes out of the group's phones. See [MUSIC.md](MUSIC.md).
+
 ## Home Assistant buttons
 
 A Home Assistant button turns a phone key into the trigger for an automation

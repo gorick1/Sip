@@ -315,6 +315,32 @@ func (p *PBX) OriginateDoor(ctx context.Context, doorID, uuid, callerName, numbe
 	return nil
 }
 
+var reLoopAddr = regexp.MustCompile(`^127\.0\.0\.1:[0-9]{1,5}$|^\[::1\]:[0-9]{1,5}$`)
+
+// OriginateMusic plays Music Assistant through a page group: the Local
+// channel pages the phones and its other half runs AudioSocket, through
+// which SipDeck sends the music.
+func (p *PBX) OriginateMusic(ctx context.Context, groupID, uuid, addr string) error {
+	if !store.ValidID(groupID) || !reUUID.MatchString(uuid) || !reLoopAddr.MatchString(addr) {
+		return errors.New("bad music request")
+	}
+	m, err := p.AMI.Action(ctx, "Originate", ami.Message{
+		"Channel":     "Local/s@sipdeck-page-" + groupID + "/n",
+		"Application": "AudioSocket",
+		"Data":        uuid + "," + addr,
+		"Timeout":     "30000",
+		"CallerID":    `"Music" <music>`,
+		"Async":       "true",
+	})
+	if err != nil {
+		return err
+	}
+	if m["Response"] != "Success" {
+		return fmt.Errorf("couldn't page the phones: %s", m["Message"])
+	}
+	return nil
+}
+
 var reCallerName = regexp.MustCompile(`^[A-Za-z0-9 ._'&-]{1,40}$`)
 
 // reDoorPic is a ring picture address on the provisioning server.

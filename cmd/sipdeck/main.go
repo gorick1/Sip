@@ -32,6 +32,7 @@ import (
 	"github.com/gorick1/Sip/internal/mail"
 	"github.com/gorick1/Sip/internal/media"
 	"github.com/gorick1/Sip/internal/mobile"
+	"github.com/gorick1/Sip/internal/music"
 	"github.com/gorick1/Sip/internal/pbx"
 	"github.com/gorick1/Sip/internal/pictures"
 	"github.com/gorick1/Sip/internal/provision"
@@ -52,6 +53,14 @@ func main() {
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	if len(os.Args) > 1 && os.Args[1] == "version" {
 		fmt.Println("sipdeck", version)
+		return
+	}
+	if len(os.Args) == 4 && os.Args[1] == "moh-stream" {
+		// Run by Asterisk for Music Assistant hold music.
+		if err := music.MOHStream(os.Args[2], os.Args[3], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "sipdeck moh-stream:", err)
+			os.Exit(1)
+		}
 		return
 	}
 	if len(os.Args) > 1 && (os.Args[1] == "selftest" || os.Args[1] == "install-update") {
@@ -91,8 +100,35 @@ func run(log *slog.Logger) error {
 
 	conv := &media.Converter{FFmpeg: cfg.FFmpegPath, SoundsDir: cfg.SoundsDir, TmpDir: filepath.Join(cfg.DataDir, "tmp")}
 	os.RemoveAll(conv.TmpDir) // stale partial uploads
+	self, err := os.Executable()
+	if err == nil {
+		self, err = filepath.EvalSymlinks(self)
+	}
+	if err != nil {
+		self = ""
+		log.Warn("can't find SipDeck's own program file: Music Assistant hold music is off", "err", err)
+	}
 	p := &pbx.PBX{Store: st, AMI: amiClient, Media: conv, AsteriskDir: cfg.AsteriskDir,
-		Paths: gen.Paths{SoundsDir: cfg.SoundsDir, AGIAddr: cfg.AGIListenAddr, AudioAddr: cfg.DoorAudioAddr}}
+		Paths: gen.Paths{SoundsDir: cfg.SoundsDir, AGIAddr: cfg.AGIListenAddr, AudioAddr: cfg.DoorAudioAddr,
+			SelfExe: self, HoldHub: cfg.MusicHoldAddr}}
+
+	// Music Assistant: page groups as speakers, playlists as hold music.
+	musicMgr := &music.Manager{Store: st, PBX: p, FFmpeg: cfg.FFmpegPath, SoundsDir: cfg.SoundsDir, AudioAddr: cfg.MusicAudioAddr, Log: log}
+	for _, l := range []struct {
+		addr  string
+		serve func(net.Listener)
+	}{{cfg.MusicAudioAddr, musicMgr.ServeAudio}, {cfg.MusicHoldAddr, musicMgr.ServeHold}} {
+		ln, err := net.Listen("tcp", l.addr)
+		if err != nil {
+			log.Error("music audio server", "err", err)
+			continue
+		}
+		go func() { <-ctx.Done(); ln.Close() }()
+		go l.serve(ln)
+	}
+	musicMgr.Start(ctx)
+	st.OnChange = func() { go musicMgr.Reload() }
+	amiClient.Subscribe(musicMgr.OnAMI)
 	wk := wakeup.New(st, p, cfg.SoundsDir, cfg.TimeZone, log)
 	screener := &screen.Service{Store: st, SoundsDir: cfg.SoundsDir, Log: log}
 	go wk.Run(ctx)
@@ -341,11 +377,12 @@ func run(log *slog.Logger) error {
 		}}
 	go monitor.Run(ctx)
 
-	webSrv := &web.Server{Health: monitor, Version: version, TLS: tlsMgr, Cfg: cfg, Store: st, PBX: p, Media: conv, Wakeup: wk, Log: log, Static: webui.FS(), SetupToken: setupToken, Transcriber: tr, Mailer: vmMail, SIPGuard: guard, Audit: &audit.Log{Dir: filepath.Join(cfg.DataDir, "audit")}, HA: haButtons, Pictures: pics, Mobile: appLinks, Door: doors, Calls: history,
+	webSrv := &web.Server{Health: monitor, Version: version, TLS: tlsMgr, Cfg: cfg, Store: st, PBX: p, Media: conv, Wakeup: wk, Log: log, Static: webui.FS(), SetupToken: setupToken, Transcriber: tr, Mailer: vmMail, SIPGuard: guard, Audit: &audit.Log{Dir: filepath.Join(cfg.DataDir, "audit")}, HA: haButtons, Pictures: pics, Mobile: appLinks, Door: doors, Calls: history, Music: musicMgr,
 		Versions: &backup.Versions{Dir: filepath.Join(cfg.DataDir, "versions")}, Backups: backups,
 		OnRestore: func() {
 			history.Load()
 			doors.Visits.Reload()
+			musicMgr.Reload()
 			if tlsMgr != nil {
 				if err := tlsMgr.Ensure(); err != nil {
 					log.Warn("reloading HTTPS certificate after restore failed", "err", err)
@@ -371,6 +408,7 @@ func run(log *slog.Logger) error {
 		})
 		return h
 	}}
+	provSrv.Ringtone = conv.Ringtone
 	if tlsMgr != nil {
 		provSrv.CA = tlsMgr.CADER
 		provSrv.CAProfile = func(der []byte) []byte { return tlsca.MobileConfig(der, tlsMgr.Info().CAName) }

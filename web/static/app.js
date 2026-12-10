@@ -12,6 +12,7 @@ import { mailCard } from './mail.js';
 import { securityPage } from './security.js';
 import { wizardPage } from './wizard.js';
 import { updatesPage } from './updates.js';
+import { musicPage, mohSourceField, mohPlaylistFields } from './music.js';
 import { healthPage } from './health.js';
 import { activityPage } from './activity.js';
 
@@ -55,6 +56,7 @@ const NAV = [
   ['Audio', null],
   ['', 'Voice studio', 'voice', 'wave', 'purple'],
   ['', 'Media & hold music', 'media', 'music', 'red'],
+  ['', 'Music', 'music', 'wave', 'pink'],
   ['', 'Voicemail', 'voicemail', 'voicemail', 'cyan'],
   ['', 'Wake-up calls', 'wakeup', 'alarm', 'orange'],
   ['System', null],
@@ -646,6 +648,7 @@ PAGES.backups = (c) => backupsPage(c, { header, route });
 PAGES.security = (c) => securityPage(c, { header, route });
 PAGES.welcome = (c) => wizardPage(c, { refreshStatus });
 PAGES.updates = (c) => updatesPage(c, { header });
+PAGES.music = (c) => musicPage(c, { header });
 PAGES.health = (c) => healthPage(c, { header, route });
 PAGES.activity = (c) => activityPage(c, { header, route });
 
@@ -758,7 +761,7 @@ PAGES.media = async (c) => {
   await lookups('media', 'moh');
   header(c, 'Media & hold music', 'Upload, record or write audio for hold music, menus, greetings and wake-up characters. Everything is converted to phone quality automatically.',
     h('button', { class: 'btn primary', onclick: async () => { const k = sessionStorage.getItem('mediaCat'); if (await ttsSheet({ category: !k || k === 'moh' ? 'prompt' : k })) route(); } }, icon('sparkle'), 'New from text'));
-  const cat = h('select', {}, [['moh', 'Hold music'], ['wakeup', 'Wake-up recording'], ['prompt', 'Menu prompt'], ['greeting', 'Greeting']].map(([a, b]) => h('option', { value: a }, b)));
+  const cat = h('select', {}, [['moh', 'Hold music'], ['wakeup', 'Wake-up recording'], ['prompt', 'Menu prompt'], ['greeting', 'Greeting'], ['ringtone', 'Ringtone']].map(([a, b]) => h('option', { value: a }, b)));
   cat.value = sessionStorage.getItem('mediaCat') || 'moh';
   cat.onchange = () => sessionStorage.setItem('mediaCat', cat.value);
   const input = h('input', { type: 'file', accept: 'audio/*,.mp3,.wav,.ogg,.opus,.flac,.m4a,.aac,.webm', multiple: true, hidden: true });
@@ -797,7 +800,7 @@ PAGES.media = async (c) => {
   } }, icon('mic'), 'Record');
   c.append(h('div', { class: 'card' }, h('div', { class: 'row mb' }, h('label', { class: 'muted' }, 'Upload as'), cat, h('span', { class: 'spacer' }), recBtn), drop, input));
 
-  const catName = { moh: 'Hold music', wakeup: 'Wake-up', prompt: 'Prompt', greeting: 'Greeting' };
+  const catName = { moh: 'Hold music', wakeup: 'Wake-up', prompt: 'Prompt', greeting: 'Greeting', ringtone: 'Ringtone' };
   c.append(h('h2', {}, 'Files'));
   c.append(table([
     { label: '', get: (m) => playButton(() => `/api/media/${m.id}/audio`) },
@@ -817,10 +820,12 @@ PAGES.media = async (c) => {
   const inner = h('div', { class: 'mt' }); c.append(inner);
   await crudPage({ title: 'Hold-music playlists', path: 'moh', needs: [], editTitle: 'playlist',
     lede: 'A playlist plays its tracks to callers on hold. Shuffle plays them in random order.',
-    defaults: { shuffle: true, media: [] },
-    cols: [{ label: 'Name', get: (m) => h('b', {}, m.name) }, { label: 'Tracks', get: (m) => String(m.media.length) }, { label: 'Order', get: (m) => m.shuffle ? pill('Shuffle', 'ok') : pill('In order') }],
-    fields: [{ key: 'name', label: 'Name', placeholder: 'Jazz' }, { key: 'shuffle', label: 'Shuffle', type: 'checkbox' },
-      { key: 'media', label: 'Tracks', type: 'order', options: mediaOpts('moh'), hint: 'Upload files as “Hold music” above to see them here.' }],
+    defaults: { shuffle: true, media: [], source: '' },
+    cols: [{ label: 'Name', get: (m) => h('b', {}, m.name) },
+      { label: 'Plays', get: (m) => m.source === 'ma' ? h('span', {}, icon('music'), ' ', m.playlist_name || 'Music Assistant', h('span', { class: 'muted small-text' }, ' · Music Assistant')) : `${m.media.length} file${m.media.length === 1 ? '' : 's'}` },
+      { label: 'Order', get: (m) => m.shuffle ? pill('Shuffle', 'ok') : pill('In order') }],
+    fields: (obj) => [{ key: 'name', label: 'Name', placeholder: 'Jazz' }, mohSourceField(obj), ...mohPlaylistFields(obj), { key: 'shuffle', label: 'Shuffle', type: 'checkbox' },
+      { key: 'media', label: 'Files', type: 'order', options: mediaOpts('moh'), hint: 'Upload files as “Hold music” above to see them here. With a Music Assistant playlist, these play only if it can’t be reached.' }],
   })(inner);
 };
 

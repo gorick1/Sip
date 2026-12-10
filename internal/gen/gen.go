@@ -20,6 +20,10 @@ type Paths struct {
 	SoundsDir string // absolute, e.g. /var/lib/asterisk/sounds/sipdeck
 	AGIAddr   string // 127.0.0.1:4573
 	AudioAddr string // 127.0.0.1:4574, AudioSocket server for doorbells
+	// Music Assistant hold music: SipDeck's own binary (run by Asterisk as
+	// `<exe> moh-stream <hub> <class>`) and the hub it reads from.
+	SelfExe string
+	HoldHub string
 }
 
 // Files maps file name -> content.
@@ -948,6 +952,13 @@ func (r *renderer) moh() string {
 	b.WriteString(header)
 	b.WriteString("[default]\nmode=files\ndirectory=moh\nsort=random\n\n")
 	for _, c := range r.st.MOHClasses {
+		if c.Source == "ma" && r.p.SelfExe != "" && r.p.HoldHub != "" {
+			// Music Assistant plays it; SipDeck falls back to the class's
+			// files by itself, so Asterisk only ever runs moh-stream.
+			fmt.Fprintf(&b, "; %s (Music Assistant: %s)\n[%s]\nmode=custom\napplication=%s moh-stream %s %s\nformat=slin\n\n",
+				v(c.Name), v(c.PlaylistName), MOHName(c.ID), strict(r.p.SelfExe), strict(r.p.HoldHub), strict(c.ID))
+			continue
+		}
 		fmt.Fprintf(&b, "; %s\n[%s]\nmode=files\ndirectory=%s\n", v(c.Name), MOHName(c.ID), MOHDir(r.p.SoundsDir, c.ID))
 		if c.Shuffle {
 			b.WriteString("sort=random\n\n")

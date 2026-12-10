@@ -50,6 +50,9 @@ type Input struct {
 	// reached it.
 	Doors    []DoorPhone
 	DoorBase string
+	// RingtoneID is a SipDeck ringtone (media id); Ringtone is its URL.
+	RingtoneID string
+	Ringtone   string
 }
 
 // DoorPhone is a doorbell as a Yealink "door phone": calls from Number
@@ -86,6 +89,16 @@ func BuildInput(st *store.State, ph store.Phone, server string) (Input, bool) {
 	}
 	for k, v := range ph.Settings {
 		in.Settings[k] = v
+	}
+	// A ringtone made in SipDeck (e.g. from Music Assistant) is a media id;
+	// if it's gone, the phone keeps its own ring.
+	if v := in.Settings["ringtone"]; len(v) > 1 {
+		delete(in.Settings, "ringtone")
+		for _, m := range st.Media {
+			if m.ID == v && m.Category == "ringtone" {
+				in.RingtoneID = v
+			}
+		}
 	}
 	for _, d := range st.Doorbells {
 		dp := DoorPhone{Name: d.Name, Number: d.Number, VideoKey: d.VideoKey()}
@@ -126,6 +139,17 @@ func (in *Input) SetWallpaper(base string) {
 		return
 	}
 	in.Wallpaper, in.WallpaperFile = base+"/"+name, name
+}
+
+// RingtoneName is the file name a SipDeck ringtone is served (and stored on
+// the phone) under.
+func RingtoneName(id string) string { return "sipdeck-" + id + ".wav" }
+
+// SetRingtone fills in the ringtone URL from the provisioning base URL.
+func (in *Input) SetRingtone(base string) {
+	if in.RingtoneID != "" && base != "" {
+		in.Ringtone = base + "/" + RingtoneName(in.RingtoneID)
+	}
 }
 
 // haBase mirrors ha.BaseURL (kept here to avoid an import cycle).
@@ -283,6 +307,10 @@ func yealink(in Input) string {
 	}
 	if v, ok := s["ringtone"]; ok {
 		w("phone_setting.ring_type", "Ring"+v+".wav")
+	}
+	if in.Ringtone != "" {
+		w("ringtone.url", in.Ringtone)
+		w("phone_setting.ring_type", "Custom:"+RingtoneName(in.RingtoneID))
 	}
 	if v, ok := s["language"]; ok {
 		w("lang.gui", v)
@@ -542,6 +570,8 @@ type Server struct {
 	CA func() []byte
 	// CAProfile wraps the CA in an iOS configuration profile.
 	CAProfile func(der []byte) []byte
+	// Ringtone returns a ringtone's phone-ready WAV (nil = none).
+	Ringtone func(ctx context.Context, id string) ([]byte, error)
 }
 
 var (
@@ -554,6 +584,7 @@ var (
 	reMobile   = regexp.MustCompile(`^/m/([A-Za-z0-9_-]{32})$`)
 	reDoorHook = regexp.MustCompile(`^/hooks/door/([A-Za-z0-9_-]{32})$`)
 	reDoorPic  = regexp.MustCompile(`^/door/pic/([a-f0-9]{32})\.jpg$`)
+	reRingtone = regexp.MustCompile(`^/sipdeck-([a-f0-9]{16})\.wav$`)
 	reDoorVid  = regexp.MustCompile(`^/door/video/([a-f0-9]{32})\.mjpg$`)
 	rePB       = regexp.MustCompile(`^/pb/([0-9a-f]{24})/(phonebook|yealink)\.xml$`)
 	rePolyDir  = regexp.MustCompile(`^/([0-9a-fA-F]{12})-directory\.xml$`)
@@ -653,6 +684,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		mac, kind = m[1], "wallpaper"
 	} else if m := rePolyDir.FindStringSubmatch(path); m != nil {
 		mac, kind = m[1], "poly-directory"
+	} else if reRingtone.MatchString(path) {
+		kind = "ringtone"
 	} else if reCommon.MatchString(path) {
 		kind = "common"
 	} else {
@@ -660,7 +693,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	mac = store.NormalizeMAC(mac)
-	if mac == "" && kind != "common" {
+	if mac == "" && kind != "common" && kind != "ringtone" {
 		http.NotFound(w, r)
 		return
 	}
@@ -690,6 +723,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.serveWallpaper(w, r, mac, reWall.FindStringSubmatch(path)[2])
 		return
 	}
+	if kind == "ringtone" {
+		s.serveRingtone(w, r, reRingtone.FindStringSubmatch(path)[1])
+		return
+	}
 	if kind == "poly-directory" {
 		var body string
 		s.Store.Read(func(st *store.State) { body = PolyDirectory(Phonebook(st)) })
@@ -714,6 +751,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if reHostHdr.MatchString(r.Host) {
 		in.SetWallpaper("http://" + creds.Username + ":" + creds.Password + "@" + r.Host)
+		in.SetRingtone("http://" + creds.Username + ":" + creds.Password + "@" + r.Host)
 		in.Phonebook = "http://" + r.Host + "/pb/" + PhonebookKey(creds)
 		in.DoorBase = "http://" + r.Host
 	}
@@ -779,6 +817,29 @@ func (s *Server) serveWallpaper(w http.ResponseWriter, r *http.Request, mac, pic
 		return
 	}
 	w.Header().Set("Content-Type", "image/jpeg")
+	w.Write(b)
+}
+
+func (s *Server) serveRingtone(w http.ResponseWriter, r *http.Request, id string) {
+	ok := false
+	s.Store.Read(func(st *store.State) {
+		for _, m := range st.Media {
+			if m.ID == id && m.Category == "ringtone" {
+				ok = true
+			}
+		}
+	})
+	if !ok || s.Ringtone == nil {
+		http.NotFound(w, r)
+		return
+	}
+	b, err := s.Ringtone(r.Context(), id)
+	if err != nil {
+		s.Log.Warn("ringtone for a phone failed", "err", err)
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "audio/wav")
 	w.Write(b)
 }
 

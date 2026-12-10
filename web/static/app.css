@@ -804,3 +804,12 @@ code.wrap { overflow-wrap: anywhere; display: block; }
 /* Updates */
 .rel-notes { white-space: pre-wrap; background: var(--fill-2); border-radius: 10px; padding: 12px 14px; font-size: 13.5px; max-height: 260px; overflow: auto; }
 #upd-file { flex: 1; min-width: 0; }
+
+/* music */
+.seg { display: inline-flex; border: .5px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--panel-2); }
+.seg-btn { border: 0; background: transparent; color: var(--text); padding: 7px 14px; font: inherit; font-weight: 500; cursor: pointer; }
+.seg-btn + .seg-btn { border-left: .5px solid var(--line); }
+.seg-btn.on { background: var(--accent); color: #fff; }
+.pick-list .group-row:not(.sel) .tick { visibility: hidden; }
+.pick-list button.group-row { width: 100%; text-align: left; border: 0; background: transparent; font: inherit; color: inherit; cursor: pointer; }
+#music-ringtones .form { margin-top: 8px; }

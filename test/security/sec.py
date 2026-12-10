@@ -478,6 +478,39 @@ check(not os.path.exists("/etc/systemd/system/sipdeck-update.service") or "ExecS
 unit=open(os.path.join(REPO,"deploy/sipdeck.service")).read()
 check("ProtectSystem=strict" in unit and "/usr/local/bin" not in unit.split("ReadWritePaths")[1], "the web service can't write its own program")
 
+print("== 5o. Music Assistant")
+st,mu,_=req("GET","music")
+check(st==200 and "settings" in mu, "music settings -> %d"%st)
+tok=mu["settings"].get("token","")
+check(tok in ("","\u2022"*8), "the Music Assistant token is never sent back")
+for k,v in [("url","http://ma.lan:8095\n[evil]"),("url","file:///etc/passwd"),("url","javascript:alert(1)"),("token","a b"),("server","ma.lan:3483\nx"),("server","ma.lan")]:
+    b={"enabled":False,"url":"http://ma.lan:8095","token":"","server":"","speakers":[]}; b[k]=v
+    st,_,_=req("PUT","music",b); check(st==422, "music %s=%r refused -> %d"%(k,v,st))
+st,_,_=req("PUT","music",{"enabled":False,"url":"http://ma.lan:8095","speakers":[{"name":"x\nsetvar","page_group":"0123456789abcdef"}]})
+check(st==422, "speaker with a bad name / no page group refused -> %d"%st)
+for uri in ["javascript:alert(1)","library://x\n[evil]","","a"*600]:
+    st,_,_=req("POST","music/speakers/0123456789abcdef/play",{"uri":uri}); check(st in (404,422,503), "play %r refused -> %d"%(uri[:30],st))
+    st,_,_=req("POST","music/ringtone",{"uri":uri,"name":"x","start":0}); check(st in (422,503), "ringtone from %r refused -> %d"%(uri[:30],st))
+st,_,_=req("POST","music/ringtone",{"uri":"library://track/1","name":"x","start":99999}); check(st in (422,503), "ringtone start past an hour refused -> %d"%st)
+for body in [{"name":"m","shuffle":True,"media":[],"source":"ma","playlist":"library://x\n[evil]\nmode=custom"},
+             {"name":"m","shuffle":True,"media":[],"source":"shell","playlist":"library://x"},
+             {"name":"m","shuffle":True,"media":[],"source":"","playlist":"library://x"}]:
+    st,_,_=req("POST","moh",body); check(st==422, "hold music %r refused -> %d"%(body["source"]+" "+body["playlist"][:20],st))
+st,_,_=req("PUT","music",{"enabled":False,"url":"","speakers":[]},csrf_on=False); check(st==403, "music settings need the CSRF token -> %d"%st)
+st,_,_=req("GET","music/tracks?q="+"x"*5000); check(st in (200,400,414,431,502,503), "very long search handled -> %d"%st)
+lis=open("/proc/net/tcp").read()
+for port in (4575,4576):
+    hexp=":%04X"%port
+    lines=[l.split() for l in lis.splitlines()[1:] if l.split()[1].endswith(hexp) and l.split()[3]=="0A"]
+    check(all(l[1].startswith("0100007F") for l in lines), "music audio socket %d listens on loopback only (%d listeners)"%(port,len(lines)))
+PROV=os.environ.get("SIPDECK_PROV")
+if PROV:
+    for path in ["/sipdeck-0123456789abcdef.wav","/sipdeck-../../etc/passwd.wav","/sipdeck-0123456789ABCDEF.wav"]:
+        try: code=urllib.request.urlopen(PROV+path,timeout=5).status
+        except urllib.error.HTTPError as e: code=e.code
+        except Exception: code=0
+        check(code in (401,403,404), "ringtone %s needs the provisioning password -> %d"%(path,code))
+
 print("== 6. request limits")
 st,_,_=req("POST","extensions",b'{"number":"1","name":"'+b"A"*(3<<20)+b'"}',raw=True)
 check(st in (400,413), "3 MB JSON body refused -> %d"%st)
@@ -487,7 +520,7 @@ st,_,_=req("POST","tts/preview",{"text":"a"*5000,"voice":"piper:en_US-lessac-hig
 check(st==422, "TTS text over 1500 chars refused -> %d"%st)
 
 print("== 7. stored XSS cannot execute (UI never uses innerHTML)")
-js="\n".join(l for f in ("app.js","ui.js","voice.js","flow.js","accounts.js","phonesettings.js","intercom.js","people.js","doors.js","calls.js","backups.js","mail.js","security.js","activity.js","health.js","wizard.js","updates.js") for l in open(os.path.join(REPO,"web/static",f)).read().split("\n") if not l.strip().startswith("//"))
+js="\n".join(l for f in ("app.js","ui.js","voice.js","flow.js","accounts.js","phonesettings.js","intercom.js","people.js","doors.js","calls.js","backups.js","mail.js","security.js","activity.js","health.js","wizard.js","updates.js","music.js") for l in open(os.path.join(REPO,"web/static",f)).read().split("\n") if not l.strip().startswith("//"))
 check(not re.search(r"innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function", js), "no HTML-string sinks in the front-end")
 
 print("== 8. login brute force")

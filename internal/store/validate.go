@@ -50,6 +50,9 @@ var (
 	reService   = regexp.MustCompile(`^[a-z0-9_]{1,40}\.[a-z0-9_]{1,60}$`)
 	reEntity    = regexp.MustCompile(`^[a-z0-9_]{1,40}\.[a-z0-9_]{1,80}$`)
 	reHAToken   = regexp.MustCompile(`^[A-Za-z0-9._-]{20,1000}$`)
+	reMAURI     = regexp.MustCompile(`^[A-Za-z0-9_.+-]{1,64}://[A-Za-z0-9_.:/%?=&+~@!$,;'()*-]{1,400}$`)
+	reMAURL     = regexp.MustCompile(`^https?://[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]{0,100})?$`)
+	reHostPort  = regexp.MustCompile(`^[A-Za-z0-9.-]{1,253}:[0-9]{1,5}$`)
 	reScreenNo  = regexp.MustCompile(`^\+?[0-9]{2,20}\*?$`)
 	reLogNo     = regexp.MustCompile(`^(\+?[0-9]{0,20}|anonymous)$`)
 	reKey19     = regexp.MustCompile(`^([1-9]|random)$`)
@@ -85,7 +88,7 @@ var (
 	KeyTypes       = []string{"none", "line", "blf", "speeddial", "park", "dtmf", "voicemail", "dnd", "intercom", "page", "ha"}
 	DestTypes      = []string{"extension", "ringgroup", "voicemail", "trunk", "playback", "wakeup", "hangup", "moh", "ivr", "timerule", "page"}
 	FeatureActions = []string{"vm_own", "vm_any", "wakeup", "echo", "pickup", "dnd", "intercom", "followme", "block_last", "dest"}
-	MediaCats      = []string{"moh", "prompt", "wakeup", "greeting"}
+	MediaCats      = []string{"moh", "prompt", "wakeup", "greeting", "ringtone"}
 	MenuActions    = []string{"character", "menu", "review", "cancel_all", "hangup"}
 	Repeats        = []string{"once", "daily", "weekdays"}
 	CallStatuses   = []string{"scheduled", "calling", "done", "missed", "cancelled"}
@@ -228,6 +231,13 @@ func (s *State) Validate() error {
 		v.check(reName.MatchString(c.Name), "hold music name %q invalid (letters, numbers, space . _ ' & -)", c.Name)
 		for _, mid := range c.Media {
 			v.check(ids[mid] == "media", "hold music %q references unknown file", c.Name)
+		}
+		v.check(c.Source == "" || c.Source == "ma", "hold music %q source invalid", c.Name)
+		if c.Source == "ma" {
+			v.check(reMAURI.MatchString(c.Playlist), "hold music %q needs a Music Assistant playlist", c.Name)
+			v.check(len(c.PlaylistName) <= 120 && reUA.MatchString(c.PlaylistName), "hold music %q playlist name invalid", c.Name)
+		} else {
+			v.check(c.Playlist == "" && c.PlaylistName == "", "hold music %q has a playlist but plays files", c.Name)
 		}
 	}
 	v.check(st.DefaultMOH == "" || ids[st.DefaultMOH] == "moh", "default hold music class not found")
@@ -698,7 +708,27 @@ func (s *State) Validate() error {
 	v.check(m.From == "" || reEmail.MatchString(m.From), "mail sender is not a valid e-mail address")
 	v.check(m.MaxAttachMB >= 1 && m.MaxAttachMB <= 25, "largest attachment must be 1-25 MB")
 	v.check(!m.Enabled || (m.Host != "" && m.From != ""), "set the mail server and sender address to send e-mail")
+	validateMusic(v, s, ids)
 	return v.err()
+}
+
+// ValidMAURI says whether u looks like a Music Assistant media URI.
+func ValidMAURI(u string) bool { return reMAURI.MatchString(u) }
+
+func validateMusic(v *verr, s *State, ids map[string]string) {
+	mu := s.Music
+	v.check(mu.URL == "" || reMAURL.MatchString(mu.URL), "Music Assistant address must look like http://192.168.1.20:8095")
+	v.check(mu.Token == "" || reHAToken.MatchString(mu.Token), "Music Assistant token looks wrong (paste a long-lived token)")
+	v.check(mu.Server == "" || reHostPort.MatchString(mu.Server), "Music Assistant's Slimproto address must be host:port")
+	v.check(!mu.Enabled || mu.URL != "", "set Music Assistant's address to turn it on")
+	v.check(len(mu.Speakers) <= 32, "at most 32 speakers")
+	seen := map[string]bool{}
+	for _, sp := range mu.Speakers {
+		v.check(ValidID(sp.ID) && !seen[sp.ID], "speaker id invalid")
+		seen[sp.ID] = true
+		v.check(reName.MatchString(sp.Name), "speaker name %q invalid (letters, numbers, space . _ ' & -)", sp.Name)
+		v.check(ids[sp.PageGroup] == "page", "speaker %q needs a page group", sp.Name)
+	}
 }
 
 // validFreeText accepts UTF-8 text without control characters (metadata only:

@@ -125,3 +125,37 @@ func TestYealinkDoorbell(t *testing.T) {
 		t.Error("door phone without a video address")
 	}
 }
+
+func TestYealinkRingtone(t *testing.T) {
+	st := store.Defaults()
+	rt := store.Media{ID: store.NewID(), Name: "Bells", Category: "ringtone"}
+	moh := store.Media{ID: store.NewID(), Name: "Song", Category: "moh"}
+	st.Media = []store.Media{rt, moh}
+	ext := store.Extension{ID: store.NewID(), Number: "100", Name: "Kitchen", Secret: "Abc123Abc123Abc"}
+	st.Extensions = []store.Extension{ext}
+	ph := store.Phone{MAC: "805ec0112233", Vendor: "yealink", ExtensionID: ext.ID, Settings: map[string]string{"ringtone": rt.ID}}
+	in, _ := BuildInput(st, ph, "192.168.1.10")
+	in.SetRingtone("http://u:p@192.168.1.10:8088")
+	out, _ := Render(in)
+	for _, want := range []string{"ringtone.url = http://u:p@192.168.1.10:8088/sipdeck-" + rt.ID + ".wav",
+		"phone_setting.ring_type = Custom:sipdeck-" + rt.ID + ".wav"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "Ring"+rt.ID) {
+		t.Error("media id used as a built-in ring")
+	}
+	// not a ringtone (or deleted): the phone keeps its own ring
+	ph.Settings["ringtone"] = moh.ID
+	in, _ = BuildInput(st, ph, "192.168.1.10")
+	in.SetRingtone("http://u:p@192.168.1.10:8088")
+	if out, _ := Render(in); strings.Contains(out, "ring_type") || strings.Contains(out, "ringtone.url") {
+		t.Errorf("non-ringtone media used:\n%s", out)
+	}
+	ph.Settings["ringtone"] = "3"
+	in, _ = BuildInput(st, ph, "192.168.1.10")
+	if out, _ := Render(in); !strings.Contains(out, "phone_setting.ring_type = Ring3.wav") {
+		t.Error("built-in ring lost")
+	}
+}

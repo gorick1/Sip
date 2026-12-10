@@ -44,3 +44,9 @@ Phones without a colour screen ignore it.
 
 A named set of settings shared by many phones (e.g. “Kids' rooms: ring
 volume 5, web page off”). Assign a profile on the Phones tab.
+
+## Custom ringtones
+
+**Ring tone** also lists ringtones made in SipDeck (marked ♪): 10 seconds of a
+song from Music Assistant, or an uploaded file saved as a *Ringtone*. Yealink
+phones download it with their settings. See [MUSIC.md](MUSIC.md#ringtones).

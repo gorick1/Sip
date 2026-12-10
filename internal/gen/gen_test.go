@@ -267,3 +267,49 @@ func TestVoicemailHasNoEmail(t *testing.T) {
 		t.Fatalf("mailbox missing:\n%s", vm)
 	}
 }
+
+func TestMusicAssistantHold(t *testing.T) {
+	st := Sample()
+	c := store.MOHClass{ID: store.NewID(), Name: "Lobby", Source: "ma", Playlist: "library://playlist/3", PlaylistName: "Chill (2024)"}
+	st.MOHClasses = append(st.MOHClasses, c)
+	if err := st.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	files, err := Render(st, Paths{SoundsDir: "/var/lib/asterisk/sounds/sipdeck", SelfExe: "/usr/local/bin/sipdeck", HoldHub: "127.0.0.1:4576"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "[sipdeck-" + c.ID + "]\nmode=custom\napplication=/usr/local/bin/sipdeck moh-stream 127.0.0.1:4576 " + c.ID + "\nformat=slin\n"
+	if !strings.Contains(files["sipdeck_musiconhold.conf"], want) {
+		t.Errorf("musiconhold:\n%s", files["sipdeck_musiconhold.conf"])
+	}
+	// bad playlists and stray fields are refused
+	for _, mut := range []func(*store.MOHClass){
+		func(c *store.MOHClass) { c.Playlist = "" },
+		func(c *store.MOHClass) { c.Playlist = "library://x\n[evil]" },
+		func(c *store.MOHClass) { c.Source = "spotify" },
+		func(c *store.MOHClass) { c.Source = "" },
+	} {
+		s2 := Sample()
+		c2 := c
+		mut(&c2)
+		s2.MOHClasses = append(s2.MOHClasses, c2)
+		if s2.Validate() == nil {
+			t.Errorf("accepted %+v", c2)
+		}
+	}
+	// a music speaker must point at a page group
+	s3 := Sample()
+	s3.Music = store.MusicSettings{Enabled: true, URL: "http://192.168.1.20:8095", Speakers: []store.Speaker{{ID: store.NewID(), Name: "Kitchen", PageGroup: store.NewID()}}}
+	if s3.Validate() == nil {
+		t.Error("speaker without a page group accepted")
+	}
+	s3.Music.Speakers[0].PageGroup = s3.PageGroups[0].ID
+	if err := s3.Validate(); err != nil {
+		t.Error(err)
+	}
+	s3.Music.URL = "http://x/\nfoo"
+	if s3.Validate() == nil {
+		t.Error("bad URL accepted")
+	}
+}

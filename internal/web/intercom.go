@@ -69,7 +69,23 @@ func (s *Server) intercomRoutes() {
 	s.mux.HandleFunc("GET /api/ha/webhooks", a(s.handleHAWebhooks))
 
 	s.mux.HandleFunc("GET /api/phone-settings", a(func(w http.ResponseWriter, r *http.Request, _ *auth.Session) {
-		jsonOut(w, http.StatusOK, store.SettingDefs)
+		// Ringtones made in SipDeck join the phone's own ring tones.
+		var extra [][2]string
+		s.Store.Read(func(st *store.State) {
+			for _, m := range st.Media {
+				if m.Category == "ringtone" {
+					extra = append(extra, [2]string{m.ID, "♪ " + m.Name})
+				}
+			}
+		})
+		defs := make([]store.SettingDef, len(store.SettingDefs))
+		copy(defs, store.SettingDefs)
+		for i := range defs {
+			if defs[i].Key == "ringtone" && len(extra) > 0 {
+				defs[i].Options = append(append([][2]string(nil), defs[i].Options...), extra...)
+			}
+		}
+		jsonOut(w, http.StatusOK, defs)
 	}))
 
 	s.mux.HandleFunc("GET /api/pictures", a(s.handlePictureList))

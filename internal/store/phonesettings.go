@@ -49,7 +49,7 @@ var SettingDefs = []SettingDef{
 
 	{Key: "ringtone", Label: "Ring tone", Group: "Sound", Kind: "select", Vendors: []string{"yealink"},
 		Options: [][2]string{{"1", "Ring 1"}, {"2", "Ring 2"}, {"3", "Ring 3"}, {"4", "Ring 4"}, {"5", "Ring 5"}, {"6", "Ring 6"}, {"7", "Ring 7"}, {"8", "Ring 8"}},
-		Pattern: regexp.MustCompile(`^[1-8]$`)},
+		Pattern: regexp.MustCompile(`^([1-8]|[a-f0-9]{16})$`)}, // or a ringtone media id
 	{Key: "ring_volume", Label: "Ring volume", Group: "Sound", Kind: "number", Min: 0, Max: 15, Hint: "0–15", Vendors: []string{"yealink"},
 		Pattern: regexp.MustCompile(`^([0-9]|1[0-5])$`)},
 

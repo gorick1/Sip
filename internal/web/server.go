@@ -29,6 +29,7 @@ import (
 	"github.com/gorick1/Sip/internal/mail"
 	"github.com/gorick1/Sip/internal/media"
 	"github.com/gorick1/Sip/internal/mobile"
+	"github.com/gorick1/Sip/internal/music"
 	"github.com/gorick1/Sip/internal/pbx"
 	"github.com/gorick1/Sip/internal/pictures"
 	"github.com/gorick1/Sip/internal/sipguard"
@@ -58,6 +59,7 @@ type Server struct {
 	Pictures *pictures.Store
 	Mobile   *mobile.Tokens
 	Door     *door.Bridge
+	Music    *music.Manager
 	Calls    *calls.History
 	Versions *backup.Versions
 	Backups  *backup.Scheduler

@@ -39,6 +39,7 @@ type State struct {
 	Speech          Speech           `json:"speech"`
 	Backup          BackupSettings   `json:"backup"`
 	Mail            MailSettings     `json:"mail"`
+	Music           MusicSettings    `json:"music"`
 	SIPGuard        SIPGuard         `json:"sip_guard"`
 	Alerts          AlertSettings    `json:"alerts"`
 	Dirty           bool             `json:"dirty"`
@@ -365,7 +366,7 @@ func (f *FeatureCode) SetID(id string) { f.ID = id }
 type Media struct {
 	ID        string    `json:"id"`
 	Name      string    `json:"name"`
-	Category  string    `json:"category"` // moh|prompt|wakeup|greeting
+	Category  string    `json:"category"` // moh|prompt|wakeup|greeting|ringtone
 	Seconds   float64   `json:"seconds"`
 	Bytes     int64     `json:"bytes"`
 	CreatedAt time.Time `json:"created_at"`
@@ -380,6 +381,11 @@ type MOHClass struct {
 	Name    string   `json:"name"`
 	Shuffle bool     `json:"shuffle"`
 	Media   []string `json:"media"` // media ids, in order (used when not shuffled)
+	// Source "ma" plays a Music Assistant playlist; Media is then the
+	// fallback for when Music Assistant can't be reached.
+	Source       string `json:"source,omitempty"`
+	Playlist     string `json:"playlist,omitempty"` // MA media URI
+	PlaylistName string `json:"playlist_name,omitempty"`
 }
 
 func (m *MOHClass) GetID() string   { return m.ID }
@@ -619,4 +625,24 @@ type SIPGuard struct {
 	BlockMinutes  int      `json:"block_minutes"`  // first block; repeat offenders get 4× longer each time (max 7 days)
 	TrustLAN      bool     `json:"trust_lan"`      // never block private (LAN) addresses
 	Trusted       []string `json:"trusted"`        // addresses or networks never blocked
+}
+
+// MusicSettings connects SipDeck to Music Assistant: page groups become
+// speakers Music Assistant can play to, and hold music can come from a
+// Music Assistant playlist.
+type MusicSettings struct {
+	Enabled bool   `json:"enabled"`
+	URL     string `json:"url"`             // http://host:8095
+	Token   string `json:"token,omitempty"` // long-lived token
+	// Server is Music Assistant's Slimproto address (host:port); empty means
+	// the URL's host on port 3483.
+	Server   string    `json:"server,omitempty"`
+	Speakers []Speaker `json:"speakers"`
+}
+
+// Speaker is a page group that shows up in Music Assistant as a player.
+type Speaker struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	PageGroup string `json:"page_group"`
 }
