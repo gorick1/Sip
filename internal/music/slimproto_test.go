@@ -370,3 +370,36 @@ func TestReconnects(t *testing.T) {
 		t.Fatal("didn't reconnect")
 	}
 }
+
+// A strm naming another host must not make the player connect there.
+func TestStreamOnlyFromServerHost(t *testing.T) {
+	other, err := net.Listen("tcp", "127.0.0.2:0")
+	if err != nil {
+		t.Skip("no 127.0.0.2 on this host")
+	}
+	defer other.Close()
+	hit := make(chan struct{}, 1)
+	go func() {
+		if c, err := other.Accept(); err == nil {
+			c.Close()
+			hit <- struct{}{}
+		}
+	}()
+	srv := newFakeServer(t)
+	p := &Player{Name: "Spk", MAC: [6]byte{2, 0, 0, 0, 0, 7}, Server: srv.ln.Addr().String(), Sink: &captureSink{}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go p.Run(ctx)
+	srv.accept()
+	time.Sleep(200 * time.Millisecond)
+	oa := other.Addr().(*net.TCPAddr)
+	srv.strm('s', '1', "p1321", uint16(oa.Port), oa.IP, 0, "GET /x HTTP/1.0\r\n\r\n")
+	select {
+	case <-hit:
+		t.Fatal("player connected to a host other than the server")
+	case <-time.After(800 * time.Millisecond):
+	}
+	if st := p.Status().State; st == "playing" {
+		t.Fatalf("state %q after refused strm", st)
+	}
+}

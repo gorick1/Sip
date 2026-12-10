@@ -572,6 +572,16 @@ type Server struct {
 	CAProfile func(der []byte) []byte
 	// Ringtone returns a ringtone's phone-ready WAV (nil = none).
 	Ringtone func(ctx context.Context, id string) ([]byte, error)
+
+	guard guard
+}
+
+// denied records a wrong secret from ip and answers after a short delay.
+func (s *Server) denied(ip netip.Addr) {
+	if s.guard.fail(ip) && s.Log != nil {
+		s.Log.Warn("provisioning: address blocked after repeated wrong secrets", "ip", ip.String(), "minutes", int(guardBlock.Minutes()))
+	}
+	time.Sleep(500 * time.Millisecond)
 }
 
 var (
@@ -604,11 +614,16 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
+	ip = ip.Unmap()
+	if s.guard.blocked(ip) {
+		http.Error(w, "too many wrong passwords; try again later", http.StatusTooManyRequests)
+		return
+	}
 	// A doorbell press from Home Assistant (rest_command) or anything else
 	// on the LAN. The key in the URL is the doorbell's secret.
 	if m := reDoorHook.FindStringSubmatch(r.URL.Path); m != nil && r.Method == http.MethodPost {
 		if s.Door == nil || !s.Door.RingByKey(r.Context(), m[1]) {
-			time.Sleep(500 * time.Millisecond)
+			s.denied(ip)
 			http.NotFound(w, r)
 			return
 		}
@@ -623,6 +638,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if m := reDoorPic.FindStringSubmatch(r.URL.Path); m != nil && s.Door != nil {
 		jpg, ok := s.Door.RingPicture(r.Context(), m[1])
 		if !ok {
+			s.denied(ip)
 			http.NotFound(w, r)
 			return
 		}
@@ -633,7 +649,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if m := reDoorVid.FindStringSubmatch(r.URL.Path); m != nil && s.Door != nil {
 		if !s.Door.ServeVideoByKey(w, r, m[1]) {
-			time.Sleep(500 * time.Millisecond)
+			s.denied(ip)
 			http.NotFound(w, r)
 		}
 		return
@@ -665,11 +681,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// One-time app setup links and the phone book carry their own secret
 	// in the URL (apps and some phones can't send a password).
 	if m := reMobile.FindStringSubmatch(path); m != nil {
-		s.serveMobile(w, m[1])
+		if !s.serveMobile(w, m[1]) {
+			s.denied(ip)
+			http.Error(w, "This setup link was already used or has expired. Make a new QR code in SipDeck.", http.StatusNotFound)
+		}
 		return
 	}
 	if m := rePB.FindStringSubmatch(path); m != nil {
-		s.servePhonebook(w, m[1], m[2])
+		if !s.servePhonebook(w, m[1], m[2]) {
+			s.denied(ip)
+			http.NotFound(w, r)
+		}
 		return
 	}
 
@@ -707,13 +729,21 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var creds store.Provisioning
 	s.Store.Read(func(st *store.State) { creds = st.Provisioning })
 	u, pw, ok := r.BasicAuth()
-	if !ok || subtle.ConstantTimeCompare([]byte(u), []byte(creds.Username)) != 1 ||
+	if !ok || creds.Username == "" || creds.Password == "" ||
+		subtle.ConstantTimeCompare([]byte(u), []byte(creds.Username)) != 1 ||
 		subtle.ConstantTimeCompare([]byte(pw), []byte(creds.Password)) != 1 {
-		time.Sleep(500 * time.Millisecond)
+		// Phones ask once without a password to get the challenge; only
+		// a wrong password counts towards blocking.
+		if ok {
+			s.denied(ip)
+		} else {
+			time.Sleep(100 * time.Millisecond)
+		}
 		w.Header().Set("WWW-Authenticate", `Basic realm="SipDeck provisioning"`)
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
+	s.guard.ok(ip)
 	if kind == "common" {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Write([]byte("#!version:1.0.0.1\n## SipDeck: per-phone settings are in <mac>.cfg\n"))
@@ -843,7 +873,7 @@ func (s *Server) serveRingtone(w http.ResponseWriter, r *http.Request, id string
 	w.Write(b)
 }
 
-func (s *Server) servePhonebook(w http.ResponseWriter, key, kind string) {
+func (s *Server) servePhonebook(w http.ResponseWriter, key, kind string) bool {
 	var body string
 	ok := false
 	s.Store.Read(func(st *store.State) {
@@ -859,18 +889,16 @@ func (s *Server) servePhonebook(w http.ResponseWriter, key, kind string) {
 		}
 	})
 	if !ok {
-		time.Sleep(500 * time.Millisecond)
-		http.NotFound(w, nil)
-		return
+		return false
 	}
 	w.Header().Set("Content-Type", "application/xml")
 	w.Write([]byte(body))
+	return true
 }
 
-func (s *Server) serveMobile(w http.ResponseWriter, tok string) {
+func (s *Server) serveMobile(w http.ResponseWriter, tok string) bool {
 	if s.Mobile == nil {
-		http.NotFound(w, nil)
-		return
+		return false
 	}
 	extID, host, transport, ok := s.Mobile.Take(tok)
 	var body string
@@ -885,11 +913,10 @@ func (s *Server) serveMobile(w http.ResponseWriter, tok string) {
 		})
 	}
 	if !ok {
-		time.Sleep(500 * time.Millisecond)
-		http.Error(w, "This setup link was already used or has expired. Make a new QR code in SipDeck.", http.StatusNotFound)
-		return
+		return false
 	}
 	s.Log.Info("phone app set up by QR", "extension_id", extID)
 	w.Header().Set("Content-Type", "application/xml")
 	w.Write([]byte(body))
+	return true
 }

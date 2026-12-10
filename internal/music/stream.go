@@ -123,7 +123,9 @@ func (s *stream) ffmpegInput(contentType string, peek []byte) []string {
 			return []string{"-f", "mp3"}
 		}
 	}
+	s.player.mu.Lock() // codc arrives on the control connection's goroutine
 	codc := s.codc
+	s.player.mu.Unlock()
 	if codc == nil {
 		p := s.params
 		codc = []byte{p.format, p.size, p.rate, p.channels, p.end}

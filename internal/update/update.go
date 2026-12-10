@@ -189,6 +189,19 @@ type Release struct {
 	binURL   string
 }
 
+// defaultClient follows GitHub's download redirects, but never from HTTPS
+// to plain HTTP (the signature is checked anyway; this keeps what we fetch
+// private and avoids pointless downloads).
+var defaultClient = &http.Client{Timeout: 5 * time.Minute, CheckRedirect: func(r *http.Request, via []*http.Request) error {
+	if len(via) >= 5 {
+		return errors.New("too many redirects")
+	}
+	if len(via) > 0 && via[0].URL.Scheme == "https" && r.URL.Scheme != "https" {
+		return errors.New("refusing a redirect from HTTPS to plain HTTP")
+	}
+	return nil
+}}
+
 func (s *Source) get(ctx context.Context, url string, limit int64) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
@@ -198,7 +211,7 @@ func (s *Source) get(ctx context.Context, url string, limit int64) ([]byte, erro
 	req.Header.Set("Accept", "application/octet-stream, application/json")
 	c := s.Client
 	if c == nil {
-		c = &http.Client{Timeout: 5 * time.Minute}
+		c = defaultClient
 	}
 	resp, err := c.Do(req)
 	if err != nil {

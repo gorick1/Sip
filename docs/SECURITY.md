@@ -64,6 +64,20 @@ password is wrong; check the extension and re-provision the phone.
 - Extension passwords are 24 random characters, so guessing won't succeed.
   Blocking stops the noise and the CPU load.
 
+### Provisioning server
+
+Phones fetch their settings, including their SIP password, from the
+provisioning server (port 8088, LAN only, provisioning password). An address
+that presents more than 20 wrong secrets in 10 minutes is refused for 15
+minutes. Wrong secrets are a bad provisioning password, phone book key, iPhone
+setup link or doorbell webhook key. The log shows `provisioning: address
+blocked`. A phone still using an old provisioning password (after *Rotate
+password*) will hit this: update its provisioning URL, and it can fetch again
+once the 15 minutes are up or SipDeck restarts.
+
+Showing a phone's SIP password and rotating the provisioning password ask
+you to confirm it's you if you signed in more than 10 minutes ago.
+
 ## Two-step sign-in
 
 Accounts → **Two-step sign-in** → **Turn on**. After your password, SipDeck

@@ -51,6 +51,7 @@ type Player struct {
 	mu        sync.Mutex
 	conn      net.Conn
 	wmu       sync.Mutex
+	peer      net.IP // address of the Slimproto server we are connected to
 	stream    *stream
 	gain      float64 // 0..1+
 	connected bool
@@ -203,6 +204,13 @@ func (p *Player) session(ctx context.Context) error {
 	p.wmu.Lock()
 	p.conn = c
 	p.wmu.Unlock()
+	var peer net.IP
+	if ta, ok := c.RemoteAddr().(*net.TCPAddr); ok {
+		peer = ta.IP
+	}
+	p.mu.Lock()
+	p.peer = peer
+	p.mu.Unlock()
 	defer func() { p.wmu.Lock(); p.conn = nil; p.wmu.Unlock() }()
 	if err := p.send("HELO", p.helo()); err != nil {
 		return err
@@ -360,6 +368,13 @@ func (p *Player) startStream(ctx context.Context, s strm) {
 	host := s.ip.String()
 	if s.ip.IsUnspecified() {
 		host, _, _ = net.SplitHostPort(p.Server)
+	} else if !p.streamHostAllowed(s.ip) {
+		// A strm names any address to fetch audio from; only ever connect
+		// back to the server itself, so the player can't be used to reach
+		// other hosts or ports on the network.
+		p.logf("refused stream from another host", "ip", s.ip.String())
+		p.send("DSCO", []byte{2})
+		return
 	}
 	sctx, cancel := context.WithCancel(ctx)
 	st := &stream{player: p, cancel: cancel, done: make(chan struct{}), cont: make(chan struct{}),
@@ -375,6 +390,15 @@ func (p *Player) startStream(ctx context.Context, s strm) {
 	p.mu.Unlock()
 	p.stat("STMc", 0)
 	go st.run(sctx)
+}
+
+// streamHostAllowed reports whether ip is the Slimproto server we are
+// connected to (Music Assistant serves audio from the same host).
+func (p *Player) streamHostAllowed(ip net.IP) bool {
+	p.mu.Lock()
+	peer := p.peer
+	p.mu.Unlock()
+	return peer != nil && peer.Equal(ip)
 }
 
 // sendResp forwards the HTTP response head to the server (RESP), which

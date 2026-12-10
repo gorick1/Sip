@@ -482,7 +482,10 @@ func (s *Server) handleProvInfo(w http.ResponseWriter, r *http.Request, _ *auth.
 	})
 }
 
-func (s *Server) handleProvRotate(w http.ResponseWriter, r *http.Request, _ *auth.Session) {
+func (s *Server) handleProvRotate(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
+	if !s.requireRecent(w, sess) {
+		return
+	}
 	err := s.Store.Update(false, func(st *store.State) error {
 		st.Provisioning.Password = store.RandomString(24)
 		return nil
@@ -495,6 +498,11 @@ func (s *Server) handleProvRotate(w http.ResponseWriter, r *http.Request, _ *aut
 }
 
 func (s *Server) handleRevealSecret(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
+	// A phone's SIP password lets anyone place calls as it: confirm who
+	// is asking if the sign-in is not fresh.
+	if !s.requireRecent(w, sess) {
+		return
+	}
 	id := r.PathValue("id")
 	var secret string
 	s.Store.Read(func(st *store.State) {

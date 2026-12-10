@@ -22,7 +22,7 @@ carrier and AI agent), real RTP, Piper and Whisper over Wyoming.
 | Phone re-sync NOTIFY | pass |
 | Voicemail → Whisper transcript → HA webhook | pass |
 | TLS transport | loads; transport edits trigger a graceful Asterisk restart |
-| `test/security/sec.py` (security checks: auth, CSRF, CSP, headers, lockout, IDOR, path traversal, upload validation incl. picture bombs/SVG, dialplan and Home Assistant YAML injection, TLS versions, file permissions, contact import sanitising, CSV formula defusing, screening/follow-me injection, one-time iPhone links and phonebook keys, doorbell injection/secrets/webhook guessing, visit log sessions/CSRF/ids, ring-picture and video addresses, call history and live-call actions, configuration history and backup restore, outgoing e-mail settings and header injection, SIP block list injection and settings, two-step tickets/CSRF/secrets, activity log queries, local CA: browser-style chain check, path length 0, critical name constraints, leaf-only server certificate ≤398 days, profile without keys, CSRF on renew, key files not served by the provisioning server, guided setup: line breaks/bad numbers/header injection/over 50 people refused, CSRF; updates: CSRF/origin on install and rollback, nothing staged, junk upload, no key material, the web service can't write its own program) | all pass |
+| `test/security/sec.py` (security checks: auth, CSRF, CSP, headers, lockout, IDOR, path traversal, upload validation incl. picture bombs/SVG, dialplan and Home Assistant YAML injection, TLS versions, file permissions, contact import sanitising, CSV formula defusing, screening/follow-me injection, one-time iPhone links and phonebook keys, doorbell injection/secrets/webhook guessing, visit log sessions/CSRF/ids, ring-picture and video addresses, call history and live-call actions, configuration history and backup restore, outgoing e-mail settings and header injection, SIP block list injection and settings, two-step tickets/CSRF/secrets, activity log queries, local CA: browser-style chain check, path length 0, critical name constraints, leaf-only server certificate ≤398 days, profile without keys, CSRF on renew, key files not served by the provisioning server, guided setup: line breaks/bad numbers/header injection/over 50 people refused, CSRF; updates: CSRF/origin on install and rollback, nothing staged, junk upload, no key material, the web service can't write its own program; provisioning: password-less challenge requests never block, wrong passwords get the address blocked, phone book refused while blocked) | all pass |
 | Accounts (Go tests): invites, single-use links, confirm-it's-you gate, session revoke, self-removal guard | pass |
 | Accounts in Chromium: setup, invite → password on an iPhone-sized screen, single-use link, sign out/in | pass |
 | Call menus & schedules in real Asterisk (Local channels sending DTMF): number → schedule → menu → key 1 rings the phone; submenu → `*` back → `0` ring group; wrong key replays; silence → fallback; direct-dial `101`; schedule follows the real clock and the `mon&tue` day syntax; Force closed renders a fixed branch | pass |
@@ -89,6 +89,28 @@ carrier and AI agent), real RTP, Piper and Whisper over Wyoming.
   networks by default (`SIPDECK_ADMIN_ALLOW`).
 - **No brute-force protection on SIP**: installer now sets up fail2ban
   (5 failures / 10 min → escalating bans up to a week).
+
+### Hardening pass (December 2026)
+
+- **Music Assistant could make a phone speaker connect anywhere.** A Slimproto
+  `strm` names the address to fetch audio from, so a rogue or compromised
+  server could use SipDeck to reach other hosts and ports on the LAN. Streams
+  now only come from the Music Assistant server the player is connected to
+  (Go test `TestStreamOnlyFromServerHost`).
+- **Provisioning guessing was only slowed, never stopped.** An address that
+  sends more than 20 wrong secrets in 10 minutes is blocked for 15 minutes.
+  Wrong secrets are a bad provisioning password, phone book key, iPhone setup
+  link or doorbell key. A phone's first request without a password (to get
+  the challenge) never counts. Empty stored credentials are never accepted.
+- **Revealing a phone's SIP password and rotating the provisioning password**
+  now need a recent sign-in (the same *confirm it's you* step as adding users).
+  A stolen browser session can no longer copy phone credentials to make
+  calls.
+- **Update downloads** refuse redirects from HTTPS to plain HTTP. They
+  already refused unsigned files.
+- The loopback music listeners accept at most 128 connections each.
+- Fixed a data race between the Music Assistant control connection and the
+  audio decoder (format update).
 
 ## Accepted risks / deployment rules
 

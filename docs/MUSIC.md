@@ -97,6 +97,7 @@ to their own ring.
 | Check says the token isn't accepted | Make a new long-lived token in Music Assistant and paste it again. |
 | Speaker plays in Music Assistant but phones stay quiet | Asterisk must be running; the page group must have phones; phones must be set to answer intercom & pages (Phone settings). |
 | Hold music plays the backup files | Music Assistant was unreachable or slow to start; see the SipDeck log (`journalctl -u sipdeck`). |
+| Speaker connects but never plays; log says `refused stream from another host` | Music Assistant told the speaker to fetch audio from a different address than the one SipDeck connects to. In Music Assistant's settings, set the published IP to the address SipDeck uses for it. |
 | Ringtone doesn't change on the phone | Yealink only; re-sync the phone (Phones → Re-sync) so it fetches its settings now. |
 
 ## Security
@@ -106,6 +107,8 @@ to their own ring.
 - SipDeck connects out to Music Assistant; nothing new listens on the
   network. The speaker and hold-music audio sockets listen on loopback only
   (`SIPDECK_MUSIC_AUDIO_LISTEN`, `SIPDECK_MUSIC_HOLD_LISTEN`).
+- Speakers only fetch audio from the Music Assistant server they are
+  connected to, so a rogue server can't use them to reach other devices.
 - Audio from Music Assistant is decoded by ffmpeg with an explicit format
   and no network or file access beyond the stream SipDeck fetched.
 - Media URIs, playlist names and addresses are checked before they reach

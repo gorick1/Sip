@@ -311,12 +311,15 @@ func (m *Manager) OnAMI(msg ami.Message) {
 
 // ServeAudio accepts AudioSocket connections from pages to speakers.
 func (m *Manager) ServeAudio(ln net.Listener) {
+	sem := make(chan struct{}, maxLocalConns)
 	for {
+		sem <- struct{}{}
 		c, err := ln.Accept()
 		if err != nil {
 			return
 		}
 		go func() {
+			defer func() { <-sem }()
 			c.SetReadDeadline(time.Now().Add(5 * time.Second))
 			k, p, err := readFrame(c)
 			c.SetReadDeadline(time.Time{})
@@ -342,6 +345,10 @@ func (m *Manager) ServeAudio(ln net.Listener) {
 		}()
 	}
 }
+
+// maxLocalConns bounds connections to the loopback audio listeners (page
+// audio and the hold hub), so a stray local client can't exhaust memory.
+const maxLocalConns = 128
 
 func (m *Manager) addPending(id string, s *pageSess) {
 	m.mu.Lock()

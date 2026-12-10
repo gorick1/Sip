@@ -533,4 +533,20 @@ st,j,_=req("POST","login",{"username":USER,"password":PASS})
 check(st==429, "even the right password is refused while locked out -> %d"%st)
 cookie=cookie_saved
 st,_,_=req("GET","extensions"); check(st==200, "existing session unaffected")
+
+print("== 9. provisioning brute force (runs last: blocks this address for 15 min)")
+if PROV:
+    import base64, concurrent.futures
+    def prov_get(path, auth=None):
+        r=urllib.request.Request(PROV+path)
+        if auth: r.add_header("Authorization","Basic "+base64.b64encode(auth.encode()).decode())
+        try: return urllib.request.urlopen(r,timeout=10).status
+        except urllib.error.HTTPError as e: return e.code
+        except Exception: return 0
+    pre=[prov_get("/y000000000000.cfg") for _ in range(25)]
+    check(all(c==401 for c in pre), "asking without a password (the phone's first request) never blocks: %s"%sorted(set(pre)))
+    with concurrent.futures.ThreadPoolExecutor(8) as ex:
+        codes=list(ex.map(lambda i: prov_get("/y000000000000.cfg","prov%d:wrong-password"%i), range(24)))
+    check(429 in codes, "wrong provisioning passwords get the address blocked: %s"%sorted(set(codes)))
+    check(prov_get("/pb/000000000000000000000000/yealink.xml")==429, "a blocked address gets nothing, phone book included")
 print("FAILS:",fails); sys.exit(1 if fails else 0)

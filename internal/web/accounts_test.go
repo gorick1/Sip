@@ -213,3 +213,25 @@ func TestAccountsInviteReauthAndGuards(t *testing.T) {
 		t.Fatalf("delete without reauth: %d", rec.Code)
 	}
 }
+
+// Secrets that let someone act as a phone need a fresh sign-in.
+func TestSecretsNeedRecentSignIn(t *testing.T) {
+	s, h := newTestServer(t)
+	b := login(t, h, "admin", "correct horse battery")
+	ageSessions(s)
+	for _, path := range []string{"/api/extensions/nope/reveal", "/api/provisioning/rotate"} {
+		rec, out := b.do("POST", path, nil)
+		if rec.Code != 403 || out["reauth"] != true {
+			t.Fatalf("%s without a fresh sign-in: %d %v", path, rec.Code, out)
+		}
+	}
+	if rec, _ := b.do("POST", "/api/reauth", map[string]string{"password": "correct horse battery"}); rec.Code != 200 {
+		t.Fatalf("reauth: %d", rec.Code)
+	}
+	if rec, _ := b.do("POST", "/api/extensions/nope/reveal", nil); rec.Code != 404 {
+		t.Fatalf("reveal after reauth: %d", rec.Code)
+	}
+	if rec, _ := b.do("POST", "/api/provisioning/rotate", nil); rec.Code != 200 {
+		t.Fatalf("rotate after reauth: %d", rec.Code)
+	}
+}

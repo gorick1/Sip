@@ -239,12 +239,17 @@ func (f *holdFeed) setClass(c store.MOHClass) {
 
 // ServeHold answers moh-stream: one line with the class id, then audio.
 func (m *Manager) ServeHold(ln net.Listener) {
+	sem := make(chan struct{}, maxLocalConns)
 	for {
+		sem <- struct{}{}
 		c, err := ln.Accept()
 		if err != nil {
 			return
 		}
-		go m.holdClient(c)
+		go func() {
+			defer func() { <-sem }()
+			m.holdClient(c)
+		}()
 	}
 }
 
