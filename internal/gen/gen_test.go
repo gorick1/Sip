@@ -97,10 +97,10 @@ func TestRenderSample(t *testing.T) {
 		"exten => *901,1,Answer()", "/ha,",
 		// follow-me, screening, new feature codes
 		"exten => 100,1,Gosub(sipdeck-fm-", "[sipdeck-fm-has]", "Set(FMALL=Local/+15551230000@sipdeck-fmout)",
-		"Dial(${DIALDEST},15,tTkKb(sipdeck-doorpic^s^1))", "Dial(${DIALDEST},${ARG2},tTkKb(sipdeck-doorpic^s^1))",
+		"Dial(${DIALDEST},15,b(sipdeck-doorpic^s^1))", "Dial(${DIALDEST},${ARG2},b(sipdeck-doorpic^s^1))",
 		"[sipdeck-doorpic]", "Set(PJSIP_HEADER(add,Call-Info)=<${SIPDECK_DOORPIC}>\\;purpose=wallpaper)", "Gosub(sipdeck-doorpic,s,1)",
-		"n(cells),Dial(${FMALL},25,tTkK)", "VoiceMail(100@sipdeck,u)",
-		"Set(SIPDECK_DIALOPTS=U(sipdeck-fm-confirm))", "Set(GOSUB_RESULT=CONTINUE)", ",,T${SIPDECK_DIALOPTS})",
+		"n(cells),Dial(${FMALL},25)", "VoiceMail(100@sipdeck,u)",
+		"Set(SIPDECK_DIALOPTS=U(sipdeck-fm-confirm))", "Set(GOSUB_RESULT=CONTINUE)", ",,${SIPDECK_DIALOPTS})",
 		"exten => 101,1,Gosub(sipdeck-dial-ext,s,1(101,25,0))",
 		"Gosub(sipdeck-screen,s,1(${FILTER(0-9+,${EXTEN})}))", "AGI(agi://127.0.0.1:4573/screen,${ARG1})",
 		"n(block),Progress()", "Playback(ss-noservice,noanswer)",
@@ -187,7 +187,7 @@ func TestValidationRejectsInjection(t *testing.T) {
 		func(s *store.State) { s.ScreenList[0].Number = "1900*,1" },
 		func(s *store.State) { s.Screening.BlockAction = "System(id)" },
 		func(s *store.State) { s.Screening.ChallengeKey = "12" },
-		func(s *store.State) { s.FeatureCodes[0].Action = "followme2" },
+		func(s *store.State) { s.FeatureCodes[0].Action = "followme)\nexten => s,1,System(id" },
 		func(s *store.State) { s.HAActions[0].WebhookID = "a b" },
 		func(s *store.State) { s.HAActions[0].EntityID = "light.x\nfoo: bar" },
 		func(s *store.State) { s.HAActions[0].Service = "light.turn_off\n- action: lock.unlock" },
@@ -311,5 +311,48 @@ func TestMusicAssistantHold(t *testing.T) {
 	s3.Music.URL = "http://x/\nfoo"
 	if s3.Validate() == nil {
 		t.Error("bad URL accepted")
+	}
+}
+
+// A US number saved without its +1 (the way FreePBX had it) still matches
+// whichever way the carrier sends it.
+func TestInboundNumberMatchesEveryCarrierForm(t *testing.T) {
+	st := Sample()
+	st.InboundRoutes = append(st.InboundRoutes, store.InboundRoute{ID: store.NewID(), Name: "Imported", DID: "2025550100", Dest: st.InboundRoutes[0].Dest})
+	if err := st.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	files, err := Render(st, Paths{SoundsDir: "/s", AGIAddr: "127.0.0.1:4573", AudioAddr: "127.0.0.1:4574"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ext := files["sipdeck_extensions.conf"]
+	for _, form := range []string{"2025550100", "+2025550100", "12025550100", "+12025550100"} {
+		if !strings.Contains(ext, "; Imported\nexten => "+form+",1,NoOp(Inbound ${EXTEN})") {
+			t.Errorf("no rule for %s", form)
+		}
+	}
+	if got := didForms("+15551234567"); len(got) != 2 {
+		t.Errorf("a number that isn't a US number keeps its two forms: %v", got)
+	}
+}
+
+// Two rules for one number spelled differently: the first wins, no error.
+func TestDuplicateSpellingsFirstWins(t *testing.T) {
+	st := Sample()
+	d := st.InboundRoutes[0].Dest
+	st.InboundRoutes = append(st.InboundRoutes,
+		store.InboundRoute{ID: store.NewID(), Name: "Early", DID: "+12025550100", Dest: d},
+		store.InboundRoute{ID: store.NewID(), Name: "Late", DID: "2025550100", Dest: d})
+	if err := st.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	files, err := Render(st, Paths{SoundsDir: "/s", AGIAddr: "127.0.0.1:4573", AudioAddr: "127.0.0.1:4574"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ext := files["sipdeck_extensions.conf"]
+	if !strings.Contains(ext, "; Early\n") || strings.Contains(ext, "; Late\n") {
+		t.Error("the first rule should be written and the later one skipped")
 	}
 }

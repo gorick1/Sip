@@ -110,6 +110,11 @@ func (d *Destinations) Deliver(ctx context.Context, a Alert) (sent, errs []strin
 	return sent, errs
 }
 
+// PostJSON posts a JSON body to a webhook address.
+func PostJSON(ctx context.Context, url string, body map[string]any) error {
+	return postJSON(ctx, url, body)
+}
+
 var webhookClient = &http.Client{Timeout: 8 * time.Second,
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 

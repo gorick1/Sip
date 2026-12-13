@@ -1,12 +1,11 @@
 // Browser test for Phone settings (bulk editor + pictures), Intercom & paging
 // and Home Assistant buttons. Run it against a FRESH test install:
-//   SIPDECK_URL=https://127.0.0.1:8443 SIPDECK_SETUP_TOKEN_FILE=/var/lib/sipdeck/setup-token node test/e2e/phones.js
+//   SIPDECK_URL=https://127.0.0.1:8443 SIPDECK_DATA=/var/lib/sipdeck node test/e2e/phones.js
 // Set SIPDECK_SHOTS=/some/dir to save screenshots.
 const { chromium } = require('playwright');
 const fs = require('fs');
 const zlib = require('zlib');
 const URL = process.env.SIPDECK_URL || 'https://127.0.0.1:8443';
-const TOKEN = fs.readFileSync(process.env.SIPDECK_SETUP_TOKEN_FILE, 'utf8').trim();
 const SHOTS = process.env.SIPDECK_SHOTS || ''; let fails = 0;
 const check = (ok, m) => { console.log((ok ? 'PASS ' : 'FAIL ') + m); if (!ok) fails++; };
 
@@ -47,10 +46,9 @@ async function seed() {
   p.on('pageerror', (e) => errs.push(e.message));
   p.on('console', (m) => { if (m.type() === 'error' && !/service ?worker|SSL|502|Bad Gateway/i.test(m.text())) errs.push(m.text()); });
   await p.goto(URL + '/');
-  await p.getByLabel('Setup token').fill(TOKEN);
-  await p.getByLabel('Admin username').fill('garrett');
+  await p.getByLabel('Username').fill('garrett');
   await p.getByLabel('Password').fill('correct horse battery');
-  await p.getByRole('button', { name: 'Create admin' }).click();
+  await p.getByRole('button', { name: 'Create account' }).click();
   await p.waitForSelector('.content');
   await p.evaluate(seed);
   const api = (m, path, body) => p.evaluate(async ([m, path, body]) => {
@@ -61,37 +59,52 @@ async function seed() {
   const sheet = (name) => p.getByRole('dialog', { name });
   const shot = async (n) => { if (SHOTS) await p.screenshot({ path: `${SHOTS}/${n}.png` }); };
 
-  // ---- Phone settings grid ----
-  await p.goto(URL + '/#/phonesettings'); await p.getByRole('button', { name: 'Select Kitchen T54W' }).or(p.getByLabel('Select Kitchen T54W')).first().waitFor();
-  check(await p.locator('tbody tr').count() === 4, 'grid lists every phone');
-  check(await p.locator('.cellbtn.inh', { hasText: 'Ring 2' }).count() >= 1, 'inherited profile value shown');
-  await p.getByLabel('Select all').check();
-  check(await p.locator('.selbar').isVisible(), 'selection bar appears');
-  await p.getByRole('button', { name: 'Change a setting' }).click();
-  const cs = sheet('Change a setting');
-  await cs.getByLabel('Setting', { exact: true }).selectOption('ringtone');
-  await cs.getByLabel('Ring tone').selectOption('5');
-  check(await cs.getByText('Grandstream, Poly phones ignore this setting.').isVisible(), 'warns which brands ignore a setting');
-  await shot('ps-change');
-  await cs.getByRole('button', { name: 'Apply' }).click();
-  await p.locator('.cellbtn.own', { hasText: 'Ring 5' }).first().waitFor();
+  // ---- Phone settings ----
+  await p.goto(URL + '/#/phonesettings');
+  const item = (n) => p.locator('.ps-item', { hasText: n });
+  await item('All phones').waitFor();
+  check(await p.locator('.ps-item').count() === 5, 'lists every phone, and All phones');
+  check((await p.locator('#ps-ringtone option:checked').innerText()).includes('Ring 2 (from a saved set)') || (await p.locator('#ps-ringtone option:checked').innerText()).includes('saved set'), 'shows what a saved set already chose');
+  check(await p.getByText(/Yealink phones only/).first().isVisible(), 'says which brands a setting works on');
+  const saved = () => p.waitForResponse((r) => r.url().endsWith('/phones/bulk') && r.ok());
+  const save = async () => { const d = saved(); await p.locator('.ps-actions button[type=submit]').click(); await d; await p.waitForTimeout(500); };
+  check(await p.locator('.ps-actions button[type=submit]').isDisabled(), 'nothing to save until something changes');
+  await p.locator('#ps-ringtone').selectOption('5');
+  await shot('ps-all');
+  await save();
   let phones = await api('GET', '/phones');
-  check(phones.every((x) => x.settings?.ringtone === '5'), 'bulk change saved on all 4 phones');
-  // tap one cell -> edit just that phone
-  await p.locator('tbody tr', { hasText: 'Office T48U' }).locator('.cellbtn', { hasText: 'Ring 5' }).click();
-  await sheet('Change a setting').getByLabel('Ring tone').selectOption('7');
-  await sheet('Change a setting').getByRole('button', { name: 'Apply' }).click();
-  await p.locator('.cellbtn.own', { hasText: 'Ring 7' }).waitFor();
+  check(phones.every((x) => x.settings?.ringtone === '5' && Object.keys(x.settings).length === 1), 'All phones: only the changed setting is sent');
+  await item('Office T48U').click();
+  await p.locator('#ps-ringtone').selectOption('7');
+  await p.locator('#ps-ring_volume').fill('12');
+  await save();
   phones = await api('GET', '/phones');
-  check(phones.filter((x) => x.settings?.ringtone === '7').length === 1, 'tapping a cell edits only that phone');
-  // reset
-  await p.getByLabel('Select all').check();
-  await p.getByRole('button', { name: 'Reset' }).click();
-  await sheet('Reset to profile').getByRole('button', { name: 'Reset' }).click();
-  await p.locator('.cellbtn.inh', { hasText: 'Ring 2' }).first().waitFor();
+  check(phones.filter((x) => x.settings?.ringtone === '7' && x.settings?.ring_volume === '12').length === 1 && phones.filter((x) => x.settings?.ringtone === '5').length === 3, 'one phone: only that phone changes');
+  await item('All phones').click();
+  check(await p.locator('#ps-ringtone option:checked').innerText() === 'Different on each phone', 'All phones says when they differ');
+  await p.locator('#ps-time_format').selectOption('24');
+  await save();
   phones = await api('GET', '/phones');
-  check(phones.every((x) => !x.settings), 'reset returns phones to the profile');
-  await shot('ps-grid');
+  check(phones.some((x) => x.settings?.ringtone === '7') && phones.every((x) => x.settings?.time_format === '24'), 'saving leaves differing settings alone');
+  // unsaved changes are not lost silently
+  await p.locator('#ps-time_format').selectOption('12');
+  await item('Kitchen T54W').click();
+  await p.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+  check(await p.locator('.ps-panel h2').innerText() === 'All phones', 'asks before dropping unsaved changes');
+  await p.locator('#ps-time_format').selectOption('24');
+  // several
+  await p.locator('#ps-several').click();
+  await item('Office T48U').click();
+  await p.locator('.ps-panel h2', { hasText: '2 phones' }).waitFor();
+  check(true, 'can choose several phones');
+  await p.locator('#ps-several').click();
+  await item('All phones').click();
+  await p.locator('#ps-reset').click();
+  const cleared = saved();
+  await p.getByRole('dialog').getByRole('button', { name: 'Start over' }).click();
+  await cleared; await p.waitForTimeout(400);
+  phones = await api('GET', '/phones');
+  check(phones.every((x) => !x.settings), 'Start over clears what was set on the phones');
 
   // ---- Pictures ----
   await p.getByRole('button', { name: 'Pictures', exact: true }).click();
@@ -112,13 +125,13 @@ async function seed() {
   check(/wallpaper_upload\.url = http:\/\/\*{8}@.*\/wp-805ec0000001-[0-9a-f]{16}\.jpg/.test(cfg.config), 'Yealink config downloads the wallpaper');
 
   // ---- Profiles ----
-  await p.getByRole('button', { name: 'Profiles', exact: true }).click();
+  await p.getByRole('button', { name: 'Saved sets', exact: true }).click();
   await p.getByRole('button', { name: 'Edit' }).first().click();
-  const pe = sheet('Edit profile');
+  const pe = sheet('Edit saved set');
   await pe.getByLabel('Answer intercom & pages').selectOption('0');
   await pe.getByRole('button', { name: 'Save' }).click();
   await p.getByText('Answer intercom & pages: Off').waitFor();
-  check(true, 'profile editor uses friendly controls');
+  check(true, 'saved set editor uses friendly controls');
 
   // ---- Intercom & paging ----
   await p.goto(URL + '/#/intercom'); await p.getByRole('button', { name: 'New page group' }).waitFor();
@@ -176,10 +189,20 @@ async function seed() {
 
   // ---- key layout editor knows the new key types ----
   await p.goto(URL + '/#/keyprofiles'); await p.getByRole('button', { name: 'Add' }).click();
-  const kl = sheet('New key layout');
-  await kl.getByRole('button', { name: 'Intercom for every extension' }).click();
+  const kl = sheet('New button layout');
+  await kl.getByRole('button', { name: 'Intercom for everyone' }).click();
   check(await kl.locator('.keygrid select').first().inputValue() === 'intercom', 'layout editor adds intercom keys');
   await kl.getByRole('button', { name: 'Cancel' }).click();
+
+  // ---- call park: one button adds the park key and three busy lights ----
+  await p.getByRole('button', { name: 'Add' }).click();
+  const pk = sheet('New button layout');
+  await pk.getByLabel('Name').fill('Parking');
+  await pk.getByRole('button', { name: 'Call park and 3 spots' }).click();
+  await pk.getByRole('button', { name: 'Save' }).click();
+  await pk.waitFor({ state: 'hidden' });
+  const parkLayout = (await api('GET', '/keyprofiles')).find((x) => x.name === 'Parking');
+  check(JSON.stringify((parkLayout?.keys || []).map((k) => [k.type, k.value, k.label])) === JSON.stringify([['park', '', 'Park'], ['blf', '71', 'Parked 1'], ['blf', '72', 'Parked 2'], ['blf', '73', 'Parked 3']]), 'Call park and 3 spots stores the park key and three busy lights');
 
   // ---- call flow can route to a page group ----
   const pgid = (await api('GET', '/pagegroups'))[0].id;
@@ -188,9 +211,18 @@ async function seed() {
   check(await p.locator('.fn-title', { hasText: 'Whole house' }).count() > 0, 'call flow shows a page group destination');
   await shot('flow-page');
 
+  // ---- a phone added as "Someone new" gets a full extension ----
+  if (process.env.SIPDECK_PROV) {
+    await fetch(process.env.SIPDECK_PROV + '/805ec0aabb99.cfg', { headers: { 'User-Agent': 'Yealink SIP-T48S 66.86.0.15 80:5e:c0:aa:bb:99' } });
+    const dev = (await api('GET', '/discovery')).find((d) => d.mac === '805ec0aabb99');
+    await api('POST', '/discovery/' + dev.id + '/adopt', { name: 'Guest room', extension_id: 'new' });
+    const made = (await api('GET', '/extensions')).find((e) => e.name === 'Guest room');
+    check(made && made.outbound === true && made.pickup_group === 1, 'a phone added as Someone new gets outside calls and pickup group 1');
+  } else console.log('SKIP adding a phone as Someone new (set SIPDECK_PROV)');
+
   // ---- phone layout on an iPhone ----
   // Provisioning URL: password hidden until Show (fresh sign-in, so no prompt).
-  await p.goto(URL + '/#/phones'); await p.locator('#prov-url').waitFor();
+  await p.goto(URL + '/#/phones'); await p.locator('#phone-help summary').click(); await p.locator('#prov-url').waitFor();
   check((await p.locator('#prov-url').innerText()).includes('••••••••'), 'provisioning URL hides its password');
   await p.click('#prov-show');
   await p.waitForFunction(() => !document.querySelector('#prov-url').textContent.includes('••••'));
@@ -198,7 +230,7 @@ async function seed() {
 
   const m = await b.newContext({ ...require('playwright').devices['iPhone 14'], ignoreHTTPSErrors: true, storageState: await ctx.storageState() });
   const mp = await m.newPage(); mp.on('pageerror', (e) => errs.push('mobile: ' + e.message));
-  await mp.goto(URL + '/#/phonesettings'); await mp.locator('tbody tr').first().waitFor();
+  await mp.goto(URL + '/#/phonesettings'); await mp.locator('.ps-item').first().waitFor();
   check(await mp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'phone settings fits an iPhone screen');
   check(!(await mp.locator('body').innerText()).includes('[object'), 'no stray object labels on iPhone');
   if (SHOTS) await mp.screenshot({ path: `${SHOTS}/ps-iphone.png` });

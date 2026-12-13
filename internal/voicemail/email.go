@@ -17,7 +17,7 @@ import (
 	"github.com/gorick1/Sip/internal/store"
 )
 
-// Mailer e-mails new voicemail to the mailbox owner's address, with the
+// Mailer e-mails new voicemail to the mailbox's address, with the
 // transcript in the message and the recording attached.
 //
 // It remembers which messages it has handled in StateFile. On the very first
@@ -151,6 +151,19 @@ type box struct {
 	number, name, email string
 }
 
+// mailBoxes is every box with an address. A shared box goes to its own
+// address only, never to the people who use it; with no address it isn't
+// e-mailed at all.
+func mailBoxes(st *store.State) []box {
+	var out []box
+	for _, x := range st.Boxes() {
+		if x.Email != "" {
+			out = append(out, box{x.Number, x.Name, x.Email})
+		}
+	}
+	return out
+}
+
 // Scan sends whatever is due. It is safe to call at any time.
 func (ml *Mailer) Scan(ctx context.Context) {
 	ml.mu.Lock()
@@ -160,11 +173,7 @@ func (ml *Mailer) Scan(ctx context.Context) {
 	var boxes []box
 	ml.Store.Read(func(st *store.State) {
 		cfg = st.Mail
-		for _, e := range st.Extensions {
-			if e.Voicemail && e.Email != "" {
-				boxes = append(boxes, box{e.Number, e.Name, e.Email})
-			}
-		}
+		boxes = mailBoxes(st)
 	})
 	now := ml.now()
 	changed := false

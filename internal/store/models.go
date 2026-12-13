@@ -8,50 +8,76 @@ import (
 
 // State is the whole configuration. It is persisted as one JSON document.
 type State struct {
-	Version         int              `json:"version"`
-	Settings        Settings         `json:"settings"`
-	Users           []User           `json:"users"`
-	Extensions      []Extension      `json:"extensions"`
-	RingGroups      []RingGroup      `json:"ring_groups"`
-	Phones          []Phone          `json:"phones"`
-	Discovered      []Discovered     `json:"discovered"`
-	KeyProfiles     []KeyProfile     `json:"key_profiles"`
-	SettingProfiles []SettingProfile `json:"setting_profiles"`
-	Trunks          []Trunk          `json:"trunks"`
-	OutboundRoutes  []OutboundRoute  `json:"outbound_routes"`
-	InboundRoutes   []InboundRoute   `json:"inbound_routes"`
-	IVRs            []IVR            `json:"ivrs"`
-	PageGroups      []PageGroup      `json:"page_groups"`
-	HAActions       []HAAction       `json:"ha_actions"`
-	Pictures        []Picture        `json:"pictures"`
-	Contacts        []Contact        `json:"contacts"`
-	Screening       Screening        `json:"screening"`
-	ScreenList      []ScreenEntry    `json:"screen_list"`
-	ScreenLog       []ScreenEvent    `json:"screen_log"`
-	Doorbells       []Doorbell       `json:"doorbells"`
-	TimeRules       []TimeRule       `json:"time_rules"`
-	FeatureCodes    []FeatureCode    `json:"feature_codes"`
-	Media           []Media          `json:"media"`
-	MOHClasses      []MOHClass       `json:"moh_classes"`
-	Wakeup          Wakeup           `json:"wakeup"`
-	WakeupCalls     []WakeupCall     `json:"wakeup_calls"`
-	Provisioning    Provisioning     `json:"provisioning"`
-	Speech          Speech           `json:"speech"`
-	Backup          BackupSettings   `json:"backup"`
-	Mail            MailSettings     `json:"mail"`
-	Music           MusicSettings    `json:"music"`
-	SIPGuard        SIPGuard         `json:"sip_guard"`
-	Alerts          AlertSettings    `json:"alerts"`
-	Dirty           bool             `json:"dirty"`
-	AppliedAt       *time.Time       `json:"applied_at,omitempty"`
+	Version         int                  `json:"version"`
+	Settings        Settings             `json:"settings"`
+	Users           []User               `json:"users"`
+	Extensions      []Extension          `json:"extensions"`
+	RingGroups      []RingGroup          `json:"ring_groups"`
+	Phones          []Phone              `json:"phones"`
+	Discovered      []Discovered         `json:"discovered"`
+	KeyProfiles     []KeyProfile         `json:"key_profiles"`
+	SettingProfiles []SettingProfile     `json:"setting_profiles"`
+	Trunks          []Trunk              `json:"trunks"`
+	OutboundRoutes  []OutboundRoute      `json:"outbound_routes"`
+	InboundRoutes   []InboundRoute       `json:"inbound_routes"`
+	IVRs            []IVR                `json:"ivrs"`
+	PageGroups      []PageGroup          `json:"page_groups"`
+	HAActions       []HAAction           `json:"ha_actions"`
+	Pictures        []Picture            `json:"pictures"`
+	Contacts        []Contact            `json:"contacts"`
+	Screening       Screening            `json:"screening"`
+	ScreenList      []ScreenEntry        `json:"screen_list"`
+	ScreenLog       []ScreenEvent        `json:"screen_log"`
+	Mailboxes       []Mailbox            `json:"mailboxes"`
+	Assistants      []Assistant          `json:"assistants,omitempty"`
+	ThunderPhone    *ThunderPhoneAccount `json:"thunderphone,omitempty"`
+	Tunnel          *Tunnel              `json:"tunnel,omitempty"`
+	Texting         *Texting             `json:"texting,omitempty"`
+	Doorbells       []Doorbell           `json:"doorbells"`
+	TimeRules       []TimeRule           `json:"time_rules"`
+	FeatureCodes    []FeatureCode        `json:"feature_codes"`
+	Media           []Media              `json:"media"`
+	MOHClasses      []MOHClass           `json:"moh_classes"`
+	Wakeup          Wakeup               `json:"wakeup"`
+	WakeupCalls     []WakeupCall         `json:"wakeup_calls"`
+	Provisioning    Provisioning         `json:"provisioning"`
+	SetupWindows    []SetupWindow        `json:"setup_windows,omitempty"`
+	PhoneAdmin      PhoneAdmin           `json:"phone_admin"`
+	Speech          Speech               `json:"speech"`
+	Backup          BackupSettings       `json:"backup"`
+	Mail            MailSettings         `json:"mail"`
+	Music           MusicSettings        `json:"music"`
+	SIPGuard        SIPGuard             `json:"sip_guard"`
+	Alerts          AlertSettings        `json:"alerts"`
+	Dirty           bool                 `json:"dirty"`
+	AppliedAt       *time.Time           `json:"applied_at,omitempty"`
+	EmergencyUntil  *time.Time           `json:"emergency_until,omitempty"` // after a 911 call, outside calls skip screening until then
+	Move            *Move                `json:"move,omitempty"`            // moving from another phone system, while it lasts
 }
 
+// Move is how far along someone is in moving from FreePBX. It holds no
+// secrets: the backup itself is never saved.
+type Move struct {
+	From      string               `json:"from"` // freepbx
+	StartedAt time.Time            `json:"started_at"`
+	Done      map[string]time.Time `json:"done"`   // step key -> when it was marked done
+	Hidden    bool                 `json:"hidden"` // "Stop moving": the Overview card is gone
+}
+
+// MoveSteps are the steps of a move, in order.
+var MoveSteps = []string{"backup", "check", "line", "phones", "number", "finished"}
+
+// TelnyxMatch is the list of Telnyx's signalling addresses a Telnyx line
+// matches incoming calls against by default.
+var TelnyxMatch = []string{"192.76.120.0/24", "64.16.250.0/24", "185.246.41.0/24", "103.115.244.0/24"}
+
 type Settings struct {
-	PBXHost         string   `json:"pbx_host"`         // address phones register to
-	SIPPort         int      `json:"sip_port"`         // UDP/TCP listen port
-	EnableTCP       bool     `json:"enable_tcp"`       //
-	ExternalAddress string   `json:"external_address"` // public IP/host for NAT, optional
-	LocalNets       []string `json:"local_nets"`       // CIDRs considered local
+	PBXHost         string   `json:"pbx_host"`                   // address phones register to
+	SIPPort         int      `json:"sip_port"`                   // UDP/TCP listen port
+	EnableTCP       bool     `json:"enable_tcp"`                 //
+	ExternalAddress string   `json:"external_address"`           // public IP/host for NAT, optional
+	DetectedAddress string   `json:"detected_address,omitempty"` // found by SipDeck (STUN); used when ExternalAddress is empty
+	LocalNets       []string `json:"local_nets"`                 // CIDRs considered local
 	RingSeconds     int      `json:"ring_seconds"`
 	DefaultMOH      string   `json:"default_moh"` // MOH class id or "" for Asterisk default
 	Language        string   `json:"language"`
@@ -61,6 +87,12 @@ type Settings struct {
 	VMFromEmail     string   `json:"vm_from_email"`
 	VMMaxMessages   int      `json:"vm_max_messages"`
 	VMMaxSeconds    int      `json:"vm_max_seconds"`
+	// ScanNetworks are the networks Look for phones searches (many homes keep
+	// some devices on a separate one).
+	ScanNetworks []string `json:"scan_networks,omitempty"`
+	// TelnyxOAuthClients maps each return address SipDeck has signed in to
+	// Telnyx from to the public OAuth client id Telnyx gave it. Public, not secret.
+	TelnyxOAuthClients map[string]string `json:"telnyx_oauth_clients,omitempty"`
 }
 
 type User struct {
@@ -81,6 +113,9 @@ type User struct {
 	TOTPPending string   `json:"totp_pending,omitempty"`
 	TOTPStep    int64    `json:"totp_step,omitempty"`
 	Recovery    []string `json:"recovery,omitempty"`
+	// Onboarding is true for the first account until guided setup is finished
+	// or dismissed, so closing the browser halfway doesn't lose the thread.
+	Onboarding bool `json:"onboarding,omitempty"`
 }
 
 type Extension struct {
@@ -94,11 +129,43 @@ type Extension struct {
 	CallerIDNum string   `json:"caller_id_num"` // outbound CID, optional
 	Voicemail   bool     `json:"voicemail"`
 	VMPin       string   `json:"vm_pin,omitempty"`
+	MailboxID   string   `json:"mailbox_id,omitempty"` // shared mailbox this person's calls go to; empty is their own box
 	Email       string   `json:"email"`
 	MOHClass    string   `json:"moh_class"` // MOH class id, optional
 	PickupGroup int      `json:"pickup_group"`
 	FollowMe    FollowMe `json:"follow_me"`
+	// Texting: Cell is the person's own cell number (E.164 after save).
+	// SipDeck texts them only after TextsAgreed (the admin ticks it); STOP
+	// sets TextsStopped, START clears it.
+	Cell            string     `json:"cell,omitempty"`
+	TextsAgreed     bool       `json:"texts_agreed,omitempty"`
+	TextsAgreedAt   *time.Time `json:"texts_agreed_at,omitempty"`
+	TextsStopped    bool       `json:"texts_stopped,omitempty"`
+	TextsIntroduced bool       `json:"texts_introduced,omitempty"` // the "Reply STOP to stop." line was sent
+	// Alerts: which events tell this person, and how.
+	Alerts PersonAlerts `json:"alerts,omitempty"`
 }
+
+// PersonAlerts is one person's alert choices.
+type PersonAlerts struct {
+	Rules     []AlertRule `json:"rules,omitempty"`
+	QuietOn   bool        `json:"quiet_on,omitempty"`
+	QuietFrom string      `json:"quiet_from,omitempty"` // "22:00"
+	QuietTo   string      `json:"quiet_to,omitempty"`   // "07:00"
+	HANotify  string      `json:"ha_notify,omitempty"`  // e.g. notify.mobile_app_phone
+}
+
+// AlertRule says how one kind of event reaches a person.
+type AlertRule struct {
+	Kind string   `json:"kind"` // missed_call|voicemail|emergency|ai_missed|offline|doorbell|assistant
+	Via  []string `json:"via"`  // text|email|ha|webhook
+}
+
+// AlertKinds and AlertChannels are the values a rule may use.
+var (
+	AlertKinds    = []string{"missed_call", "voicemail", "emergency", "ai_missed", "offline", "doorbell", "assistant"}
+	AlertChannels = []string{"text", "email", "ha", "webhook"}
+)
 
 // FollowMe rings your cell phone(s) when the desk phone isn't answered.
 // Whether it is switched on lives in Asterisk's database (like DND), so the
@@ -130,8 +197,8 @@ func (r *RingGroup) SetID(id string) { r.ID = id }
 // Dest is a call destination used by feature codes, inbound routes and
 // ring group failover.
 type Dest struct {
-	Type   string `json:"type"`   // extension|ringgroup|voicemail|trunk|playback|wakeup|hangup|moh|ivr|timerule|page
-	Target string `json:"target"` // id of the extension/ringgroup/trunk/media/moh class
+	Type   string `json:"type"`   // extension|ringgroup|voicemail|trunk|playback|wakeup|hangup|moh|ivr|timerule|page|assistant
+	Target string `json:"target"` // id of the extension (or shared mailbox, for voicemail)/ringgroup/trunk/media/moh class/assistant
 	Number string `json:"number"` // number to send on a trunk
 }
 
@@ -149,6 +216,33 @@ type Phone struct {
 	Settings         map[string]string `json:"settings,omitempty"`  // per-phone settings, override the profile
 	Wallpaper        string            `json:"wallpaper,omitempty"` // picture id
 	LastProvisioned  *time.Time        `json:"last_provisioned,omitempty"`
+	// FileUser and FilePass are this phone's own settings-file login. They
+	// are made when setup starts; FileUsed is set once the phone has fetched
+	// a file with them.
+	FileUser string `json:"file_user,omitempty"`
+	FilePass string `json:"file_pass,omitempty"`
+	FileUsed bool   `json:"file_used,omitempty"`
+	// FileAuthOK is set by a setup job once a Grandstream phone has kept its
+	// own login (P1360/P1361) when read back; only then does its file carry it.
+	FileAuthOK bool `json:"file_auth_ok,omitempty"`
+	// AdminPassword is this phone's own web password, when it differs from the
+	// shared one (State.PhoneAdmin).
+	AdminPassword string `json:"admin_password,omitempty"`
+}
+
+// PhoneAdmin is the shared web login of the desk phones, asked for once and
+// tried on each phone.
+type PhoneAdmin struct {
+	User     string `json:"user,omitempty"`
+	Password string `json:"password,omitempty"`
+}
+
+// SetupWindow is a short time during which one phone (by MAC), found at IP,
+// may fetch its settings file without a password.
+type SetupWindow struct {
+	MAC   string    `json:"mac"`
+	IP    string    `json:"ip"`
+	Until time.Time `json:"until"`
 }
 
 func (p *Phone) GetID() string   { return p.ID }
@@ -213,6 +307,15 @@ type Trunk struct {
 	Headers     []Header `json:"headers"` // custom SIP headers on outbound INVITE
 	Codecs      []string `json:"codecs"`
 	Enabled     bool     `json:"enabled"`
+	CallHouse   bool     `json:"call_house,omitempty"`   // an AI line may ring the house's phones and ring groups
+	AssistantID string   `json:"assistant_id,omitempty"` // set on an assistant's own line
+
+	// Set only by "Sign in with Telnyx". None of these are secrets.
+	TelnyxConnectionID     string `json:"telnyx_connection_id,omitempty"`      // the connection SipDeck made for this line
+	TelnyxNumberID         string `json:"telnyx_number_id,omitempty"`          // the number's id at Telnyx
+	TelnyxNumber           string `json:"telnyx_number,omitempty"`             // the number, +E.164
+	TelnyxPrevConnectionID string `json:"telnyx_prev_connection_id,omitempty"` // what the number used before SipDeck moved it
+	TelnyxMoved            bool   `json:"telnyx_moved,omitempty"`              // SipDeck connected or moved the number
 }
 
 func (t *Trunk) GetID() string   { return t.ID }
@@ -244,15 +347,18 @@ func (i *InboundRoute) SetID(id string) { i.ID = id }
 // IVR is a call menu: "press 1 for the kitchen, 2 for the office".
 // Options can lead to other menus, which builds the call-flow tree.
 type IVR struct {
-	ID         string      `json:"id"`
-	Name       string      `json:"name"`
-	Number     string      `json:"number,omitempty"` // optional internal number, e.g. to test the menu
-	Greeting   string      `json:"greeting"`         // media id; lists the options
-	Options    []IVROption `json:"options"`
-	Timeout    int         `json:"timeout"`            // seconds to wait for a key after the greeting
-	Repeats    int         `json:"repeats"`            // times the greeting plays before the fallback
-	DirectDial bool        `json:"direct_dial"`        // callers may dial an extension number
-	Fallback   *Dest       `json:"fallback,omitempty"` // no key / wrong keys; nil = hang up
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Number   string `json:"number,omitempty"` // optional internal number, e.g. to test the menu
+	Greeting string `json:"greeting"`         // media id; lists the options
+	// GreetingFrom is the text "Write from choices" drafted from the keys when
+	// the greeting was made; a different draft today means the keys changed.
+	GreetingFrom string      `json:"greeting_from,omitempty"`
+	Options      []IVROption `json:"options"`
+	Timeout      int         `json:"timeout"`            // seconds to wait for a key after the greeting
+	Repeats      int         `json:"repeats"`            // times the greeting plays before the fallback
+	DirectDial   bool        `json:"direct_dial"`        // callers may dial an extension number
+	Fallback     *Dest       `json:"fallback,omitempty"` // no key / wrong keys; nil = hang up
 }
 
 func (m *IVR) GetID() string   { return m.ID }
@@ -354,7 +460,7 @@ type FeatureCode struct {
 	ID      string `json:"id"`
 	Code    string `json:"code"`
 	Name    string `json:"name"`
-	Action  string `json:"action"` // vm_own|vm_any|wakeup|echo|pickup|dnd|intercom|dest
+	Action  string `json:"action"` // vm_own|vm_any|wakeup|echo|pickup|dnd|intercom|park|dest
 	Dest    *Dest  `json:"dest,omitempty"`
 	Enabled bool   `json:"enabled"`
 	Builtin bool   `json:"builtin"`
@@ -393,16 +499,19 @@ func (m *MOHClass) SetID(id string) { m.ID = id }
 
 // Wakeup configures the wake-up call service.
 type Wakeup struct {
-	Enabled       bool        `json:"enabled"`
-	SnoozeMinutes int         `json:"snooze_minutes"`
-	MaxAttempts   int         `json:"max_attempts"`
-	RetryMinutes  int         `json:"retry_minutes"`
-	RingSeconds   int         `json:"ring_seconds"`
-	CallerIDName  string      `json:"caller_id_name"`
-	RootMenu      string      `json:"root_menu"` // menu id
-	Prompts       Prompts     `json:"prompts"`
-	Menus         []Menu      `json:"menus"`
-	Characters    []Character `json:"characters"`
+	Enabled       bool   `json:"enabled"`
+	SnoozeMinutes int    `json:"snooze_minutes"`
+	MaxAttempts   int    `json:"max_attempts"`
+	RetryMinutes  int    `json:"retry_minutes"`
+	RingSeconds   int    `json:"ring_seconds"`
+	CallerIDName  string `json:"caller_id_name"`
+	// Intercom: the call comes on by itself on the phone's speaker, like an
+	// intercom call, instead of ringing. Hanging up then means awake.
+	Intercom   bool        `json:"intercom,omitempty"`
+	RootMenu   string      `json:"root_menu"` // menu id
+	Prompts    Prompts     `json:"prompts"`
+	Menus      []Menu      `json:"menus"`
+	Characters []Character `json:"characters"`
 }
 
 // Prompts are optional uploaded recordings; empty means a built-in Asterisk sound.
@@ -419,10 +528,13 @@ type Prompts struct {
 }
 
 type Menu struct {
-	ID       string       `json:"id"`
-	Name     string       `json:"name"`
-	Greeting string       `json:"greeting"` // media id
-	Options  []MenuOption `json:"options"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Greeting string `json:"greeting"` // media id
+	// GreetingFrom is the text "Write from choices" drafted from the keys
+	// when the greeting was made; a different draft today means it's stale.
+	GreetingFrom string       `json:"greeting_from,omitempty"`
+	Options      []MenuOption `json:"options"`
 }
 
 func (m *Menu) GetID() string   { return m.ID }
@@ -445,6 +557,30 @@ type Character struct {
 	Goodbye string `json:"goodbye"`  // played once awake
 	Voice   string `json:"voice"`    // default text-to-speech voice for this character
 	Style   string `json:"style"`    // delivery directions, e.g. "a cheerful pirate"
+	// Simple: the character is just who calls back, one recording (Wake).
+	// Setting the time and the rest use the general prompts.
+	Simple bool `json:"simple,omitempty"`
+	// Music is a hold-music class played after the wake-up recording, for
+	// MusicMinutes; 1 or 2 still answer while it plays.
+	Music        string `json:"music,omitempty"`
+	MusicMinutes int    `json:"music_minutes,omitempty"`
+}
+
+// Lines is the character as callers hear it: a simple one has only its
+// wake-up recording, so every other line falls back to the general prompts.
+func (c Character) Lines() Character {
+	if c.Simple {
+		c.Intro, c.AskTime, c.Confirm, c.Snooze, c.Goodbye = "", "", "", "", ""
+	}
+	return c
+}
+
+// MusicFor is how long a character's music plays (5 minutes unless set).
+func (c Character) MusicFor() int {
+	if c.MusicMinutes <= 0 {
+		return 5
+	}
+	return c.MusicMinutes
 }
 
 // Speech configures text-to-speech and transcription engines.
@@ -537,7 +673,7 @@ type ScreenEvent struct {
 	Number  string    `json:"number"`
 	Name    string    `json:"name,omitempty"`
 	DID     string    `json:"did,omitempty"`
-	Verdict string    `json:"verdict"` // contact|allowed|passed|failed|blocked|anonymous|unknown
+	Verdict string    `json:"verdict"` // contact|allowed|passed|failed|blocked|anonymous|unknown|emergency
 }
 
 // Doorbell is a video doorbell (e.g. Reolink PoE) bridged to the phones: a

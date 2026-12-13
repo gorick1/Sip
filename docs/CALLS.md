@@ -2,15 +2,19 @@
 
 ## What you get
 
-- **Overview** (the home page) shows calls in progress as cards: who is on the
-  call, whether it is ringing or talking, and a running clock. Each card has
-  **Transfer** and **Hang up**. Below them are today's numbers (calls, missed,
-  talk time, outgoing) and the last few calls.
+- **Overview** (the home page) is the house's phone panel: a key for each person
+  or room, with a lamp. Green is ready, red is on a call, blinking amber is
+  ringing, and hollow is not connected. A key opens that person's page. Calls in
+  progress have a running clock, **Transfer** and **Hang up**.
+- **For you to look at**, below the panel, lists what needs you: new voicemail
+  (play it there), missed calls (**Block** or **Dismiss**), desk phones that
+  aren't connected, and problems from Health. Blocking a number turns on spam
+  screening if it's off, with everyone else still let through.
 - **Call history** (Calls → Call history) lists every finished call: when, type
   (incoming, outgoing, internal, doorbell), who called, who answered, the result
   (answered, missed, voicemail, busy, failed), talk time and the line (trunk).
-  Search by number, contact name or extension name; filter by type, result and
-  period; **Export CSV**; **Delete all**.
+  Search by number, contact name or extension name; filter by person, type, result
+  and period; **Export CSV**; **Delete all**.
 
 Numbers are shown with names SipDeck knows: extension names, and contact names
 for outside numbers (matched on the last 10 digits). Otherwise the caller ID
@@ -45,7 +49,9 @@ Asterisk's linked ID.
   and a destination: an extension, ring group, feature code or outside number.
   Everyone else on the call is hung up. The destination is dialled as if a
   phone had dialled it, and outside numbers are allowed because an admin asked
-  for it.
+  for it. Sending a call to the park code parks it, but only a call that's
+  talking to a phone; that phone rings if nobody takes it (see
+  [PHONES.md](PHONES.md#call-park)).
 
 Both actions only accept a channel that is in the current live list, and only
 names SipDeck creates (`PJSIP/…`, `Local/…;1|2`). Destinations are digits, `*`,

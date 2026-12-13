@@ -19,10 +19,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gorick1/Sip/internal/alerts"
 	"github.com/gorick1/Sip/internal/audit"
 	"github.com/gorick1/Sip/internal/auth"
 	"github.com/gorick1/Sip/internal/backup"
 	"github.com/gorick1/Sip/internal/calls"
+	"github.com/gorick1/Sip/internal/cloudflare"
 	"github.com/gorick1/Sip/internal/config"
 	"github.com/gorick1/Sip/internal/ha"
 	"github.com/gorick1/Sip/internal/health"
@@ -30,11 +32,16 @@ import (
 	"github.com/gorick1/Sip/internal/media"
 	"github.com/gorick1/Sip/internal/mobile"
 	"github.com/gorick1/Sip/internal/music"
+	"github.com/gorick1/Sip/internal/netguard"
 	"github.com/gorick1/Sip/internal/pbx"
+	"github.com/gorick1/Sip/internal/phonesetup"
 	"github.com/gorick1/Sip/internal/pictures"
 	"github.com/gorick1/Sip/internal/sipguard"
 	"github.com/gorick1/Sip/internal/store"
+	"github.com/gorick1/Sip/internal/telnyxline"
+	"github.com/gorick1/Sip/internal/texting"
 	"github.com/gorick1/Sip/internal/tlsca"
+	"github.com/gorick1/Sip/internal/tunnel"
 	"github.com/gorick1/Sip/internal/voicemail"
 	"github.com/gorick1/Sip/internal/wakeup"
 )
@@ -63,13 +70,39 @@ type Server struct {
 	Calls    *calls.History
 	Versions *backup.Versions
 	Backups  *backup.Scheduler
+	// PhoneSetup runs one-screen phone setup jobs (nil = off).
+	PhoneSetup *phonesetup.Manager
 	// OnRestore reloads caches after files were restored from a backup.
 	OnRestore func()
 	Health    *health.Monitor
-	Version   string
+	// Tunnel runs cloudflared (nil = no tunnel support, e.g. tests).
+	Tunnel *tunnel.Runner
+	// CFLogin runs the Cloudflare sign-in that makes the tunnel.
+	CFLogin *cloudflare.Login
+	// Texting is the one gate texts go out through (nil = texting off, e.g. tests).
+	Texting *texting.Sender
+	// Telnyx holds sign-ins to Telnyx, in memory only (made on first use).
+	Telnyx *telnyxline.Holder
+	// telnyxMu lets one change at Telnyx run at a time on this box, and
+	// telnyxPending holds a connection made but not yet saved, by number id.
+	telnyxMu      sync.Mutex
+	telnyxPendMu  sync.Mutex // guards telnyxPending, which plan requests read too
+	telnyxPending map[string]pendingConn
+	// Alerts tells people about the events they chose (nil = off, e.g. tests).
+	Alerts   *alerts.Router
+	textMu   sync.Mutex
+	textStat map[string]textStatus
+	Version  string
 	// TLS is SipDeck's own certificate authority (nil with a custom
 	// certificate or behind a TLS proxy).
 	TLS *tlsca.Manager
+
+	// A FreePBX backup being checked, by admin session (memory only).
+	fpMu    sync.Mutex
+	fp      map[string]*fpHeld
+	fpOnce  sync.Once
+	fpTTL   time.Duration // how long one is kept; zero means 24 hours (tests shorten it)
+	fpEvery time.Duration // how often old ones are swept; zero means a minute
 
 	prevOnce    sync.Once
 	prev        *previewStore
@@ -78,6 +111,14 @@ type Server struct {
 	totpTickets ticketStore
 	uploadSem   chan struct{}
 	mux         *http.ServeMux
+
+	// ThunderPhone transfer-list sync: one worker, a one-slot queue.
+	tpOnce   sync.Once
+	tpKick   chan struct{}
+	tpMu     sync.Mutex
+	tpSync   sync.Mutex // one transfer-list sync at a time, whoever asks
+	tpLast   string
+	tpStatus map[string]syncStatus
 }
 
 func init() {
@@ -94,6 +135,7 @@ func (s *Server) Handler() http.Handler {
 	s.limiter = auth.NewLimiter()
 	s.uploadSem = make(chan struct{}, 2)
 	s.mux = http.NewServeMux()
+	s.telnyxHolder()
 
 	// Public endpoints (no session).
 	s.mux.HandleFunc("GET /api/session", s.handleSession)
@@ -103,6 +145,8 @@ func (s *Server) Handler() http.Handler {
 	s.mux.HandleFunc("POST /api/invite/password", s.handleInvitePassword)
 
 	s.routes()
+	// Keep ThunderPhone's transfer lists in step after every save.
+	s.Store.AddOnChange(s.SyncAssistants)
 
 	static := http.FileServerFS(s.Static)
 	s.mux.Handle("GET /", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -127,6 +171,10 @@ func (s *Server) secure(next http.Handler) http.Handler {
 		"base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'", "manifest-src 'self'", "worker-src 'self'",
 	}, "; ")
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if netguard.FromTunnel(r) {
+			http.Error(w, "SipDeck's admin page can't be opened from the internet.", http.StatusForbidden)
+			return
+		}
 		if !s.adminAllowed(r) {
 			s.Log.Warn("admin UI request from outside allowed networks", "ip", s.clientIP(r))
 			http.Error(w, "forbidden", http.StatusForbidden)

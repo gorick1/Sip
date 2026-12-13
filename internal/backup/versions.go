@@ -54,6 +54,8 @@ func keepCurrent(dst, src *store.State) {
 	dst.ScreenLog = src.ScreenLog
 	dst.WakeupCalls = src.WakeupCalls
 	dst.Provisioning = src.Provisioning
+	dst.SetupWindows = src.SetupWindows
+	dst.PhoneAdmin = src.PhoneAdmin
 	dst.Contacts = src.Contacts
 	dst.ScreenList = src.ScreenList
 	dst.Media = src.Media
@@ -62,8 +64,25 @@ func keepCurrent(dst, src *store.State) {
 	dst.Mail = src.Mail
 	dst.SIPGuard = src.SIPGuard
 	dst.Alerts = src.Alerts
+	dst.ThunderPhone = src.ThunderPhone
+	dst.Tunnel = src.Tunnel
+	dst.Texting = src.Texting
+	dst.EmergencyUntil = src.EmergencyUntil
 	dst.AppliedAt = src.AppliedAt
 	dst.Dirty = src.Dirty
+	KeepTexting(dst, src, true)
+	KeepToolTokens(dst, src, true)
+	// A phone's settings-file login is current-only: a rollback must not
+	// bring back an old password.
+	cur := map[string]store.Phone{}
+	for _, p := range src.Phones {
+		cur[p.MAC] = p
+	}
+	for i := range dst.Phones {
+		c := cur[dst.Phones[i].MAC]
+		dst.Phones[i].FileUser, dst.Phones[i].FilePass, dst.Phones[i].FileUsed = c.FileUser, c.FilePass, c.FileUsed
+		dst.Phones[i].FileAuthOK, dst.Phones[i].AdminPassword = c.FileAuthOK, c.AdminPassword
+	}
 }
 
 // configOnly returns a copy of st without what keepCurrent preserves.
@@ -208,3 +227,49 @@ func (v *Versions) Rollback(id string, cur *store.State) (*store.State, Version,
 
 // ConfigOf strips st down to what versions compare.
 func ConfigOf(st *store.State) *store.State { return configOnly(st) }
+
+// KeepToolTokens copies each assistant's tool token hash, its time and its
+// ThunderPhone tool ids from src into dst, so a token that was revoked stays
+// revoked. An assistant src doesn't have gets none when clearMissing is set
+// (a rollback). Otherwise it comes back without a token if src has other
+// assistants (removed here on purpose), and keeps dst's own on a fresh box.
+func KeepToolTokens(dst, src *store.State, clearMissing bool) {
+	cur := map[string]store.Assistant{}
+	for _, a := range src.Assistants {
+		cur[a.ID] = a
+	}
+	for i := range dst.Assistants {
+		c, ok := cur[dst.Assistants[i].ID]
+		if !ok && !clearMissing {
+			// A restore onto this box: an assistant that was removed here comes
+			// back without its token (the admin makes a new one). On a box with
+			// no assistants at all (a fresh install) the backup's token stays.
+			if len(src.Assistants) > 0 {
+				dst.Assistants[i].ToolTokenHash, dst.Assistants[i].ToolTokenAt = "", nil
+			}
+			continue
+		}
+		dst.Assistants[i].ToolTokenHash, dst.Assistants[i].ToolTokenAt, dst.Assistants[i].Integrations = c.ToolTokenHash, c.ToolTokenAt, c.Integrations
+	}
+}
+
+// KeepTexting copies each person's cell number and texting flags from src
+// into the person with the same id in dst, so an older copy of the people
+// (a rollback, a restore) can't text someone who has since said no, or a
+// number that changed hands. A person who isn't in src has the fields
+// cleared when clearMissing is set (rollback); otherwise they stand (a
+// restore onto a fresh install).
+func KeepTexting(dst, src *store.State, clearMissing bool) {
+	now := map[string]store.Extension{}
+	for _, e := range src.Extensions {
+		now[e.ID] = e
+	}
+	for i := range dst.Extensions {
+		c, ok := now[dst.Extensions[i].ID]
+		if !ok && !clearMissing {
+			continue
+		}
+		e := &dst.Extensions[i]
+		e.Cell, e.TextsAgreed, e.TextsAgreedAt, e.TextsStopped, e.TextsIntroduced = c.Cell, c.TextsAgreed, c.TextsAgreedAt, c.TextsStopped, c.TextsIntroduced
+	}
+}

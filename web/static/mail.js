@@ -11,7 +11,7 @@ export async function mailCard(c) {
     clear(box);
     const s = v.settings;
     const f = form([
-      { key: 'enabled', label: 'E-mail voicemail', type: 'checkbox', hint: 'New messages are sent to the address set on each extension, with the transcript and the recording.' },
+      { key: 'enabled', label: 'E-mail voicemail', type: 'checkbox', hint: 'New messages are sent to the address set for each person, with the transcript and the recording.' },
       { key: 'host', label: 'Mail server', placeholder: 'smtp.example.com', half: true },
       { key: 'port', label: 'Port', type: 'number', min: 1, max: 65535, half: true },
       { key: 'security', label: 'Security', type: 'select', options: SECURITY, half: true },
@@ -35,7 +35,7 @@ export async function mailCard(c) {
     const missing = (v.mailboxes || []).filter((b) => !b.email);
     const boxes = (v.mailboxes || []).length ? h('div', { class: 'small-text mt' },
       h('div', { class: 'muted' }, 'Mailboxes:'),
-      h('ul', { class: 'plain' }, v.mailboxes.map((b) => h('li', {}, `${b.number} · ${b.name} → `, b.email ? b.email : h('span', { class: 'muted' }, 'no address (set it on the extension)'))))) : null;
+      h('ul', { class: 'plain' }, v.mailboxes.map((b) => h('li', {}, `${b.number} · ${b.name} → `, b.email ? b.email : h('span', { class: 'muted' }, b.shared ? 'no address (set it under Voicemail)' : 'no address (set it in People & rooms)'))))) : null;
 
     const to = h('input', { type: 'email', id: 'mail-test-to', placeholder: 'you@example.com', autocomplete: 'email', value: (v.mailboxes || []).find((b) => b.email)?.email || '' });
     const testBtn = h('button', { class: 'btn', type: 'button', onclick: (e) => busy(e.currentTarget, () => quiet(attempt(() => api('POST', '/mail/test', { to: to.value.trim() }), 'Test message sent — check your inbox'))) }, 'Send test');

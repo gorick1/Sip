@@ -5,7 +5,7 @@ const quiet = (pr) => pr.catch(() => null);
 const fmtBytes = (n) => n >= 1 << 30 ? `${(n / (1 << 30)).toFixed(1)} GB` : n >= 1 << 20 ? `${(n / (1 << 20)).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
 const noteText = (v) => v.note === 'rollback' ? `Rolled back to ${fmtTime(v.from)}` : v.note === 'restore' ? `Restored from a backup made ${fmtTime(v.from)}` : v.note;
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-const COUNT_LABELS = { extensions: 'Extensions', phones: 'Phones', trunks: 'Trunks', ring_groups: 'Ring groups', menus: 'Call menus', contacts: 'Contacts', recordings: 'Recordings', doorbells: 'Doorbells', accounts: 'Accounts' };
+const COUNT_LABELS = { extensions: 'People and rooms', phones: 'Phones', trunks: 'Phone lines', ring_groups: 'Ring groups', menus: 'Call menus', contacts: 'Contacts', recordings: 'Recordings', mailboxes: 'Shared mailboxes', doorbells: 'Doorbells', accounts: 'Accounts' };
 
 // changeList draws a diff as a readable list.
 export function changeList(changes, empty = 'No differences.') {
@@ -119,6 +119,11 @@ export async function backupsPage(c, { header, route }) {
     f.el, h('div', { class: 'row mt' }, saveBtn, runBtn), h('div', { class: 'mt' }, lastBox)));
   c.append(h('h3', { class: 'mt' }, 'Kept on this box'), files);
 
+  // ---------- import from FreePBX ----------
+  c.append(h('div', { class: 'section-head mt' }, h('h2', {}, 'Import from FreePBX')));
+  c.append(h('div', { class: 'card' }, h('p', { class: 'muted' }, 'Bring people, groups, phone lines and rules over from a FreePBX backup, with a guide for moving your phones and number.'),
+    h('div', { class: 'row mt' }, h('a', { class: 'btn', href: '#/move', id: 'import-freepbx' }, 'Import from FreePBX'))));
+
   // ---------- download / restore ----------
   c.append(h('div', { class: 'section-head mt' }, h('h2', {}, 'Download or restore')));
   const dlPass = h('input', { type: 'password', id: 'dl-pass', autocomplete: 'new-password', placeholder: `at least ${b.min_passphrase} characters` });
@@ -129,7 +134,7 @@ export async function backupsPage(c, { header, route }) {
     dlPass.value = '';
   }, 'Backup downloaded'))) }, icon('share'), 'Download backup');
   c.append(h('div', { class: 'card' }, h('h3', {}, 'Download a backup now'),
-    h('p', { class: 'muted' }, 'Everything: settings, extensions and their passwords, recordings, pictures, call history, doorbell visits, certificates and (optionally) voicemail — encrypted with the passphrase you type here.'),
+    h('p', { class: 'muted' }, 'Everything: settings, people and rooms with their passwords, recordings, pictures, call history, doorbell visits, certificates and (optionally) voicemail — encrypted with the passphrase you type here.'),
     h('div', { class: 'form' }, h('div', { class: 'field' }, h('label', { for: 'dl-pass' }, 'Passphrase for this file'), dlPass),
       h('div', { class: 'field' }, h('div', { class: 'switchrow' }, h('label', { for: 'dl-vm' }, h('div', { class: 'lbl' }, 'Include voicemail messages')), dlVM))),
     h('div', { class: 'row mt' }, dlBtn)));
@@ -160,6 +165,7 @@ export async function backupsPage(c, { header, route }) {
       h('div', { class: 'field mt' }, h('div', { class: 'switchrow' }, h('label', { for: 'rs-acc' }, h('div', { class: 'lbl' }, 'Also restore sign-in accounts'),
         h('div', { class: 'hint' }, 'Off keeps today’s accounts and passwords. Turn on when setting up a replacement box.')), acc)),
       h('div', { class: 'field' }, h('div', { class: 'switchrow' }, h('label', { for: 'rs-apply' }, h('div', { class: 'lbl' }, 'Apply right away')), ap)),
+      p.tunnel_on ? h('div', { class: 'note warn' }, 'This turns on the internet tunnel here. Turn it off on the old SipDeck first.') : null,
       h('div', { class: 'note warn' }, 'Files in the backup replace files with the same name here. Nothing else is deleted.'));
     const r = await modal('Restore this backup?', body, { wide: true, saveLabel: 'Restore',
       onSave: () => api('POST', '/backups/restore/' + p.token, { accounts: acc.checked, apply: ap.checked }) });

@@ -1,10 +1,9 @@
 // Browser test for accounts, invite links and the phone layout. Run it
 // against a FRESH test install (it performs first-run setup):
-//   SIPDECK_URL=https://127.0.0.1:8443 SIPDECK_SETUP_TOKEN_FILE=/var/lib/sipdeck/setup-token node test/e2e/accounts.js
+//   SIPDECK_URL=https://127.0.0.1:8443 SIPDECK_DATA=/var/lib/sipdeck node test/e2e/accounts.js
 const { chromium, devices } = require('playwright');
 const fs = require('fs');
 const URL = process.env.SIPDECK_URL || 'https://127.0.0.1:8443';
-const TOKEN = fs.readFileSync(process.env.SIPDECK_SETUP_TOKEN_FILE, 'utf8').trim();
 const SHOTS = process.env.SIPDECK_SHOTS || '';
 let fails = 0;
 const check = (ok, msg) => { console.log((ok ? 'PASS ' : 'FAIL ') + msg); if (!ok) fails++; };
@@ -21,10 +20,9 @@ const shot = (p, name, opts = {}) => (SHOTS ? p.screenshot({ path: `${SHOTS}/${n
   page.on('console', (m) => { if (m.type() === 'error' && !/service worker|ServiceWorker|SSL certificate/i.test(m.text())) errors.push(m.text()); });
 
   await page.goto(URL);
-  await page.getByLabel('Setup token').fill(TOKEN);
-  await page.getByLabel('Admin username').fill('garrett');
+  await page.getByLabel('Username').fill('garrett');
   await page.getByLabel('Password').fill('correct horse battery');
-  await page.getByRole('button', { name: 'Create admin' }).click();
+  await page.getByRole('button', { name: 'Create account' }).click();
   await page.getByRole('heading', { name: 'Let’s get your phones ringing' }).waitFor();
   check(true, 'first-run setup opens guided setup');
 
@@ -68,7 +66,7 @@ const shot = (p, name, opts = {}) => (SHOTS ? p.screenshot({ path: `${SHOTS}/${n
   await shot(pp, 'phone-overview');
   check(await pp.locator('.tabbar').isVisible() && !(await pp.locator('.side').isVisible()), 'phone layout: tab bar, no sidebar');
   await pp.goto(URL + '/#/extensions');
-  await pp.getByRole('button', { name: 'Add' }).click();
+  await pp.getByRole('button', { name: 'Add', exact: true }).click();
   await pp.locator('.modal').waitFor();
   await shot(pp, 'phone-sheet');
   check(!(await pp.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)), 'no sideways scrolling on phone');

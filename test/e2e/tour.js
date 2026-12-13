@@ -1,19 +1,18 @@
 // Screenshot tour: seeds a realistic home install and captures every page on
 // desktop and iPhone, light and dark. Run against a FRESH test install:
-//   SIPDECK_URL=https://127.0.0.1:8443 SIPDECK_SETUP_TOKEN_FILE=/var/lib/sipdeck/setup-token SIPDECK_SHOTS=/tmp/tour node test/e2e/tour.js
+//   SIPDECK_URL=https://127.0.0.1:8443 SIPDECK_DATA=/var/lib/sipdeck SIPDECK_SHOTS=/tmp/tour node test/e2e/tour.js
 // Also reports page errors, console errors, horizontal overflow and slow pages.
 const { chromium, devices } = require('playwright');
 const fs = require('fs');
 const path = require('path');
 const URL = process.env.SIPDECK_URL || 'https://127.0.0.1:8443';
-const TOKEN = fs.readFileSync(process.env.SIPDECK_SETUP_TOKEN_FILE, 'utf8').trim();
-const DATA = path.dirname(process.env.SIPDECK_SETUP_TOKEN_FILE);
+const DATA = process.env.SIPDECK_DATA;
 const SHOTS = process.env.SIPDECK_SHOTS || '/tmp/tour';
 let stopMA = () => {};
 const ONLY = (process.env.TOUR_ONLY || '').split(',').filter(Boolean);
 fs.mkdirSync(SHOTS, { recursive: true });
-const ROUTES = ['dashboard', 'health', 'extensions', 'phones', 'keyprofiles', 'phonesettings', 'contacts', 'calls', 'flow', 'ringgroups', 'intercom', 'doors',
-  'followme', 'screening', 'trunks', 'routes', 'featurecodes', 'voice', 'media', 'voicemail', 'wakeup', 'homeassistant', 'accounts', 'security',
+const ROUTES = ['dashboard', 'person', 'health', 'extensions', 'phones', 'keyprofiles', 'phonesettings', 'contacts', 'calls', 'flow', 'ringgroups', 'intercom', 'doors',
+  'followme', 'screening', 'trunks', 'flow-out', 'featurecodes', 'voice', 'media', 'voicemail', 'wakeup', 'homeassistant', 'accounts', 'security',
   'activity', 'backups', 'settings', 'music', 'more'];
 
 function seedCalls(trunk) {
@@ -30,17 +29,28 @@ function seedCalls(trunk) {
   fs.writeFileSync(path.join(dir, name), recs.map((r) => JSON.stringify(r)).join('\n') + '\n', { mode: 0o600 });
 }
 
+function seedVoicemail() {
+  const vm = process.env.SIPDECK_VM_DIR; if (!vm) return;
+  const put = (box, folder, n, caller, minsAgo, dur) => {
+    const dir = path.join(vm, box, folder); fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, `msg000${n}.txt`), `[message]\ncallerid=${caller}\norigtime=${Math.floor(Date.now() / 1000 - minsAgo * 60)}\nduration=${dur}\n`);
+  };
+  put('100', 'INBOX', 0, '"Dentist" <+15556667777>', 1500, 31);
+  put('101', 'INBOX', 0, '"MOBILE CALLER" <+15551112222>', 50, 12);
+  put('100', 'Old', 0, '"" <+15558887777>', 4000, 48);
+}
+
 (async () => {
+  seedVoicemail();
   seedCalls(''); // before sign-in: call history is read once, on first use
   const host = new globalThis.URL(URL).hostname;
   const b = await chromium.launch({ ...(process.env.HTTPS_PROXY ? { proxy: { server: process.env.HTTPS_PROXY, bypass: host } } : {}) });
   const ctx = await b.newContext({ viewport: { width: 1280, height: 860 }, ignoreHTTPSErrors: true });
   const p = await ctx.newPage();
   await p.goto(URL + '/');
-  await p.getByLabel('Setup token').fill(TOKEN);
-  await p.getByLabel('Admin username').fill('garrett');
+  await p.getByLabel('Username').fill('garrett');
   await p.getByLabel('Password').fill('correct horse battery');
-  await p.getByRole('button', { name: 'Create admin' }).click();
+  await p.getByRole('button', { name: 'Create account' }).click();
   await p.waitForSelector('.content');
   const api = (m, path, body) => p.evaluate(async ([m, path, body]) => {
     const s = await (await fetch('/api/session')).json();
@@ -50,6 +60,7 @@ function seedCalls(trunk) {
   const must = async (m, pth, body) => { const r = await api(m, pth, body); if (r.status >= 300) console.log('SEED', m, pth, r.status, JSON.stringify(r.body).slice(0, 200)); return r.body; };
 
   // --- seed ---
+  await must('POST', '/wizard/done'); // so the overview shows, not guided setup
   await must('PUT', '/settings', { ...(await api('GET', '/settings')).body, pbx_host: '192.168.1.10' });
   const ext = async (number, name, o = {}) => must('POST', '/extensions', { number, name, codecs: ['g722', 'ulaw'], max_contacts: 1, voicemail: true, outbound: true, pickup_group: 1, ...o });
   const kitchen = await ext('100', 'Kitchen', { email: 'family@example.com' });
@@ -96,7 +107,8 @@ function seedCalls(trunk) {
       if (r === 'more' && !v.name.startsWith('iphone')) continue;
       errs.length = 0;
       const t0 = Date.now();
-      await pg.goto(URL + '/#/' + r);
+      await pg.evaluate((side) => sessionStorage.setItem('flowSide', side), r === 'flow-out' ? 'out' : 'in').catch(() => {});
+      await pg.goto(URL + '/#/' + (r === 'flow-out' ? 'flow' : r === 'person' ? 'person/' + kitchen.id : r));
       await pg.waitForSelector('.content h1, .content .page-head', { timeout: 8000 }).catch(() => errs.push('no heading'));
       await pg.waitForLoadState('networkidle').catch(() => {});
       await pg.waitForTimeout(250);

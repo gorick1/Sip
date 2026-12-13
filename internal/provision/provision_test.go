@@ -35,6 +35,21 @@ func TestYealink(t *testing.T) {
 	}
 }
 
+func TestYealinkPickup(t *testing.T) {
+	in := input("yealink")
+	in.Keys = []store.Key{{Type: "blf", Value: "101"}, {Type: "blf", Value: "71"}}
+	in.Pickup = map[string]string{"101": "*8101"}
+	out, _ := Render(in)
+	if !strings.Contains(out, "linekey.1.extension = *8101\n") || !strings.Contains(out, "linekey.2.extension = \n") {
+		t.Errorf("pickup keys wrong:\n%s", out)
+	}
+	in.Pickup = nil
+	out, _ = Render(in)
+	if strings.Contains(out, "linekey.1.extension = *") || !strings.Contains(out, "linekey.1.extension = \n") || !strings.Contains(out, "linekey.2.extension = \n") {
+		t.Errorf("pickup off should leave both empty:\n%s", out)
+	}
+}
+
 func TestXMLVendorsAreWellFormed(t *testing.T) {
 	for _, v := range []string{"grandstream", "poly"} {
 		in := input(v)
@@ -157,5 +172,77 @@ func TestYealinkRingtone(t *testing.T) {
 	in, _ = BuildInput(st, ph, "192.168.1.10")
 	if out, _ := Render(in); !strings.Contains(out, "phone_setting.ring_type = Ring3.wav") {
 		t.Error("built-in ring lost")
+	}
+}
+
+func TestYealinkPickupFromState(t *testing.T) {
+	st := store.Defaults()
+	for i := range st.FeatureCodes {
+		st.FeatureCodes[i].Enabled = true
+	}
+	mk := func(n string) store.Extension {
+		return store.Extension{ID: store.NewID(), Number: n, Name: "E" + n, Secret: "Abc123Abc123Abc"}
+	}
+	st.Extensions = []store.Extension{mk("100"), mk("101"), mk("0201")}
+	st.FeatureCodes = append(st.FeatureCodes, store.FeatureCode{Code: "*8101", Name: "x", Action: "dest", Enabled: true})
+	ph := store.Phone{MAC: "805ec0112233", Vendor: "yealink", ExtensionID: st.Extensions[0].ID}
+	in, ok := BuildInput(st, ph, "192.168.1.10")
+	if !ok {
+		t.Fatal("no input")
+	}
+	in.Keys = []store.Key{{Type: "blf", Value: "0201"}, {Type: "blf", Value: "101"}, {Type: "blf", Value: "71"}}
+	out, _ := Render(in)
+	for _, want := range []string{"linekey.1.extension = **0201\n", "linekey.2.extension = **101\n", "linekey.3.extension = \n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in\n%s", want, out)
+		}
+	}
+}
+
+func TestYealinkPark(t *testing.T) {
+	in := input("yealink")
+	in.Keys = []store.Key{{Type: "park", Label: "Park"}, {Type: "blf", Value: "71", Label: "Parked 1"}}
+	in.Park = "*70"
+	out, _ := Render(in)
+	for _, want := range []string{"features.call_park.park_mode = 2\n", "linekey.1.type = 10\n", "linekey.1.value = *70\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	out, _ = Render(input("yealink"))
+	if strings.Contains(out, "call_park") {
+		t.Error("no park key, no park setting")
+	}
+}
+
+func TestParkKeyUsesCurrentCode(t *testing.T) {
+	build := func(code string, on bool, value string) string {
+		st := store.Defaults()
+		for i := range st.FeatureCodes {
+			if st.FeatureCodes[i].Action == "park" {
+				st.FeatureCodes[i].Code, st.FeatureCodes[i].Enabled = code, on
+			}
+		}
+		e := store.Extension{ID: store.NewID(), Number: "101", Name: "Kitchen", Secret: "Abcdefgh1234xyz", Codecs: []string{"ulaw"}, MaxContacts: 1}
+		st.Extensions = []store.Extension{e}
+		ph := store.Phone{ID: store.NewID(), MAC: "805ec0aabbcc", Vendor: "yealink", ExtensionID: e.ID,
+			KeyOverrides: []store.Key{{Type: "park", Value: value, Label: "Park"}}}
+		st.Phones = []store.Phone{ph}
+		if err := st.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		in, _ := BuildInput(st, ph, "192.168.1.10")
+		out, _ := Render(in)
+		return out
+	}
+	if out := build("*71", true, ""); !strings.Contains(out, "linekey.1.type = 10\n") || !strings.Contains(out, "linekey.1.value = *71\n") {
+		t.Errorf("changed code, empty key:\n%s", out)
+	}
+	if out := build("*71", true, "*70"); !strings.Contains(out, "linekey.1.value = *71\n") || strings.Contains(out, "*70") {
+		t.Errorf("stale stored *70 must not be used:\n%s", out)
+	}
+	out := build("*70", false, "*70")
+	if !strings.Contains(out, "linekey.1.type = 0\n") || !strings.Contains(out, "linekey.1.value = \n") || strings.Contains(out, "call_park") {
+		t.Errorf("park off should leave an empty key:\n%s", out)
 	}
 }

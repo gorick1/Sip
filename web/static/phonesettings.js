@@ -1,9 +1,9 @@
-// Phone settings: a spreadsheet-style editor for many phones at once,
-// wallpaper pictures, and reusable settings profiles.
-import { h, clear, api, toast, attempt, modal, confirmBox, pill, table, icon, busy, fmtTime } from './ui.js';
+// Phone settings: pick one phone, several or all, and change them in a short
+// form. Also pictures for their screens and saved sets (setting profiles).
+import { forgetButton } from './phonesetup.js';
+import { h, clear, api, toast, attempt, modal, confirmBox, pill, table, icon, busy, fmtTime, drawer, rowMenu } from './ui.js';
 
 const BRAND = { yealink: 'Yealink', grandstream: 'Grandstream', poly: 'Poly', generic: 'Other' };
-const DEFAULT_COLS = ['intercom_allow', 'ringtone', 'time_format', 'backlight_time', 'web_ui'];
 
 let defsCache = null;
 export async function settingDefs() {
@@ -15,12 +15,14 @@ export async function settingDefs() {
 export function valueLabel(def, v) {
   if (v === undefined || v === '') return '';
   if (def.kind === 'secret') return '••••••';
+  if (def.kind === 'range') return levelWord(def, v);
   const o = (def.options || []).find((x) => x[0] === v);
   return o ? o[1] : v;
 }
 
 // control renders the right input for a setting and returns {el, get}.
 export function control(def, value, opts = {}) {
+  if (def.kind === 'range') return slider(def, value, opts.blank);
   let el;
   if (def.kind === 'select') {
     const options = [...(def.options || [])];
@@ -35,7 +37,7 @@ export function control(def, value, opts = {}) {
   return { el, get: () => el.value.trim() };
 }
 
-// settingsEditor: every setting, grouped, each blank = "phone default".
+// settingsEditor: every setting, grouped, each blank = left as it is on the phone.
 export function settingsEditor(defs, values) {
   values = values || {};
   const inputs = [];
@@ -43,7 +45,7 @@ export function settingsEditor(defs, values) {
   const el = h('div', { class: 'form' }, groups.map((g) => [
     h('div', { class: 'group-label' }, g),
     h('div', { class: 'two' }, defs.filter((d) => d.group === g).map((d) => {
-      const c = control(d, values[d.key], { blank: 'Phone default' });
+      const c = control(d, values[d.key], { blank: d.default ? `${valueLabel(d, d.default)} (standard)` : UNSET });
       inputs.push([d.key, c]);
       return h('div', { class: 'field' }, h('label', {}, d.label), c.el, d.hint ? h('div', { class: 'hint' }, d.hint) : null);
     })),
@@ -56,200 +58,218 @@ const picURL = (id, w = 240, hh = 136) => `/api/pictures/${id}/image?w=${w}&h=${
 
 export async function phoneSettingsPage(c, ctx) {
   const { header, route } = ctx;
-  const tab = sessionStorage.getItem('psTab') || 'grid';
-  header(c, 'Phone settings', 'Change settings on many phones at once, put pictures on their screens, and keep reusable profiles.');
-  c.append(h('div', { class: 'tabs' }, [['grid', 'Phones'], ['pictures', 'Pictures'], ['profiles', 'Profiles']].map(([k, l]) =>
-    h('button', { class: k === tab ? 'active' : '', onclick: () => { sessionStorage.setItem('psTab', k); route(); } }, l))));
-  const inner = h('div');
-  c.append(inner);
   const [defs, phones, profiles, pics] = await Promise.all([settingDefs(), api('GET', '/phones'), api('GET', '/settingprofiles'), api('GET', '/pictures')]);
   const data = { defs, phones: phones || [], profiles: profiles || [], pics: pics || [], ctx };
+  const want = sessionStorage.getItem('psTab');
+  const tab = want === 'pictures' || want === 'profiles' ? want : 'settings';
+  header(c, 'Phone settings', { settings: 'Pick a phone, or all of them, and change how it rings and looks.', pictures: 'Photos for phones with a color screen.', profiles: 'Give several phones the same settings. Anything you set on one phone still wins.' }[tab]);
+  c.append(h('div', { class: 'tabs' }, [['settings', 'Settings'], ['pictures', 'Pictures'], ...(data.profiles.length || tab === 'profiles' ? [['profiles', 'Saved sets']] : [])].map(([k, l]) =>
+    h('button', { class: k === tab ? 'active' : '', type: 'button', onclick: () => { sessionStorage.setItem('psTab', k); route(); } }, l))));
+  const inner = h('div');
+  c.append(inner);
+  c.append(h('div', { class: 'row mt' }, forgetButton(), h('span', { class: 'muted small-text' }, 'SipDeck keeps one password for signing in to your phones. This makes it forget it.')));
   if (tab === 'pictures') return picturesTab(inner, data);
   if (tab === 'profiles') return profilesTab(inner, data);
-  return gridTab(inner, data);
+  return settingsTab(inner, data);
 }
 
-// ---------------- the grid ----------------
+// ---------------- settings: choose phones on the left, change them on the right ----------------
 
-function gridTab(c, { defs, phones, profiles, pics, ctx }) {
-  const byKey = Object.fromEntries(defs.map((d) => [d.key, d]));
-  let cols = JSON.parse(localStorage.getItem('psCols') || 'null') || DEFAULT_COLS;
-  cols = cols.filter((k) => byKey[k]);
-  const selected = new Set(JSON.parse(sessionStorage.getItem('psSel') || '[]').filter((id) => phones.some((p) => p.id === id)));
-  const remember = () => sessionStorage.setItem('psSel', JSON.stringify([...selected]));
-  const profileOf = (p) => profiles.find((x) => x.id === p.setting_profile_id);
-  const effective = (p, k) => {
-    if (p.settings && p.settings[k] !== undefined) return { v: p.settings[k], src: 'phone' };
-    const pr = profileOf(p);
-    if (pr && pr.settings[k] !== undefined) return { v: pr.settings[k], src: 'profile', name: pr.name };
-    return { v: '', src: '' };
+// What people actually change. Everything else is under "More settings".
+const COMMON = ['ringtone', 'ring_volume', 'intercom_allow', 'backlight_time', 'brightness', 'time_format', 'timezone'];
+const MIXED = '__mixed';
+// Sliders, with words so nobody has to guess what volume 11 sounds like.
+const LEVELS = {
+  ring_volume: [[0, 'Silent'], [5, 'Quiet'], [10, 'Medium'], [14, 'Loud'], [15, 'Loudest']],
+  brightness: [[3, 'Dim'], [7, 'Medium'], [10, 'Bright']],
+};
+const friendly = (d) => (LEVELS[d.key] ? { ...d, kind: 'range', hint: '' } : d);
+const levelWord = (def, v) => LEVELS[def.key].find(([top]) => Number(v) <= top)[1];
+const UNSET = 'Not set';
+
+// A slider that can also be "not set", so the phone keeps its own level.
+function slider(def, value, blank) {
+  const input = h('input', { type: 'range', min: def.min ?? 0, max: def.max, step: 1 });
+  const word = h('span', { class: 'range-word' });
+  const reset = h('button', { class: 'linkbtn small-text', type: 'button', 'aria-label': `Clear ${def.label.toLowerCase()}`, onclick: () => { set = false; draw(); input.dispatchEvent(new Event('change', { bubbles: true })); } }, 'Clear');
+  let set = value !== undefined && value !== '';
+  input.value = set ? value : String(Math.round((Number(def.max) + Number(def.min || 0)) / 2));
+  const draw = () => {
+    const t = set ? levelWord(def, input.value) : blank;
+    word.textContent = t; input.setAttribute('aria-valuetext', t); input.classList.toggle('unset', !set); reset.hidden = !set;
   };
+  const touch = () => { if (!set) { set = true; draw(); } };
+  input.addEventListener('input', () => { set = true; draw(); });
+  input.addEventListener('pointerup', () => { touch(); input.dispatchEvent(new Event('change', { bubbles: true })); });
+  draw();
+  return { el: h('div', { class: 'range' }, input, h('div', { class: 'range-foot' }, word, reset)), input, get: () => (set ? input.value : '') };
+}
 
+function settingsTab(c, { defs, phones, profiles, pics, ctx }) {
   if (!phones.length) {
-    c.append(h('div', { class: 'card empty' }, 'No phones yet. Adopt phones on the ', h('a', { href: '#/phones' }, 'Phones & discovery'), ' page first.'));
+    c.append(h('div', { class: 'card empty' }, 'No desk phones yet. ', h('a', { href: '#/phones' }, 'Find your phones'), ' first, then change them here.'));
     return;
   }
+  let picked = new Set(JSON.parse(sessionStorage.getItem('psSel') || '[]').filter((id) => phones.some((p) => p.id === id)));
+  if (!picked.size) picked = new Set(phones.map((p) => p.id));
+  let several = picked.size > 1 && picked.size < phones.length;
+  let dirty = () => false;
+  const list = h('div', { class: 'ps-list', role: 'group', 'aria-label': 'Which phones' });
+  const panel = h('div', { class: 'card ps-panel' });
+  c.append(h('div', { class: 'ps' }, list, panel));
+  const isAll = () => picked.size === phones.length;
 
-  const q = h('input', { type: 'search', placeholder: 'Find a phone', value: sessionStorage.getItem('psQ') || '', 'aria-label': 'Find a phone' });
-  const brand = h('select', { 'aria-label': 'Brand' }, h('option', { value: '' }, 'All brands'),
-    [...new Set(phones.map((p) => p.vendor))].map((v) => h('option', { value: v }, BRAND[v] || v)));
-  brand.value = sessionStorage.getItem('psBrand') || '';
-  const visible = () => phones.filter((p) => (!brand.value || p.vendor === brand.value) &&
-    (!q.value || `${phoneName(p)} ${p.model} ${p.mac} ${ctx.extName(p.extension_id)}`.toLowerCase().includes(q.value.toLowerCase())));
-
-  const count = h('b');
-  const bar = h('div', { class: 'selbar card' });
-  const tableBox = h('div');
-
-  const apply = async (body, msg) => {
-    const r = await attempt(() => api('POST', '/phones/bulk', { ids: [...selected], ...body }));
-    toast(msg(r) + (body.resync ? ` · re-sync sent to ${r.resynced}` + (r.resync_failed ? ` (${r.resync_failed} not reachable)` : '') : ''));
-    route();
-  };
-  const { route } = ctx;
-
-  const selPhones = () => phones.filter((p) => selected.has(p.id));
-  bar.append(count,
-    h('button', { class: 'btn primary', onclick: () => changeSetting() }, icon('sliders'), 'Change a setting'),
-    h('button', { class: 'btn', onclick: () => choosePicture() }, 'Picture'),
-    h('button', { class: 'btn', onclick: () => chooseProfile() }, 'Profile'),
-    h('button', { class: 'btn', onclick: () => resetSettings() }, 'Reset'),
-    h('button', { class: 'btn', onclick: (e) => busy(e.currentTarget, () => apply({ resync: true }, () => 'Done')) }, icon('refresh'), 'Re-sync'),
-    h('button', { class: 'btn plain', onclick: () => { selected.clear(); remember(); draw(); } }, 'Clear'));
-
-  const resyncBox = () => {
-    const cb = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: true, id: 'rs-' + Math.random().toString(36).slice(2) });
-    return { el: h('div', { class: 'field' }, h('div', { class: 'switchrow' }, h('label', { for: cb.id }, h('div', { class: 'lbl' }, 'Send to the phones now'),
-      h('div', { class: 'hint' }, 'Phones that are on and registered reload their settings in a few seconds.')), cb)), get: () => cb.checked };
+  const choose = async (ids) => {
+    if (dirty() && !await confirmBox('You have changes that aren’t saved.', 'Discard')) { drawList(); return; }
+    picked = new Set(ids);
+    sessionStorage.setItem('psSel', JSON.stringify(isAll() ? [] : ids));
+    drawList(); drawPanel();
   };
 
-  async function changeSetting(presetKey, onlyIds) {
-    if (onlyIds) { selected.clear(); onlyIds.forEach((id) => selected.add(id)); remember(); }
-    const sel = selPhones();
-    const pick = h('select', { 'aria-label': 'Setting' }, [...new Set(defs.map((d) => d.group))].map((g) =>
-      h('optgroup', { label: g }, defs.filter((d) => d.group === g).map((d) => h('option', { value: d.key }, d.label)))));
-    pick.value = presetKey || cols[0] || defs[0].key;
-    const slot = h('div');
-    const note = h('div', { class: 'hint' });
-    let ctl = null;
-    const drawCtl = () => {
-      const d = byKey[pick.value];
-      // Start from the value most of the selected phones have now.
-      const vals = sel.map((p) => effective(p, d.key).v).filter(Boolean);
-      const common = vals.length && vals.every((v) => v === vals[0]) ? vals[0] : undefined;
-      ctl = control(d, d.kind === 'secret' ? '' : common);
-      clear(slot).append(h('div', { class: 'field' }, h('label', {}, 'New value'), ctl.el, d.hint ? h('div', { class: 'hint' }, d.hint) : null));
-      const unsupported = [...new Set(sel.filter((p) => !d.vendors.includes(p.vendor)).map((p) => BRAND[p.vendor] || p.vendor))];
-      note.textContent = unsupported.length ? `${unsupported.join(', ')} phones ignore this setting.` : '';
-    };
-    pick.onchange = drawCtl;
-    drawCtl();
-    const rs = resyncBox();
-    const body = h('div', { class: 'form' }, h('p', { class: 'muted' }, `${sel.length} phone${sel.length === 1 ? '' : 's'}: ${sel.slice(0, 6).map(phoneName).join(', ')}${sel.length > 6 ? '…' : ''}`),
-      h('div', { class: 'field' }, h('label', {}, 'Setting'), pick), slot, note, rs.el);
-    await modal('Change a setting', body, { saveLabel: 'Apply', onSave: async () => {
-      const v = ctl.get();
-      if (!v) throw new Error('Choose a value (or use Reset to go back to the profile).');
-      const d = byKey[pick.value];
-      if (!cols.includes(d.key)) { cols = [...cols, d.key]; localStorage.setItem('psCols', JSON.stringify(cols)); }
-      await apply({ set_settings: { [d.key]: v }, resync: rs.get() }, (r) => `${d.label} set on ${r.updated} phone${r.updated === 1 ? '' : 's'}`);
-      return true;
-    } });
-  }
-
-  async function resetSettings() {
-    const sel = selPhones();
-    const keys = [...new Set(sel.flatMap((p) => Object.keys(p.settings || {})))];
-    if (!keys.length) { toast('None of the selected phones have their own settings — they already follow their profile.'); return; }
-    const boxes = keys.map((k) => { const cb = h('input', { type: 'checkbox', checked: true, value: k }); return [k, cb, h('label', { class: 'check' }, cb, byKey[k]?.label || k)]; });
-    const rs = resyncBox();
-    await modal('Reset to profile', h('div', { class: 'form' }, h('p', { class: 'muted' }, 'Remove these phone-specific settings, so the phones use their profile (or the phone’s own default) again.'),
-      h('div', { class: 'checks' }, boxes.map((b) => b[2])), rs.el), { saveLabel: 'Reset', onSave: async () => {
-      const clearKeys = boxes.filter((b) => b[1].checked).map((b) => b[0]);
-      if (!clearKeys.length) throw new Error('Pick at least one setting.');
-      await apply({ clear_settings: clearKeys, resync: rs.get() }, (r) => `Reset ${clearKeys.length} setting${clearKeys.length === 1 ? '' : 's'} on ${r.updated} phone${r.updated === 1 ? '' : 's'}`);
-      return true;
-    } });
-  }
-
-  async function chooseProfile() {
-    const s = h('select', { 'aria-label': 'Profile' }, h('option', { value: '' }, '(no profile)'), profiles.map((p) => h('option', { value: p.id }, p.name)));
-    const rs = resyncBox();
-    await modal('Settings profile', h('div', { class: 'form' }, h('div', { class: 'field' }, h('label', {}, 'Profile'), s,
-      h('div', { class: 'hint' }, 'Settings changed on a phone itself still win over the profile.')), rs.el), { saveLabel: 'Apply', onSave: async () => {
-      await apply({ setting_profile_id: s.value, resync: rs.get() }, (r) => `Profile set on ${r.updated} phone${r.updated === 1 ? '' : 's'}`);
-      return true;
-    } });
-  }
-
-  async function choosePicture() {
-    let choice = null;
-    const tiles = [];
-    const grid = h('div', { class: 'picpick' });
-    const mark = () => tiles.forEach(([id, el]) => el.classList.toggle('sel', id === choice));
-    const add = (id, label, img) => {
-      const el = h('button', { type: 'button', class: 'pictile', onclick: () => { choice = id; mark(); } }, img || h('span', { class: 'nopic' }, 'No picture'), h('span', { class: 'cap' }, label));
-      tiles.push([id, el]); grid.append(el);
-    };
-    add('', 'None');
-    for (const p of pics) add(p.id, p.name, h('img', { src: picURL(p.id), alt: '' }));
-    const rs = resyncBox();
-    await modal('Picture on the screen', h('div', { class: 'form' },
-      pics.length ? null : h('p', { class: 'muted' }, 'No pictures yet — add some on the Pictures tab.'), grid, rs.el), { saveLabel: 'Apply', wide: true, onSave: async () => {
-      if (choice === null) throw new Error('Choose a picture.');
-      await apply({ wallpaper: choice, resync: rs.get() }, (r) => `Picture ${choice ? 'set' : 'removed'} on ${r.updated} phone${r.updated === 1 ? '' : 's'}`);
-      return true;
-    } });
-  }
-
-  async function columns() {
-    const boxes = defs.map((d) => { const cb = h('input', { type: 'checkbox', checked: cols.includes(d.key) }); return [d.key, cb, h('label', { class: 'check' }, cb, d.label)]; });
-    if (await modal('Columns', h('div', { class: 'checks' }, boxes.map((b) => b[2])), { saveLabel: 'Show' })) {
-      cols = boxes.filter((b) => b[1].checked).map((b) => b[0]);
-      localStorage.setItem('psCols', JSON.stringify(cols));
-      draw();
+  function drawList() {
+    const row = (on, t, sub, fn) => h('button', { type: 'button', class: 'ps-item' + (on ? ' on' : ''), 'aria-pressed': on ? 'true' : 'false', onclick: fn },
+      several ? h('span', { class: 'ps-tick' }, on ? icon('check') : null) : null, h('span', {}, h('b', {}, t), h('span', { class: 'sub' }, sub)));
+    clear(list);
+    if (phones.length > 1) list.append(row(isAll() && !several, 'All phones', `${phones.length} phones`, () => { several = false; choose(phones.map((p) => p.id)); }));
+    for (const p of phones) {
+      const on = picked.has(p.id) && (several || !isAll() || phones.length === 1);
+      list.append(row(on, phoneName(p), p.extension_id ? ctx.extName(p.extension_id) : `${BRAND[p.vendor] || p.vendor} ${p.model || ''}`, () => {
+        if (!several) return choose([p.id]);
+        const next = new Set(picked);
+        if (next.has(p.id)) next.delete(p.id); else next.add(p.id);
+        return next.size ? choose([...next]) : undefined;
+      }));
+    }
+    if (phones.length > 2) {
+      list.append(h('button', { type: 'button', class: 'btn plain small', id: 'ps-several', onclick: () => {
+        several = !several;
+        if (several && !isAll()) drawList(); else choose(several ? [phones[0].id] : phones.map((p) => p.id));
+      } }, several ? 'Done choosing' : 'Choose several'));
     }
   }
 
-  function draw() {
-    const list = visible();
-    count.textContent = `${selected.size} selected`;
-    bar.hidden = selected.size === 0;
-    const all = h('input', { type: 'checkbox', 'aria-label': 'Select all', checked: list.length > 0 && list.every((p) => selected.has(p.id)), onchange: (e) => {
-      list.forEach((p) => (e.target.checked ? selected.add(p.id) : selected.delete(p.id))); remember(); draw();
-    } });
-    const cell = (p, k) => {
-      const d = byKey[k];
-      const e = effective(p, k);
-      const btn = h('button', { type: 'button', class: 'cellbtn' + (e.src === 'phone' ? ' own' : e.src ? ' inh' : ' none'),
-        title: e.src === 'phone' ? 'Set on this phone' : e.src ? `From profile “${e.name}”` : 'Phone default',
-        onclick: () => changeSetting(k, [p.id]) }, e.v ? valueLabel(d, e.v) : 'default');
-      if (!d.vendors.includes(p.vendor)) { btn.disabled = true; btn.textContent = 'n/a'; btn.title = `${BRAND[p.vendor] || p.vendor} phones don’t support this`; }
-      return btn;
-    };
-    clear(tableBox).append(table([
-      { label: all, get: (p) => h('input', { type: 'checkbox', 'aria-label': 'Select ' + phoneName(p), checked: selected.has(p.id), onchange: (e) => {
-        e.target.checked ? selected.add(p.id) : selected.delete(p.id); remember(); draw();
-      } }) },
-      { label: 'Phone', get: (p) => [h('b', {}, phoneName(p)), h('div', { class: 'muted small-text' }, `${BRAND[p.vendor] || p.vendor} ${p.model || ''} · ${ctx.extName(p.extension_id)}`)] },
-      { label: 'Picture', get: (p) => {
-        const pic = pics.find((x) => x.id === p.wallpaper);
-        return h('button', { type: 'button', class: 'cellbtn pic', title: pic ? pic.name : 'No picture', onclick: () => { selected.clear(); selected.add(p.id); remember(); choosePicture(); } },
-          pic ? h('img', { src: picURL(pic.id, 120, 68), alt: pic.name }) : 'none');
-      } },
-      { label: 'Profile', get: (p) => profileOf(p)?.name || h('span', { class: 'muted' }, '—') },
-      ...cols.map((k) => ({ label: byKey[k].label, get: (p) => cell(p, k) })),
-    ], list, 'No phones match.'));
+  function drawPanel() {
+    dirty = settingsPanel(panel, phones.filter((p) => picked.has(p.id)), { defs, profiles, pics, ctx, all: isAll() });
   }
 
-  q.oninput = () => { sessionStorage.setItem('psQ', q.value); draw(); };
-  brand.onchange = () => { sessionStorage.setItem('psBrand', brand.value); draw(); };
-  c.append(h('div', { class: 'toolbar' }, q, brand, h('span', { class: 'spacer' }),
-    h('button', { class: 'btn', onclick: columns }, 'Columns…')),
-  h('p', { class: 'muted small-text legend' }, h('span', { class: 'cellbtn own' }, 'bold'), ' set on that phone  ', h('span', { class: 'cellbtn inh' }, 'grey'), ' from its profile  ',
-    h('span', { class: 'cellbtn none' }, 'default'), ' phone’s own default. Tap a value to change it, or tick phones and use the bar.'),
-  bar, tableBox);
-  draw();
+  drawList();
+  drawPanel();
+}
+
+// settingsPanel draws the form for one or more phones and returns a function
+// that says whether it has unsaved changes. Also used on a person's page.
+export function settingsPanel(panel, sel, { defs, profiles, pics, ctx, all = false, head = true }) {
+  let dirty = () => false;
+  const one = sel.length === 1 ? sel[0] : null;
+  const prof = (p) => profiles.find((x) => x.id === p.setting_profile_id);
+  const inherited = (p, k) => prof(p)?.settings?.[k];
+  const same = (vals) => vals.every((v) => v === vals[0]);
+  const inputs = [];
+  const pre = head ? 'ps-' : `ps-${sel[0].id}-`; // a person can have two phones on one page
+  let unset = false;
+
+  const setting = (d) => {
+    const can = sel.filter((p) => d.vendors.includes(p.vendor));
+    if (!can.length) return null;
+    const from = can.map((p) => inherited(p, d.key) ?? '');
+    // SipDeck always sends some settings, so their real value is known: show
+    // it, and treat choosing it as "nothing special set".
+    const known = d.default && !from.some(Boolean) ? d.default : '';
+    const knownLabel = known && valueLabel(d, known);
+    if (known) d = { ...d, options: d.options.filter((o) => o[0] !== known) };
+    const own = can.map((p) => p.settings?.[d.key] ?? '').map((v) => (v === known ? '' : v));
+    // What "not set here" means for these phones.
+    const blank = same(from) && from[0] ? `${valueLabel(d, from[0])} (from a saved set)` : from.some(Boolean) ? 'From each phone’s saved set' : known ? knownLabel : UNSET;
+    if (blank === UNSET && d.kind !== 'secret' && own.some((v) => !v)) unset = true;
+    const mixed = !same(own);
+    const start = d.kind === 'secret' ? '' : mixed ? (d.kind === 'select' ? MIXED : '') : own[0];
+    const ctl = control(d, start === MIXED ? '' : start, { blank: d.kind === 'secret' ? (own.some(Boolean) ? 'Set. Type to change it' : 'Not set') : mixed && d.kind !== 'select' ? 'Different on each phone' : blank });
+    if (start === MIXED) { ctl.el.prepend(h('option', { value: MIXED }, 'Different on each phone')); ctl.el.value = MIXED; }
+    const field = ctl.input || ctl.el;
+    field.id = pre + d.key;
+    inputs.push({ d, get: ctl.get, start });
+    const brands = can.length < sel.length ? `${[...new Set(can.map((p) => BRAND[p.vendor]))].join(' and ')} phones only.` : '';
+    const hint = [d.kind === 'text' || d.kind === 'number' ? (d.hint && !/^e\.g\./.test(d.hint) ? d.hint + '.' : '') : d.hint, brands].filter(Boolean).join(' ');
+    return h('div', { class: 'ps-row' }, h('div', { class: 'ps-text' }, h('label', { for: field.id }, d.label), hint ? h('div', { class: 'hint' }, hint) : null), ctl.el);
+  };
+
+  // Picture
+  const wp = sel.map((p) => p.wallpaper || '');
+  const wpStart = same(wp) ? wp[0] : MIXED;
+  let wpNow = wpStart;
+  const thumb = h('span', { class: 'ps-thumb' });
+  const drawThumb = () => {
+    const pic = pics.find((x) => x.id === wpNow);
+    clear(thumb).append(pic ? h('img', { src: picURL(pic.id, 120, 68), alt: pic.name }) : h('span', { class: 'muted' }, wpNow === MIXED ? 'Different on each phone' : 'None'));
+  };
+  drawThumb();
+  const screens = sel.some((p) => p.vendor !== 'generic');
+  const picture = screens ? h('div', { class: 'ps-row' }, h('div', { class: 'ps-text' }, h('label', {}, 'Picture on the screen')),
+    h('div', { class: 'row' }, thumb, h('button', { class: 'btn small', type: 'button', id: pre + 'picture', onclick: async () => { const v = await choosePicture(wpNow, pics); if (v !== null) { wpNow = v; drawThumb(); changed(); } } }, 'Choose'))) : null;
+
+  // Saved set
+  const sets = sel.map((p) => p.setting_profile_id || '');
+  const setStart = same(sets) ? sets[0] : MIXED;
+  const setSel = h('select', { id: pre + 'set' }, setStart === MIXED ? h('option', { value: MIXED }, 'Different on each phone') : null, h('option', { value: '' }, 'None'), profiles.map((p) => h('option', { value: p.id }, p.name)));
+  setSel.value = setStart;
+
+  const common = COMMON.map((k) => defs.find((d) => d.key === k)).filter(Boolean).map(friendly).map(setting).filter(Boolean);
+  const rest = defs.filter((d) => !COMMON.includes(d.key)).map(setting).filter(Boolean);
+  const diff = () => inputs.filter((i) => i.get() !== i.start);
+  dirty = () => panel.isConnected && (diff().length > 0 || wpNow !== wpStart || setSel.value !== setStart);
+
+  const save = h('button', { class: 'btn primary', type: 'submit', disabled: true }, one ? 'Save' : `Save to ${sel.length} phones`);
+  const changed = () => { save.disabled = !dirty(); };
+  const send = async (body) => {
+    const r = await api('POST', '/phones/bulk', { ids: sel.map((p) => p.id), ...body, resync: true });
+    const n = sel.length;
+    // Without a reply a phone is off or not signed in; it reads its settings when it starts.
+    toast(r.resynced ? `Saved. ${r.resynced === n ? (one ? 'The phone is' : `${n} phones are`) : `${r.resynced} of ${n} phones are`} updating now.` : `Saved. ${one ? 'The phone gets' : 'Phones get'} it at the next restart.`);
+    dirty = () => false;
+    ctx.route();
+  };
+  const custom = sel.flatMap((p) => Object.keys(p.settings || {}));
+  clear(panel).append(h('form', { oninput: changed, onchange: changed, onsubmit: (e) => { e.preventDefault(); busy(save, async () => {
+    const d = diff().filter((i) => i.get() !== MIXED);
+    const body = { set_settings: Object.fromEntries(d.filter((i) => i.get()).map((i) => [i.d.key, i.get()])), clear_settings: d.filter((i) => !i.get()).map((i) => i.d.key) };
+    if (wpNow !== wpStart) body.wallpaper = wpNow;
+    if (setSel.value !== setStart) body.setting_profile_id = setSel.value;
+    try { await send(body); } catch (ex) { toast(ex.message, true); }
+  }); } },
+  head ? h('h2', {}, one ? phoneName(one) : all ? 'All phones' : `${sel.length} phones`) : null,
+  !head ? null : h('p', { class: 'muted small-text' }, one ? `${BRAND[one.vendor] || one.vendor} ${one.model || ''}` : all ? 'Only what you change here is sent. Everything else on each phone stays as it is.' : sel.map(phoneName).join(', ')),
+  common.length || picture ? h('div', { class: 'ps-rows' }, common, picture, unset ? h('p', { class: 'hint ps-unset' }, `“${UNSET}” leaves that setting as it is on the phone.`) : null) : h('p', { class: 'muted' }, 'SipDeck can’t change settings on this kind of phone. Use the phone’s own menu.'),
+  rest.length ? drawer('More settings', 'Intercom, call waiting, security', h('div', { class: 'ps-rows' }, rest,
+    h('div', { class: 'ps-row' }, h('div', { class: 'ps-text' }, h('label', { for: pre + 'set' }, 'Saved set'), h('div', { class: 'hint' }, 'A named group of settings you can give to several phones. ',
+      h('button', { class: 'linkbtn', type: 'button', onclick: () => { sessionStorage.setItem('psTab', 'profiles'); if (location.hash === '#/phonesettings') ctx.route(); else location.hash = '#/phonesettings'; } }, profiles.length ? 'Edit sets' : 'Make one'))), setSel))) : null,
+  h('div', { class: 'ps-actions' }, custom.length ? h('button', { class: 'btn plain', type: 'button', id: pre + 'reset', onclick: async () => {
+    if (!await confirmBox(`Clear what was set on ${one ? phoneName(one) : `these ${sel.length} phones`}? ${sel.some(prof) ? 'Saved sets and pictures stay.' : 'The picture stays.'}`, 'Start over')) return;
+    try { await send({ clear_settings: [...new Set(custom)] }); } catch (ex) { toast(ex.message, true); }
+  } }, 'Start over') : null, h('span', { class: 'spacer' }), save)));
+  return () => dirty();
+}
+
+async function choosePicture(now, pics) {
+  let choice = now;
+  const grid = h('div', { class: 'picpick' });
+  const tiles = [];
+  const mark = () => tiles.forEach(([id, el]) => { el.classList.toggle('sel', id === choice); el.setAttribute('aria-pressed', id === choice ? 'true' : 'false'); });
+  const add = (id, label, img) => {
+    const el = h('button', { type: 'button', class: 'pictile', onclick: () => { choice = id; mark(); } }, img, h('span', { class: 'cap' }, label));
+    tiles.push([id, el]); grid.append(el);
+  };
+  add('', 'None', h('span', { class: 'nopic' }, 'No picture'));
+  const addPic = (p) => add(p.id, p.name, h('img', { src: picURL(p.id), alt: '' }));
+  pics.forEach(addPic);
+  mark();
+  const up = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async () => {
+    if (!up.files[0]) return;
+    const fd = new FormData(); fd.append('file', await prepare(up.files[0]));
+    try { const p = await api('POST', '/pictures', fd); pics.push(p); addPic(p); choice = p.id; mark(); } catch (e) { toast(e.message, true); }
+  } });
+  const ok = await modal('Picture on the screen', h('div', { class: 'form' }, grid, up, h('div', {}, h('button', { class: 'btn small', type: 'button', onclick: () => up.click() }, icon('upload'), 'Add a photo'))),
+    { saveLabel: 'Choose', wide: true, onSave: async () => ({ choice }) });
+  return ok && ok.choice !== MIXED ? ok.choice : null;
 }
 
 // ---------------- pictures ----------------
@@ -281,7 +301,7 @@ function picturesTab(c, { phones, pics, ctx }) {
     }
     if (files.length) { toast(`Added ${files.length} picture${files.length === 1 ? '' : 's'}`); route(); }
   } });
-  c.append(h('div', { class: 'toolbar' }, h('p', { class: 'muted' }, 'Pictures show as the wallpaper on phones with a colour screen. They’re cropped to fit each phone.'),
+  c.append(h('div', { class: 'toolbar' }, h('p', { class: 'muted' }, 'They’re cropped to fit each phone.'),
     h('span', { class: 'spacer' }), input, h('button', { class: 'btn primary', onclick: () => input.click() }, icon('upload'), 'Add pictures')));
   if (!pics.length) {
     c.append(h('div', { class: 'card empty' }, 'No pictures yet. Add a family photo, your logo, or anything else.'));
@@ -293,10 +313,9 @@ function picturesTab(c, { phones, pics, ctx }) {
     h('div', { class: 'row' }, h('b', { class: 'grow' }, pic.name), pill(`${usedBy(pic.id).length} phone${usedBy(pic.id).length === 1 ? '' : 's'}`)),
     h('div', { class: 'row mt-xs' },
       h('button', { class: 'btn small primary', onclick: () => assign(pic) }, 'Use on phones…'),
-      h('button', { class: 'btn small', onclick: () => rename(pic) }, 'Rename'),
-      h('button', { class: 'btn small danger', onclick: async () => {
-        if (await confirmBox(`Delete “${pic.name}”? Phones using it keep it until they’re re-synced.`)) { await attempt(() => api('DELETE', '/pictures/' + pic.id), 'Deleted'); route(); }
-      } }, 'Delete'))))));
+      rowMenu(pic.name, [['Rename', () => rename(pic)], ['Delete', async () => {
+        if (await confirmBox(`Delete “${pic.name}”? Phones showing it keep it until their next update.`)) { await attempt(() => api('DELETE', '/pictures/' + pic.id), 'Deleted'); route(); }
+      }, true]]))))));
 
   async function rename(pic) {
     const i = h('input', { type: 'text', value: pic.name, maxlength: 60, 'aria-label': 'Name' });
@@ -332,24 +351,22 @@ function profilesTab(c, { defs, phones, profiles, ctx }) {
   const edit = async (p) => {
     const ed = settingsEditor(defs, p ? p.settings : { web_ui: '0', time_format: '12' });
     const name = h('input', { type: 'text', value: p?.name || '', maxlength: 40, placeholder: 'Family phones', 'aria-label': 'Name' });
-    const ok = await modal(p ? 'Edit profile' : 'New profile', h('div', { class: 'form' }, h('div', { class: 'field' }, h('label', {}, 'Name'), name), ed.el), { wide: true,
+    const ok = await modal(p ? 'Edit saved set' : 'New saved set', h('div', { class: 'form' }, h('div', { class: 'field' }, h('label', {}, 'Name'), name), ed.el), { wide: true,
       onSave: () => {
         const body = { name: name.value.trim(), settings: ed.get() };
         return p ? api('PUT', '/settingprofiles/' + p.id, body) : api('POST', '/settingprofiles', body);
       } });
-    if (ok) { toast('Saved — re-sync phones to send it'); route(); }
+    if (ok) { toast('Saved. Phones using it update at their next restart.'); route(); }
   };
-  c.append(h('div', { class: 'toolbar' }, h('p', { class: 'muted' }, 'A profile is a set of settings shared by many phones. Settings changed on one phone override its profile.'),
-    h('span', { class: 'spacer' }), h('button', { class: 'btn primary', onclick: () => edit(null) }, icon('plus'), 'New profile')));
+  c.append(h('div', { class: 'toolbar' }, h('span', { class: 'spacer' }), h('button', { class: 'btn primary', onclick: () => edit(null) }, icon('plus'), 'New set')));
   c.append(table([
     { label: 'Name', get: (p) => h('b', {}, p.name) },
     { label: 'Settings', get: (p) => h('div', { class: 'chips' }, Object.entries(p.settings || {}).map(([k, v]) => pill(`${byKey[k]?.label || k}: ${byKey[k] ? valueLabel(byKey[k], v) : v}`))) },
     { label: 'Phones', get: (p) => String(phones.filter((x) => x.setting_profile_id === p.id).length) },
-    { label: '', class: 'actions', get: (p) => [h('button', { class: 'btn small', onclick: () => edit(p) }, 'Edit'), ' ',
-      h('button', { class: 'btn small danger', onclick: async () => {
-        if (await confirmBox(`Delete “${p.name}”? Its phones keep their own settings.`)) { await attempt(() => api('DELETE', '/settingprofiles/' + p.id), 'Deleted'); route(); }
-      } }, 'Delete')] },
-  ], profiles, 'No profiles yet.'));
+    { label: '', class: 'actions', get: (p) => [h('button', { class: 'btn small', onclick: () => edit(p) }, 'Edit'), rowMenu(p.name, [['Delete', async () => {
+      if (await confirmBox(`Delete “${p.name}”? Its phones keep what was set on them directly.`)) { await attempt(() => api('DELETE', '/settingprofiles/' + p.id), 'Deleted'); route(); }
+    }, true]])] },
+  ], profiles, 'No saved sets yet. Make one, then choose it under More settings on a phone.'));
 }
 
 export { phoneName, fmtTime };

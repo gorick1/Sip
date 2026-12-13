@@ -117,21 +117,23 @@ func ContactFor(st *store.State, num string) *store.Contact {
 
 // Decision is what to do with a caller before any challenge.
 type Decision struct {
-	Verdict string // contact|allowed|blocked|anonymous|unknown
+	Verdict string // contact|allowed|blocked|anonymous|unknown|emergency
 	Action  string // ok|block|challenge
 	Name    string
 	EntryID string
 }
 
 // Decide applies the rules. Order: block list, contacts, allow list,
-// withheld numbers, unknown callers.
-func Decide(st *store.State, num string) Decision {
+// withheld numbers, unknown callers. For a while after a 911 call every
+// caller gets through, because 911 may call back from any number.
+func Decide(st *store.State, num string, now time.Time) Decision {
 	sc := st.Screening
 	d := Decision{Action: "ok"}
+	emergency := st.EmergencyUntil != nil && now.Before(*st.EmergencyUntil)
 	if c := ContactFor(st, num); c != nil {
 		d.Name = c.Name
 	}
-	if num != "" {
+	if num != "" && !emergency {
 		for _, e := range st.ScreenList {
 			if e.Kind == "block" && Matches(e.Number, num) {
 				d.Verdict, d.EntryID = "blocked", e.ID
@@ -154,6 +156,10 @@ func Decide(st *store.State, num string) Decision {
 			}
 		}
 	}
+	if emergency {
+		d.Verdict = "emergency"
+		return d
+	}
 	if num == "" {
 		d.Verdict = "anonymous"
 		if sc.Enabled && sc.Anonymous != "allow" {
@@ -174,6 +180,10 @@ func (s *Service) Handle(ctx context.Context, a *agi.Session) error {
 		return s.screen(ctx, a)
 	case "screen-block":
 		return s.blockLast(a)
+	case "ai-first":
+		var res string
+		s.Store.Read(func(st *store.State) { res = AIFirst(st, time.Now()) })
+		return a.SetVariable("SIPDECK_AIFIRST", res)
 	}
 	return nil
 }
@@ -186,7 +196,7 @@ func (s *Service) screen(ctx context.Context, a *agi.Session) error {
 	}
 	var d Decision
 	var sc store.Screening
-	s.Store.Read(func(st *store.State) { d = Decide(st, num); sc = st.Screening })
+	s.Store.Read(func(st *store.State) { d = Decide(st, num, time.Now()); sc = st.Screening })
 	if d.Name != "" {
 		a.SetCallerName(d.Name)
 	}
@@ -323,4 +333,14 @@ func (s *Service) blockLast(a *agi.Session) error {
 		s.Log.Info("caller blocked from phone", "extension", ext)
 	}
 	return a.SetVariable("SIPDECK_BLOCKED", digits(blocked))
+}
+
+// AIFirst says whether a call from outside may go to an assistant's AI first:
+// "go", or "house" while the window after a 911 call is open, when only house
+// phones reach the AI and everyone else goes straight to its backup step.
+func AIFirst(st *store.State, now time.Time) string {
+	if st.EmergencyUntil != nil && now.Before(*st.EmergencyUntil) {
+		return "house"
+	}
+	return "go"
 }

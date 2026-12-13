@@ -47,15 +47,15 @@ A second press while the phones are ringing, or during a call, is ignored.
 3. If you use Home Assistant, pick the doorbell's **Visitor** sensor (from the
    Reolink integration) and, optionally, the lock to open. SipDeck needs the
    Home Assistant address and access token from the **Home Assistant** page.
-4. Press **Apply changes**, then **Test**. The test signs in to the doorbell
+4. Press **Apply changes**, then **⋯ → Test the connection**. The test signs in to the doorbell
    and shows a picture. It also tells you:
    - whether you'll hear the door (and in which format),
    - whether the doorbell accepts talk-back audio over RTSP.
-5. Press **Ring now** to try a real call.
+5. Press **⋯ → Ring the phones now** to try a real call.
 
 ### Without Home Assistant's sensor
 
-**Test** also shows the doorbell's webhook address, plus a ready-made
+The test also shows the doorbell's webhook address, plus a ready-made
 `rest_command` for Home Assistant's `configuration.yaml`. A `POST` to the
 address rings the phones. Only devices on the networks allowed to fetch phone
 configs (`SIPDECK_PROV_ALLOW`) can reach it. The key in the address is the

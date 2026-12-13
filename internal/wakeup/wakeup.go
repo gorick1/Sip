@@ -181,7 +181,7 @@ func (s *Service) tick(ctx context.Context) {
 		s.mu.Lock()
 		s.inflight[c.ID] = now.Add(time.Duration(w.RingSeconds+20) * time.Second)
 		s.mu.Unlock()
-		if err := s.PBX.OriginateAGI(ctx, num, "deliver,"+c.ID, w.CallerIDName, w.RingSeconds); err != nil {
+		if err := s.PBX.OriginateAGI(ctx, num, "deliver,"+c.ID, w.CallerIDName, w.RingSeconds, w.Intercom); err != nil {
 			s.Log.Warn("wakeup originate failed", "ext", num, "err", err)
 		}
 	}
@@ -323,14 +323,14 @@ func (s *Service) phoneMenu(ctx context.Context, a *agi.Session, extNum string) 
 	}
 	chars := map[string]store.Character{}
 	for _, c := range w.Characters {
-		chars[c.ID] = c
+		chars[c.ID] = c.Lines()
 	}
 
 	// No menu configured: schedule straight away with the first character.
 	if w.RootMenu == "" {
 		var ch store.Character
 		if len(w.Characters) > 0 {
-			ch = w.Characters[0]
+			ch = w.Characters[0].Lines()
 		}
 		return s.scheduleFlow(a, w, extID, ch)
 	}
@@ -526,7 +526,7 @@ func (s *Service) deliver(ctx context.Context, a *agi.Session, id string) error 
 		}
 		for _, c := range w.Characters {
 			if c.ID == call.CharacterID {
-				ch = c
+				ch = c.Lines()
 			}
 		}
 	})
@@ -539,22 +539,43 @@ func (s *Service) deliver(ctx context.Context, a *agi.Session, id string) error 
 	if err := a.Answer(); err != nil {
 		return err
 	}
+	// Hanging up: on an intercom call it means you got up to press the
+	// button; on a ringing call it counts as a snooze.
+	hungUp := func(err error) error {
+		if w.Intercom {
+			s.finish(id, "done", "hung up")
+			return err
+		}
+		return s.snoozeOnHangup(id, w, err)
+	}
+	music := ch.Music != "" && s.musicExists(ch.Music)
 	for loop := 0; loop < 3 && ctx.Err() == nil; loop++ {
+		d := ""
+		var err error
 		if ch.Wake != "" {
-			if _, err := a.Stream(s.file(ch.Wake, ""), "12"); err != nil {
-				return s.snoozeOnHangup(id, w, err)
+			d, err = a.Stream(s.file(ch.Wake, ""), "12")
+		} else if d, err = a.Stream(sndTimeIs, "12"); err == nil && d == "" {
+			err = a.SayTime(time.Now(), s.TZ.String())
+		}
+		if err != nil {
+			return hungUp(err)
+		}
+		if music && d == "" {
+			// The music is the end of the call: a key answers it, and if it
+			// runs out with no key pressed, that's a snooze.
+			if d, err = s.playMusic(ctx, a, ch); err != nil {
+				return hungUp(err)
 			}
-		} else {
-			if _, err := a.Stream(sndTimeIs, ""); err != nil {
-				return s.snoozeOnHangup(id, w, err)
-			}
-			if err := a.SayTime(time.Now(), s.TZ.String()); err != nil {
-				return s.snoozeOnHangup(id, w, err)
+			if d == "" {
+				s.snooze(id, w)
+				a.Stream(s.file(ch.Snooze, sndThanks), "")
+				return nil
 			}
 		}
-		d, err := a.GetData(s.file(w.Prompts.WakeMenu, sndBeep), 8*time.Second, 1)
-		if err != nil {
-			return s.snoozeOnHangup(id, w, err)
+		if d == "" {
+			if d, err = a.GetData(s.file(w.Prompts.WakeMenu, sndBeep), 8*time.Second, 1); err != nil {
+				return hungUp(err)
+			}
 		}
 		switch d {
 		case "1":
@@ -570,9 +591,53 @@ func (s *Service) deliver(ctx context.Context, a *agi.Session, id string) error 
 			a.Stream(s.file(ch.Snooze, sndThanks), "")
 			return nil
 		}
+		if music {
+			break // a wrong key during the music: one more go at the menu below
+		}
+	}
+	if music && ctx.Err() == nil {
+		if d, err := a.GetData(s.file(w.Prompts.WakeMenu, sndBeep), 8*time.Second, 1); err == nil && d == "1" {
+			s.finish(id, "done", "answered")
+			a.Stream(s.file(w.Prompts.Goodbye, sndGoodbye), "")
+			return nil
+		}
 	}
 	s.snooze(id, w)
 	return nil
+}
+
+// musicExists says whether a hold-music class is still there.
+func (s *Service) musicExists(id string) bool {
+	ok := false
+	s.Store.Read(func(st *store.State) {
+		for _, c := range st.MOHClasses {
+			if c.ID == id {
+				ok = true
+			}
+		}
+	})
+	return ok
+}
+
+// playMusic plays a character's hold music until 1 or 2 is pressed or its
+// time runs out, and returns the key ("" when it ran out).
+func (s *Service) playMusic(ctx context.Context, a *agi.Session, ch store.Character) (string, error) {
+	if err := a.Music("sipdeck-" + ch.Music); err != nil {
+		return "", err
+	}
+	defer a.Music("")
+	end := time.Now().Add(time.Duration(ch.MusicFor()) * time.Minute)
+	for ctx.Err() == nil && time.Now().Before(end) {
+		wait := min(30*time.Second, time.Until(end))
+		d, err := a.WaitDigit(wait)
+		if err != nil {
+			return "", err
+		}
+		if d == "1" || d == "2" {
+			return d, nil
+		}
+	}
+	return "", nil
 }
 
 // snoozeOnHangup: hanging up during the wake message counts as a snooze,

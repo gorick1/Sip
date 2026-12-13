@@ -1,210 +1,296 @@
-// Guided setup: address → trust → people → phones → outside line → apply.
-import { h, clear, api, toast, icon, tile, form, busy, pill, provURL } from './ui.js';
+// Guided setup: people → desk phones → phone number → turn it on. It opens by
+// itself after the first account is made, and again at each sign-in until it's
+// finished or dismissed. The box's address is worked out, not asked for.
+import { h, clear, api, toast, icon, tile, form, busy, provURL, drawer } from './ui.js';
+import { setupCard, routerHelp, portsNote } from './phonesetup.js';
+import { telnyxFlow, takeSignInResult } from './telnyxline.js';
 
 const VENDORS = { yealink: 'Yealink', grandstream: 'Grandstream', poly: 'Poly', generic: 'SIP device' };
 
 const STEPS = [
-  ['address', 'Address', 'route'],
-  ['trust', 'Secure', 'lock'],
   ['people', 'People', 'person'],
   ['phones', 'Phones', 'phone'],
-  ['line', 'Outside line', 'cloud'],
-  ['finish', 'Finish', 'check'],
+  ['line', 'Phone number', 'cloud'],
+  ['finish', 'Turn it on', 'check'],
 ];
+const SAVED = 'wizardStep'; // where to pick up after closing the browser
 
-export async function wizardPage(c, { refreshStatus }) {
-  let step = -1; // the welcome screen
+export async function wizardPage(c, { refreshStatus, onDone }) {
   let w = await api('GET', '/wizard');
+  let step = Math.min(Number(localStorage.getItem(SAVED) ?? -1), STEPS.length - 1);
+  if (!Number.isInteger(step) || (step > 0 && !(w.extensions || []).length)) step = -1;
+  // Coming back from Telnyx's own sign-in page: go straight to the number step.
+  const txBack = takeSignInResult('#/welcome');
+  if (txBack && (w.extensions || []).length) step = 2;
+  let company = txBack ? 'telnyx' : null; // who the phone company is
   const root = h('div', { class: 'wizard' });
   c.append(root);
 
   const go = async (n) => {
     step = n;
+    localStorage.setItem(SAVED, String(n));
     w = await api('GET', '/wizard');
-    draw();
+    await draw();
     window.scrollTo(0, 0);
   };
   const next = () => go(step + 1);
+  const leave = async () => {
+    localStorage.removeItem(SAVED);
+    try { await api('POST', '/wizard/done'); } catch (ex) { toast(ex.message, true); return; }
+    onDone();
+    location.hash = '#/dashboard';
+  };
 
   function shell(title, lede, body, actions) {
     clear(root);
     root.append(h('ol', { class: 'wiz-steps', 'aria-label': 'Setup steps' }, STEPS.map(([, label, ic], i) =>
-      h('li', { class: i < step ? 'done' : i === step ? 'now' : '' , 'aria-current': i === step ? 'step' : undefined },
+      h('li', { class: i < step ? 'done' : i === step ? 'now' : '', 'aria-current': i === step ? 'step' : undefined },
         h('span', { class: 'dot' }, i < step ? icon('check') : icon(ic)), h('span', { class: 'lbl' }, label)))));
-    root.append(h('div', { class: 'card wiz-card' },
-      h('div', { class: 'wiz-count muted small-text' }, `Step ${step + 1} of ${STEPS.length}`),
-      h('h1', {}, title), lede ? h('p', { class: 'lede' }, lede) : null, body,
+    root.append(h('div', { class: 'card wiz-card' }, h('h1', {}, title), lede ? h('p', { class: 'lede' }, lede) : null, body,
       h('div', { class: 'wiz-actions' },
         step > 0 ? h('button', { class: 'btn plain', type: 'button', onclick: () => go(step - 1) }, 'Back') : null,
         h('span', { class: 'spacer' }), actions)));
+    root.append(h('p', { class: 'center' }, h('button', { class: 'btn plain small', type: 'button', id: 'wiz-leave', onclick: leave }, 'Finish later')));
   }
-  const skip = (label = 'Skip for now') => h('button', { class: 'btn', type: 'button', onclick: next }, label);
+  const skip = (label) => h('button', { class: 'btn', type: 'button', onclick: next }, label);
   const primary = (label, fn) => h('button', { class: 'btn primary', type: 'button', onclick: (e) => busy(e.currentTarget, async () => {
     try { if (await fn() !== false) await next(); } catch (ex) { toast(ex.message, true); }
   }) }, label);
-
-  const draw = () => [welcome, address, trust, people, phones, line, finish][step + 1]();
+  const draw = () => (step < 0 ? welcome() : [people, phones, line, finish][step]());
 
   function welcome() {
     clear(root);
-    root.append(h('div', { class: 'card wiz-card wiz-welcome' }, tile('phone', 'blue', true),
-      h('h1', {}, 'Let’s get your phones ringing'),
-      h('p', { class: 'lede' }, 'Six short steps: the address phones use, a secure connection, the people in your house, your desk phones, and your phone number. About five minutes, and you can skip anything.'),
-      h('div', { class: 'row mt' }, h('button', { class: 'btn primary', type: 'button', id: 'wiz-start', onclick: () => go(0) }, 'Start'),
-        h('a', { class: 'btn plain', href: '#/dashboard', onclick: () => localStorage.setItem('wizardDone', '1') }, 'I’ll set it up myself'))));
-  }
-
-  function address() {
-    const opts = w.addresses || [];
-    const current = w.saved_address || w.pbx_host || opts[0]?.ip || '';
-    let chosen = current;
-    const other = h('input', { type: 'text', id: 'wiz-other', placeholder: 'e.g. pbx.lan or 192.168.1.10', value: opts.some((o) => o.ip === current) ? '' : current,
-      oninput: () => { chosen = other.value.trim(); for (const r of list.querySelectorAll('input[type=radio]')) r.checked = r.value === 'other'; } });
-    const list = h('div', { class: 'choice-list' },
-      opts.map((o) => h('label', { class: 'choice' }, h('input', { type: 'radio', name: 'addr', value: o.ip, checked: o.ip === current, onchange: () => { chosen = o.ip; } }),
-        h('div', {}, h('b', {}, o.ip), h('div', { class: 'muted small-text' }, `${o.interface} · network ${o.cidr}`)))),
-      h('label', { class: 'choice' }, h('input', { type: 'radio', name: 'addr', value: 'other', checked: !opts.some((o) => o.ip === current), onchange: () => { chosen = other.value.trim(); other.focus(); } }),
-        h('div', { class: 'grow' }, h('b', {}, 'Another name or address'), other)));
-    shell('Where do phones find SipDeck?', 'Pick this box’s address on your home network. Phones register here, and the secure certificate is made for it. A fixed address (a DHCP reservation in your router) works best.',
-      list, primary('Continue', async () => { await api('POST', '/wizard/address', { pbx_host: chosen }); }));
-  }
-
-  async function trust() {
-    const t = await api('GET', '/tls').catch(() => null);
-    if (!t || t.mode !== 'local') {
-      shell('Secure connection', t?.mode === 'custom' ? 'SipDeck is using your own certificate. Nothing to do here.' : 'SipDeck is behind your own HTTPS proxy. Nothing to do here.', null, h('button', { class: 'btn primary', type: 'button', onclick: next }, 'Continue'));
-      return;
-    }
-    const body = h('div', { class: 'tls-grid' },
-      h('div', {},
-        h('p', {}, 'Trust SipDeck once on each phone and computer you use and the browser warning goes away. It can only vouch for addresses on your home network.'),
-        h('ol', { class: 'wiz-list' },
-          h('li', {}, 'iPhone: scan the code with the Camera, install the profile, then turn it on in Settings → General → About → Certificate Trust Settings.'),
-          h('li', {}, 'Computer: download the certificate and open it (Mac: set it to Always Trust).')),
-        h('div', { class: 'row mt' }, h('a', { class: 'btn', href: '/api/tls/ca.crt', download: 'sipdeck-ca.crt' }, icon('lock'), 'Download certificate')),
-        h('p', { class: 'muted small-text' }, 'Fingerprint ', h('code', { class: 'fp' }, t.info.ca_fingerprint))),
-      t.profile_qr ? h('div', { class: 'tls-qr' }, h('img', { src: t.profile_qr, alt: 'Code for the iPhone profile', width: 150, height: 150 }),
-        h('div', { class: 'muted small-text' }, 'Scan with an iPhone camera')) : null);
-    shell('Make the connection secure', null, body, [skip(), ' ', h('button', { class: 'btn primary', type: 'button', onclick: next }, 'Done')]);
+    root.append(h('div', { class: 'card wiz-card wiz-welcome' }, h('h1', {}, 'Let’s get your phones ringing'),
+      h('p', { class: 'lede' }, 'Starting fresh takes about five minutes, and you can skip anything and come back.'),
+      h('button', { class: 'btn primary big wide wiz-choice', type: 'button', id: 'wiz-start', onclick: (e) => busy(e.currentTarget, async () => {
+        try {
+          const guess = w.pbx_host || w.suggested;
+          if (!w.saved_address && guess) await api('POST', '/wizard/address', { pbx_host: guess });
+          await go(0);
+        } catch (ex) { toast(ex.message, true); }
+      }) }, h('b', {}, 'Start fresh'), h('span', { class: 'small-text' }, 'Add people, phones and your number')),
+      h('button', { class: 'btn big wide wiz-choice mt-xs', type: 'button', id: 'wiz-move', onclick: (e) => busy(e.currentTarget, async () => {
+        try {
+          await api('POST', '/move', { action: 'start' });
+          localStorage.removeItem(SAVED);
+          await api('POST', '/wizard/done');
+          onDone();
+          location.hash = '#/move';
+        } catch (ex) { toast(ex.message, true); }
+      }) }, h('b', {}, 'Move from FreePBX'), h('span', { class: 'small-text' }, 'Bring your setup with you')),
+      h('button', { class: 'btn plain wide mt-xs', type: 'button', id: 'wiz-leave', onclick: leave }, 'I’ll look around first')));
   }
 
   function people() {
     const rows = h('div', { class: 'people-rows', id: 'wiz-people' });
     let n = Number(w.next_number) || 100;
     const used = new Set((w.extensions || []).map((e) => e.number));
+    const examples = ['Your name', 'Kitchen', 'Office', 'Bedroom'];
     const addRow = () => {
       while (used.has(String(n))) n++;
       const num = String(n++);
       used.add(num);
       const f = form([
-        { key: 'name', label: 'Name', placeholder: rows.children.length ? 'Kitchen' : 'Your name', half: true },
-        { key: 'number', label: 'Extension', placeholder: num, half: true, inputmode: 'numeric' },
-        { key: 'email', label: 'E-mail for voicemail', placeholder: 'optional' },
+        { key: 'name', label: 'Person or room', placeholder: examples[rows.children.length] || 'Name', half: true },
+        { key: 'number', label: 'Number to dial', half: true },
       ], { number: num });
       rows.append(h('div', { class: 'person-row' }, f.el));
       rows.lastChild.values = f.values;
+      rows.lastChild.querySelector('input').focus({ preventScroll: true });
     };
-    addRow();
-    const existing = (w.extensions || []).length ? h('div', { class: 'note mb' }, h('b', {}, 'Already set up: '),
-      w.extensions.map((e) => `${e.number} ${e.name}`).join(' · ')) : null;
-    shell('Who’s in the house?', 'Each person or room gets an extension number with voicemail. You can add more, rename them and set passwords later under Extensions.',
-      [existing, rows, h('button', { class: 'btn small mt', type: 'button', id: 'wiz-add-person', onclick: addRow }, icon('plus'), 'Add another')],
-      [w.extensions?.length ? skip('Skip') : null, ' ', primary('Continue', async () => {
+    const existing = (w.extensions || []).length ? h('div', { class: 'note mb' }, h('b', {}, 'Already added: '),
+      w.extensions.map((e) => `${e.name} (${e.number})`).join(', ')) : null;
+    shell('Who should have a phone?', 'Add each person or room. Anyone in the house can call them by dialing the short number. Voicemail is included.',
+      [existing, rows, h('button', { class: 'btn small', type: 'button', id: 'wiz-add-person', onclick: addRow }, icon('plus'), 'Add another')],
+      [w.extensions?.length ? skip('Nobody else') : null, primary('Continue', async () => {
         const list = [...rows.children].map((r) => r.values()).filter((p) => p.name.trim());
         if (!list.length) {
           if (w.extensions?.length) return true;
-          throw new Error('Add at least one name, or press Skip');
+          throw new Error('Add at least one person or room');
         }
-        const r = await api('POST', '/wizard/people', { people: list });
-        toast(`Added ${r.made.map((m) => m.number).join(', ')}`);
+        await api('POST', '/wizard/people', { people: list.map((p) => ({ ...p, email: '' })) });
       })]);
+    addRow();
+  }
+
+  // "Phones will connect to 192.168.1.10 · Change"
+  function addressLine() {
+    const box = h('div', { class: 'wiz-addr' });
+    const closed = () => clear(box).append(h('span', { class: 'muted' }, 'Phones will connect to this box at '), h('b', { id: 'wiz-addr' }, w.pbx_host || 'an address you choose'), ' ',
+      h('button', { class: 'btn plain small', type: 'button', id: 'wiz-addr-change', onclick: open }, 'Change'));
+    const open = () => {
+      const input = h('input', { type: 'text', id: 'wiz-other', value: w.pbx_host || '', 'aria-label': 'Address of this box', list: 'wiz-addrs' });
+      const save = h('button', { class: 'btn primary', type: 'submit' }, 'Save');
+      clear(box).append(h('form', { class: 'row', onsubmit: (e) => { e.preventDefault(); busy(save, async () => {
+        try { w.pbx_host = (await api('POST', '/wizard/address', { pbx_host: input.value.trim() })).pbx_host; closed(); } catch (ex) { toast(ex.message, true); }
+      }); } }, input, h('datalist', { id: 'wiz-addrs' }, (w.addresses || []).map((a) => h('option', { value: a.ip }, a.interface))), save),
+      h('p', { class: 'hint muted small-text' }, 'This box’s address on your home network. Ask your router to always give it the same one (a “DHCP reservation”).'));
+      input.focus();
+    };
+    closed();
+    return box;
   }
 
   async function phones() {
     const [found, prov] = await Promise.all([api('GET', '/discovery'), api('GET', '/provisioning').catch(() => null)]);
     const exts = w.extensions || [];
     const addr = (w.addresses || []).find((a) => a.ip === w.pbx_host) || (w.addresses || [])[0];
-    const cidr = h('input', { type: 'text', id: 'wiz-cidr', value: addr?.cidr || '', placeholder: '192.168.1.0/24' });
+    const cidr = h('input', { type: 'text', id: 'wiz-cidr', value: addr?.cidr || '', placeholder: '192.168.1.0/24', 'aria-label': 'Network to search' });
+    let added = w.phones || 0;
+    let searched = false;
     const list = h('div', { id: 'wiz-found' });
-    const drawFound = (items) => {
-      items = items || [];
-      clear(list);
-      if (!items.length) { list.append(h('p', { class: 'muted' }, 'No phones found yet.')); return; }
-      for (const d of items) {
-        const sel = h('select', { 'aria-label': 'Extension for ' + d.ip }, exts.map((e) => h('option', { value: e.id }, `${e.number} ${e.name}`)), h('option', { value: 'new' }, 'A new extension'));
-        list.append(h('div', { class: 'found-row' },
-          h('div', { class: 'grow' }, h('b', {}, `${VENDORS[d.vendor] || d.vendor} ${d.model || ''}`), h('div', { class: 'muted small-text mono' }, `${d.ip} · ${d.mac || 'MAC unknown'}`)),
-          sel, h('button', { class: 'btn small primary', type: 'button', onclick: (e) => busy(e.currentTarget, async () => {
-            try {
-              await api('POST', `/discovery/${d.id}/adopt`, { name: '', mac: '', vendor: d.vendor, extension_id: sel.value });
-              toast('Adopted');
-              drawFound(await api('GET', '/discovery'));
-              adopted.textContent = String(Number(adopted.textContent) + 1);
-              nextBtn.textContent = 'Continue';
-            } catch (ex) { toast(ex.message, true); }
-          }) }, 'Adopt')));
-      }
+    const count = h('p', { class: 'note ok', id: 'wiz-count' });
+    const nextBtn = h('button', { class: 'btn', type: 'button', onclick: next });
+    const tally = () => {
+      count.hidden = !added;
+      count.textContent = `${added} phone${added === 1 ? '' : 's'} added. ${added === 1 ? 'It sets itself' : 'They set themselves'} up after a restart (unplug and plug back in).`;
+      nextBtn.textContent = added ? 'Continue' : 'No desk phones';
+      nextBtn.className = 'btn' + (added ? ' primary' : '');
     };
+    const drawFound = (items) => {
+      clear(list);
+      for (const d of items || []) {
+        const card = setupCard(d, {
+          people: () => exts.map((e) => [e.id, e.name]),
+          onDone: async () => { added++; tally(); },
+          adoptLater: (x) => busy(card.querySelector('#setup-later-' + x.id), async () => {
+            const who = card.querySelector('select').value;
+            try {
+              await api('POST', `/discovery/${x.id}/adopt`, { name: '', mac: '', vendor: x.vendor, extension_id: who || 'new' });
+              added++; tally();
+              drawFound(await api('GET', '/discovery'));
+            } catch (ex) { toast(ex.message, true); }
+          }),
+        });
+        list.append(h('div', { class: 'found-row' }, card));
+      }
+      if (!list.children.length && searched && !added) list.append(h('p', { class: 'muted' }, 'No phones answered. Check they’re plugged into the same network, or see below.'));
+    };
+    const scanBtn = h('button', { class: 'btn primary big', type: 'button', id: 'wiz-scan', onclick: () => busy(scanBtn, async () => {
+      try { await api('POST', '/discovery/scan', { cidr: cidr.value.trim() }); searched = true; drawFound(await api('GET', '/discovery')); } catch (ex) { toast(ex.message, true); }
+    }) }, icon('radar'), 'Look for phones');
     drawFound(found);
-    const adopted = h('b', {}, String(w.phones || 0));
-    const nextBtn = h('button', { class: 'btn primary', type: 'button', onclick: next }, w.phones ? 'Continue' : 'Skip for now');
-    const scanBtn = h('button', { class: 'btn', type: 'submit' }, icon('radar'), 'Scan');
-    const body = [
-      h('form', { class: 'row', onsubmit: (e) => { e.preventDefault(); busy(scanBtn, async () => {
-        try { const r = await api('POST', '/discovery/scan', { cidr: cidr.value.trim() }); toast(`${r.found} SIP device(s) answered`); drawFound(await api('GET', '/discovery')); } catch (ex) { toast(ex.message, true); }
-      }); } }, cidr, scanBtn),
-      list,
-      h('p', { class: 'muted small-text' }, 'Adopted so far: ', adopted),
-      prov ? h('details', { class: 'mt' }, h('summary', {}, 'Phones not showing up?'),
-        h('p', { class: 'muted' }, 'Set this as the provisioning server in your router’s DHCP options (option 66), or type it into the phone’s web page under Auto Provision, then reboot the phone:'),
-        (() => { const pu = provURL(prov, 'mono wrap'); return h('div', {}, pu.code, h('div', { class: 'row mt' }, pu.show, pu.copy)); })()) : null,
-    ];
-    shell('Find your desk phones', 'Plug the phones in, then scan your network. Adopt each one and pick whose extension it is; it sets itself up on the next reboot.', body,
-      [nextBtn]);
+    tally();
+    portsNote().then((t) => { const el = document.getElementById('wiz-ports'); if (el) el.textContent = t; });
+    shell('Find your desk phones', 'Plug your phones in, then press the button. Say whose each one is and SipDeck sets it up.', [
+      h('div', { class: 'mb' }, scanBtn), list, count, addressLine(),
+      drawer('Phone not showing up?', null,
+        h('div', { class: 'field' }, h('label', { for: 'wiz-cidr' }, 'Network to search'), cidr, h('div', { class: 'hint' }, 'Filled in for you. Change it if your phones are on a different network.')),
+        h('p', { class: 'muted small-text', id: 'wiz-ports' }), 
+        prov ? [h('p', {}, 'Or open the phone’s own web page, find “Auto Provision”, paste this address as the server, and restart the phone:'),
+          (() => { const pu = provURL(prov, 'mono wrap'); return h('div', {}, pu.code, h('div', { class: 'row mt-xs' }, pu.show, pu.copy)); })()] : null),
+    ], [nextBtn]);
   }
 
   function line() {
     if (w.trunks) {
-      shell('Outside line', 'You already have a phone line connected. Edit it any time under Trunks.', null, h('button', { class: 'btn primary', type: 'button', onclick: next }, 'Continue'));
+      shell('Your phone number', 'You already have a phone line connected. You can change it any time under Connections.', null, h('button', { class: 'btn primary', type: 'button', onclick: next }, 'Continue'));
       return;
     }
     const exts = w.extensions || [];
-    const f = form([
-      { section: 'Telnyx SIP connection', hint: 'In the Telnyx portal create a SIP connection with “Credentials” authentication, assign your number to it, and copy its user name and password here.' },
-      { key: 'username', label: 'User name', half: true, autocomplete: 'off' },
-      { key: 'secret', label: 'Password', type: 'secret', half: true },
-      { key: 'caller_id', label: 'Your phone number', placeholder: '+15551234567', hint: 'Shown to people you call.' },
-    ]);
-    const picks = h('div', { class: 'choice-list', id: 'wiz-ring' }, exts.map((e, i) => h('label', { class: 'choice' },
-      h('input', { type: 'checkbox', value: e.id, checked: i < 6 }), h('div', {}, h('b', {}, e.number), ' ', e.name))));
-    shell('Connect your phone number', 'Calls to your number ring the extensions you pick, then go to the first one’s voicemail. Calls out work for US & Canada numbers and 911.',
-      [f.el, h('h3', { class: 'mt' }, 'Ring these when someone calls'), exts.length ? picks : h('p', { class: 'muted' }, 'Add people first.'),
-        h('div', { class: 'note warn mt' }, h('b', {}, '911: '), 'set your home’s emergency address on the number in the Telnyx portal, so responders know where you are.')],
-      [skip('No phone number yet'), ' ', primary('Connect', async () => {
-        const ring = [...picks.querySelectorAll('input:checked')].map((x) => x.value);
-        await api('POST', '/wizard/line', { ...f.values(), ring });
-      })]);
+    const picks = h('div', { class: 'pickchips', id: 'wiz-ring' }, exts.map((e, i) => h('label', { class: 'pickchip' },
+      h('input', { type: 'checkbox', value: e.id, checked: i < 6 }), e.name)));
+    const ring = () => [...picks.querySelectorAll('input:checked')].map((x) => x.value);
+    const panel = h('div', { class: 'wiz-company', id: 'wiz-company' });
+    const actions = h('span', { class: 'row' });
+    const radio = (id, value, label) => h('label', { class: 'pickchip' },
+      h('input', { type: 'radio', name: 'company', id, value, checked: company === value, onchange: () => { company = value; drawPanel(); } }), label);
+    const connect = (label, fn) => h('button', { class: 'btn primary', type: 'button', id: 'wiz-connect', onclick: (e) => busy(e.currentTarget, async () => {
+      try {
+        if (!ring().length) { toast('Pick at least one person to ring for incoming calls', true); return; }
+        await fn(); next();
+      } catch (ex) { toast(ex.message, true); }
+    }) }, label);
+
+    // What happens to calls, and the 911 advice that fits the choice.
+    const callout = h('div', { id: 'wiz-callout' });
+    function drawCallout() {
+      clear(callout);
+      if (company !== 'telnyx' && company !== 'other') return; // no line, so nothing to promise
+      callout.append(
+        h('div', { class: 'inout mt' },
+          h('div', {}, h('h3', {}, icon('phone'), 'When someone calls you'), h('p', { class: 'muted small-text' }, 'These ring together, then voicemail answers:'), picks),
+          h('div', {}, h('h3', {}, icon('forward'), 'When you call out'), h('p', { class: 'muted small-text' }, 'Just dial. US and Canada numbers and 911 work from every phone you added here.'))),
+        h('div', { class: 'note warn mt' }, h('b', {}, 'Before relying on 911: '),
+          company === 'telnyx' ? 'set your home address for this number in the Telnyx portal, so help knows where to go.'
+            : 'set your home address for this number with your phone company, so help knows where to go.'));
+    }
+
+    async function drawPanel() {
+      clear(panel); clear(actions); drawCallout();
+      if (company === 'telnyx') {
+        const f = form([
+          { key: 'caller_id', label: 'Your phone number', placeholder: '+15551234567', hint: 'People you call see this number.' },
+          { key: 'username', label: 'Telnyx user name', half: true },
+          { key: 'secret', label: 'Telnyx password', type: 'secret', half: true },
+        ]);
+        await telnyxFlow(panel, { ret: 'wizard', ring, initial: txBackOnce(), done: () => {
+          w.trunks = 1;
+          clear(actions); actions.append(h('button', { class: 'btn primary', type: 'button', id: 'wiz-line-next', onclick: next }, 'Continue'));
+        } });
+        panel.append(drawer('Type the settings in myself', null, f.el,
+          h('ol', { class: 'wiz-list' },
+            h('li', {}, 'In the Telnyx portal, open Voice → SIP Trunking and create a connection.'), h('li', {}, 'Choose “Credentials” as the sign-in type. Its user name and password go above.'),
+            h('li', {}, 'Open Numbers → My Numbers and assign your number to that connection.')),
+          h('div', { class: 'mt-xs' }, connect('Connect', () => api('POST', '/wizard/line', { ...f.values(), ring: ring() })))));
+      } else if (company === 'other') {
+        const f = form([
+          { key: 'host', label: 'Server address', placeholder: 'sip.example.invalid', hint: 'Your phone company gives you this, with the user name and password.' },
+          { key: 'port', label: 'Port', type: 'number', half: true },
+          { key: 'caller_id', label: 'Your phone number', placeholder: '+15551234567', half: true },
+          { key: 'username', label: 'User name', half: true },
+          { key: 'secret', label: 'Password', type: 'secret', half: true },
+        ], { port: 5060 });
+        panel.append(f.el);
+        actions.append(connect('Connect', () => api('POST', '/wizard/line', { ...f.values(), kind: 'generic', port: Number(f.values().port) || 5060, ring: ring() })));
+      } else if (company === 'none') {
+        panel.append(h('div', { class: 'note warn', id: 'wiz-no-line' }, 'Phones in the house can still call each other. 911 won’t work until a phone line is connected.'));
+        actions.append(h('button', { class: 'btn primary', type: 'button', id: 'wiz-skip-line', onclick: next }, 'Continue'));
+      }
+    }
+    let txFirst = txBack;
+    function txBackOnce() { const r = txFirst; txFirst = null; return r; }
+
+    shell('Connect your phone number', 'This one connection (a “trunk”) carries calls both ways: people calling you, and you calling out.', [
+      h('h3', {}, 'Who is your phone company?'),
+      h('div', { class: 'pickchips mb', role: 'radiogroup' }, radio('wiz-co-telnyx', 'telnyx', 'Telnyx'), radio('wiz-co-other', 'other', 'Another company'), radio('wiz-co-none', 'none', 'I don’t have one yet')),
+      panel,
+      callout,
+    ], actions);
+    drawPanel();
   }
 
   function finish() {
-    const out = h('div', { id: 'wiz-result' });
-    const apply = h('button', { class: 'btn primary', type: 'button', id: 'wiz-apply', onclick: (e) => busy(e.currentTarget, async () => {
-      try {
-        const r = await api('POST', '/apply');
-        clear(out).append(h('div', { class: 'note ' + (r.warning ? 'warn' : 'ok') }, r.warning || 'Everything is live.'));
-        localStorage.setItem('wizardDone', '1');
-        refreshStatus();
-        apply.replaceWith(h('a', { class: 'btn primary', href: '#/dashboard', id: 'wiz-done' }, 'Go to the overview'));
-      } catch (ex) { clear(out).append(h('div', { class: 'note bad' }, ex.message)); }
-    }) }, 'Apply and finish');
-    const summary = h('ul', { class: 'wiz-summary' },
-      h('li', {}, 'Address: ', h('b', {}, w.pbx_host || 'not set')),
-      h('li', {}, 'Extensions: ', h('b', {}, String((w.extensions || []).length))),
-      h('li', {}, 'Desk phones: ', h('b', {}, String(w.phones || 0))),
-      h('li', {}, 'Outside line: ', w.trunks ? pill('Connected', 'ok') : pill('Not yet')));
-    shell('All set', 'Apply sends everything to Asterisk. Reboot any desk phones you adopted so they pick up their settings.',
-      [summary, out, h('p', { class: 'muted small-text mt' }, 'Next ideas: Health alerts to your phone, a call menu under Call flow, doorbells, and nightly backups.')], apply);
+    const row = (ok, t, sub, at) => h('li', { class: ok ? 'ok' : '' }, h('span', { class: 'tick' }, ok ? icon('check') : null), h('div', { class: 'grow' }, h('b', {}, t), h('div', { class: 'muted small-text' }, sub)),
+      ok ? null : h('button', { class: 'btn small', type: 'button', onclick: () => go(at) }, 'Add'));
+    const n = (w.extensions || []).length;
+    const apply = h('button', { class: 'btn primary', type: 'button', id: 'wiz-apply', onclick: () => busy(apply, async () => {
+      let note = null;
+      try { const r = await api('POST', '/apply'); if (r.warning) note = h('div', { class: 'note warn mb' }, r.warning); } catch (ex) { note = h('div', { class: 'note bad mb' }, ex.message); }
+      refreshStatus();
+      ready(note);
+    }) }, 'Turn it on');
+    shell('Ready to turn it on', null, h('ul', { class: 'wiz-summary' },
+      row(n > 0, n ? `${n} ${n === 1 ? 'person or room' : 'people and rooms'}` : 'No people or rooms yet', (w.extensions || []).map((e) => `${e.name} ${e.number}`).join(' · ') || 'Needed before a phone can ring', 0),
+      row(w.phones > 0, w.phones ? `${w.phones} desk phone${w.phones === 1 ? '' : 's'}` : 'No desk phones yet', w.phones ? 'Restart them after this step' : 'You can also use an iPhone app, under People', 1),
+      row(w.trunks > 0, w.trunks ? 'Phone number connected' : 'No phone number yet', w.trunks ? 'Calls in and out' : 'Phones in the house can still call each other', 2)), apply);
   }
 
-  draw();
+  // After turning it on: a short "where things are", then out of the way.
+  function ready(note) {
+    clear(root);
+    const link = (ic, t, sub, r) => h('a', { class: 'group-row link', href: '#/' + r, onclick: (e) => { e.preventDefault(); leave().then(() => { location.hash = '#/' + r; }); } },
+      tile(ic), h('div', { class: 'gt' }, h('div', { class: 't' }, t), h('div', { class: 'muted small-text' }, sub)), h('span', { class: 'go' }, icon('chevron')));
+    root.append(h('div', { class: 'card wiz-card', id: 'wiz-result' }, h('h1', {}, note ? 'Saved, with one thing to check' : 'You’re all set'), note,
+      h('p', { class: 'lede' }, (w.extensions || []).length > 1 ? `Try it: pick up one phone and dial ${w.extensions[1].number} for ${w.extensions[1].name}.` : 'Here’s where to find things.'),
+      h('div', { class: 'group flat' },
+        link('tree', 'Where calls go', 'Who rings when someone calls, and how calls go out', 'flow'),
+        link('sliders', 'Phone settings', 'Ring tones, volume, screens and pictures', 'phonesettings'),
+        link('person', 'People & rooms', 'Add someone, or put SipDeck on an iPhone', 'extensions'),
+        link('lock', 'Stop the browser warning', 'Trust SipDeck on your phone and computer', 'security')),
+      h('button', { class: 'btn primary big wide mt', type: 'button', id: 'wiz-done', onclick: leave }, 'Go to the overview')));
+    window.scrollTo(0, 0);
+  }
+
+  await draw();
 }

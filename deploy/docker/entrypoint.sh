@@ -4,7 +4,7 @@
 set -eu
 umask 027
 
-for f in pjsip.conf extensions.conf voicemail.conf musiconhold.conf manager.conf modules.conf logger.conf; do
+for f in pjsip.conf extensions.conf voicemail.conf musiconhold.conf manager.conf modules.conf logger.conf cdr.conf cdr_manager.conf; do
   install -o asterisk -g asterisk -m 0640 "/opt/sipdeck/asterisk/$f" "/etc/asterisk/$f"
 done
 for f in sipdeck_pjsip.conf sipdeck_extensions.conf sipdeck_voicemail.conf sipdeck_musiconhold.conf; do
@@ -44,9 +44,7 @@ SD=$!
 sleep 3
 echo "=================================================================="
 echo " SipDeck test server:  https://${SIPDECK_PBX_HOST}:8443/"
-if [ -s /var/lib/sipdeck/setup-token ]; then
-  echo " One-time setup token: $(cat /var/lib/sipdeck/setup-token)"
-fi
+echo " First visit: create your account, then follow the setup steps."
 echo " Point phones at SIP server ${SIPDECK_PBX_HOST} (port set in Settings, default 5060)"
 echo "=================================================================="
 

@@ -139,19 +139,22 @@ func (t *Transcriber) Run(ctx context.Context) {
 	}
 }
 
+// boxNumbers is every box to transcribe: each one once, shared or not.
+func boxNumbers(st *store.State) []string {
+	var out []string
+	for _, b := range st.Boxes() {
+		out = append(out, b.Number)
+	}
+	return out
+}
+
 func (t *Transcriber) scan(ctx context.Context) {
 	cfg, on := t.Config()
 	if !on || cfg.WhisperAddr == "" {
 		return
 	}
 	var boxes []string
-	t.Store.Read(func(st *store.State) {
-		for _, e := range st.Extensions {
-			if e.Voicemail {
-				boxes = append(boxes, e.Number)
-			}
-		}
-	})
+	t.Store.Read(func(st *store.State) { boxes = boxNumbers(st) })
 	done := 0
 	for _, box := range boxes {
 		for _, m := range List(t.Spool, box) {

@@ -27,7 +27,7 @@ type Sources struct {
 
 // Data directories (under DataDir) that go into a backup. Not included:
 // tmp, setup tokens, the backups themselves.
-var dataDirs = []string{"calls", "visits", "transcripts", "pictures", "versions", "tls"}
+var dataDirs = []string{"calls", "visits", "transcripts", "pictures", "versions", "tls", "phone-saved", "texting"}
 
 // Manifest describes a backup. It is the first file in the archive.
 type Manifest struct {
@@ -46,7 +46,7 @@ func Counts(st *store.State) map[string]int {
 	return map[string]int{
 		"extensions": len(st.Extensions), "phones": len(st.Phones), "trunks": len(st.Trunks),
 		"ring_groups": len(st.RingGroups), "menus": len(st.IVRs), "contacts": len(st.Contacts),
-		"recordings": len(st.Media), "doorbells": len(st.Doorbells), "accounts": len(st.Users),
+		"recordings": len(st.Media), "mailboxes": len(st.Mailboxes), "doorbells": len(st.Doorbells), "accounts": len(st.Users),
 	}
 }
 
@@ -315,7 +315,7 @@ func (s *Staged) RestoreFiles(dst Sources) (int, error) {
 		roots["data/"+d] = filepath.Join(dst.DataDir, d)
 	}
 	for prefix, target := range roots {
-		if target == "" {
+		if target == "" || prefix == "data/texting" { // merged by TextingFile's caller, never overwritten
 			continue
 		}
 		srcDir := filepath.Join(s.Dir, filepath.FromSlash(prefix))
@@ -338,7 +338,11 @@ func (s *Staged) RestoreFiles(dst Sources) (int, error) {
 			if strings.HasPrefix(prefix, "data/") {
 				mode = 0o600
 			}
-			if err := os.MkdirAll(filepath.Dir(out), 0o750); err != nil {
+			dirMode := fs.FileMode(0o750)
+			if strings.Contains(rel, "phone-saved") || strings.HasSuffix(prefix, "phone-saved") {
+				dirMode = 0o700 // saved phone settings hold passwords
+			}
+			if err := os.MkdirAll(filepath.Dir(out), dirMode); err != nil {
 				return err
 			}
 			if err := copyAtomic(p, out, mode); err != nil {
@@ -383,4 +387,10 @@ func copyAtomic(src, dst string, mode fs.FileMode) error {
 		return err
 	}
 	return os.Rename(tmp, dst)
+}
+
+// TextingFile returns the texts file from the backup, if it has one.
+func (s *Staged) TextingFile() ([]byte, bool) {
+	b, err := os.ReadFile(filepath.Join(s.Dir, "data", "texting", "messages.json"))
+	return b, err == nil
 }

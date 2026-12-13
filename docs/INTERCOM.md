@@ -4,11 +4,11 @@
 
 Dial `*80` and the extension, e.g. `*80101`. That phone answers by itself on
 speaker and you can both talk. It respects do-not-disturb, and you can't
-intercom yourself. Change or turn off the code in **Feature codes**.
+intercom yourself. Change or turn off the code in **Star codes**.
 
 To make it one touch, put an **Intercom** key on phones:
 **Intercom & paging → Intercom keys → pick the extension → choose the key
-number and the phones**. In **Key layouts** there's also an *Intercom (ext)*
+number and the phones**. In **Phone buttons** there's also an *Intercom (ext)*
 key type and a **+ Intercom for every extension** button.
 
 ## Page groups

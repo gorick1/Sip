@@ -65,7 +65,9 @@ func (c *Client) Run(ctx context.Context) {
 	backoff := time.Second
 	for ctx.Err() == nil {
 		err := c.session(ctx)
-		c.connected.Store(false)
+		if c.connected.Swap(false) {
+			backoff = time.Second // it was working: calls go unseen until it is again
+		}
 		if ctx.Err() != nil {
 			return
 		}

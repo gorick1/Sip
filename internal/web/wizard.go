@@ -19,6 +19,7 @@ func (s *Server) wizardRoutes() {
 	s.mux.HandleFunc("POST /api/wizard/address", a(s.handleWizardAddress))
 	s.mux.HandleFunc("POST /api/wizard/people", a(s.handleWizardPeople))
 	s.mux.HandleFunc("POST /api/wizard/line", a(s.handleWizardLine))
+	s.mux.HandleFunc("POST /api/wizard/done", a(s.handleWizardDone))
 }
 
 type lanAddr struct {
@@ -69,8 +70,41 @@ func lanAddrs() []lanAddr {
 	return out
 }
 
+// suggestAddress guesses the address phones should use: the one the browser
+// is using right now if it's a home-network address, else this box's own.
+func suggestAddress(host string, addrs []lanAddr) string {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	if ip, err := netip.ParseAddr(host); err == nil && ip.Is4() && ip.IsPrivate() {
+		return ip.String()
+	}
+	if len(addrs) > 0 {
+		return addrs[0].IP
+	}
+	return ""
+}
+
+// handleWizardDone stops guided setup from opening at sign-in.
+func (s *Server) handleWizardDone(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
+	err := s.Store.Update(false, func(st *store.State) error {
+		for i := range st.Users {
+			if st.Users[i].ID == sess.UserID {
+				st.Users[i].Onboarding = false
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	jsonOut(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
 func (s *Server) handleWizard(w http.ResponseWriter, r *http.Request, _ *auth.Session) {
-	out := map[string]any{"addresses": lanAddrs(), "pbx_host": s.pbxHost(), "env_pbx_host": s.Cfg.PBXHost}
+	addrs := lanAddrs()
+	out := map[string]any{"addresses": addrs, "pbx_host": s.pbxHost(), "env_pbx_host": s.Cfg.PBXHost, "suggested": suggestAddress(r.Host, addrs)}
 	s.Store.Read(func(st *store.State) {
 		inbound := false
 		for _, ir := range st.InboundRoutes {
@@ -145,14 +179,16 @@ func (s *Server) handleWizardPeople(w http.ResponseWriter, r *http.Request, _ *a
 			if p.Number == "" {
 				p.Number = nextFreeNumber(st)
 			}
+			if err := store.RefuseEmergencyNumber(p.Number); err != nil {
+				return err
+			}
 			for _, e := range st.Extensions {
 				if e.Number == p.Number {
 					return &store.ValidationError{Msg: "extension " + p.Number + " is already taken"}
 				}
 			}
-			e := store.Extension{ID: store.NewID(), Number: p.Number, Name: p.Name, Email: p.Email,
-				Secret: store.RandomString(24), Codecs: []string{"g722", "ulaw"}, MaxContacts: 3,
-				Outbound: true, Voicemail: true, VMPin: store.RandomDigits(6)}
+			e := newExtension(p.Number, p.Name)
+			e.Email = p.Email
 			st.Extensions = append(st.Extensions, e)
 			made = append(made, map[string]string{"id": e.ID, "number": e.Number, "name": e.Name})
 		}
@@ -170,6 +206,9 @@ func (s *Server) handleWizardPeople(w http.ResponseWriter, r *http.Request, _ *a
 // extensions, then the first one's voicemail.
 func (s *Server) handleWizardLine(w http.ResponseWriter, r *http.Request, _ *auth.Session) {
 	var in struct {
+		Kind     string   `json:"kind"` // telnyx (default) or generic: another company
+		Host     string   `json:"host"`
+		Port     int      `json:"port"`
 		Username string   `json:"username"`
 		Secret   string   `json:"secret"`
 		CallerID string   `json:"caller_id"`
@@ -178,50 +217,96 @@ func (s *Server) handleWizardLine(w http.ResponseWriter, r *http.Request, _ *aut
 	if !readJSON(w, r, &in) {
 		return
 	}
-	in.Username, in.CallerID = strings.TrimSpace(in.Username), strings.TrimSpace(in.CallerID)
+	in.Username, in.CallerID, in.Host = strings.TrimSpace(in.Username), strings.TrimSpace(in.CallerID), strings.TrimSpace(in.Host)
+	if in.Kind == "" {
+		in.Kind = "telnyx"
+	}
+	if in.Kind != "telnyx" && in.Kind != "generic" {
+		jsonErr(w, http.StatusUnprocessableEntity, "Pick Telnyx or another company")
+		return
+	}
+	if in.Kind == "generic" {
+		if in.Host == "" {
+			jsonErr(w, http.StatusUnprocessableEntity, "Enter your phone company's server address")
+			return
+		}
+		if in.Port == 0 {
+			in.Port = 5060
+		}
+	}
 	if in.Username == "" || in.Secret == "" {
-		jsonErr(w, http.StatusUnprocessableEntity, "Enter the user name and password of your Telnyx SIP connection")
+		jsonErr(w, http.StatusUnprocessableEntity, "Enter the user name and password your phone company gave you")
 		return
 	}
 	if len(in.Ring) == 0 {
 		jsonErr(w, http.StatusUnprocessableEntity, "Pick at least one extension to ring")
 		return
 	}
-	err := s.Store.Update(true, func(st *store.State) error {
-		known := map[string]bool{}
-		for _, e := range st.Extensions {
-			known[e.ID] = true
-		}
-		for _, id := range in.Ring {
-			if !known[id] {
-				return &store.ValidationError{Msg: "unknown extension"}
-			}
-		}
-		for _, ir := range st.InboundRoutes {
-			if ir.DID == "any" {
-				return &store.ValidationError{Msg: "incoming calls already have a route; edit it under Routes"}
-			}
-		}
-		t := store.Trunk{ID: store.NewID(), Name: "Telnyx", Kind: "telnyx", Host: "sip.telnyx.com", Port: 5060, Transport: "udp",
-			Username: in.Username, Secret: in.Secret, Register: true, E164: true, CallerIDNum: strings.TrimPrefix(in.CallerID, "+"),
-			Codecs: []string{"ulaw", "g722"}, Enabled: true}
-		st.Trunks = append(st.Trunks, t)
-		st.OutboundRoutes = append(st.OutboundRoutes,
-			store.OutboundRoute{ID: store.NewID(), Name: "Emergency 911", Patterns: []string{"911", "933"}, Trunks: []string{t.ID}},
-			store.OutboundRoute{ID: store.NewID(), Name: "US & Canada", Patterns: []string{"NXXNXXXXXX", "1NXXNXXXXXX", "+1NXXNXXXXXX"}, Trunks: []string{t.ID}})
-		vm := &store.Dest{Type: "voicemail", Target: in.Ring[0]}
-		dest := store.Dest{Type: "extension", Target: in.Ring[0]}
-		if len(in.Ring) > 1 {
-			g := store.RingGroup{ID: store.NewID(), Number: nextFreeNumber(st), Name: "Everyone", Members: in.Ring, RingSeconds: 25, Failover: vm}
-			st.RingGroups = append(st.RingGroups, g)
-			dest = store.Dest{Type: "ringgroup", Target: g.ID}
-		}
-		st.InboundRoutes = append(st.InboundRoutes, store.InboundRoute{ID: store.NewID(), Name: "Incoming calls", DID: "any", Dest: dest})
-		return nil
-	})
+	t := store.Trunk{ID: store.NewID(), Name: "Telnyx", Kind: "telnyx", Host: "sip.telnyx.com", Port: 5060, Transport: "udp",
+		Username: in.Username, Secret: in.Secret, Register: true, E164: true, CallerIDNum: strings.TrimPrefix(in.CallerID, "+"),
+		Codecs: []string{"ulaw", "g722"}, Enabled: true}
+	if in.Kind == "generic" {
+		t.Name, t.Kind, t.Host, t.Port, t.E164 = "Phone line", "generic", in.Host, in.Port, false
+		t.Codecs = []string{"ulaw", "alaw"}
+	}
+	err := s.Store.Update(true, func(st *store.State) error { return addLine(st, t, in.Ring) })
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
 	jsonOut(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// addLine adds a phone line and what it needs: outgoing rules for 911 and US &
+// Canada, and incoming calls ringing the chosen extensions (then the first
+// one's voicemail).
+func addLine(st *store.State, t store.Trunk, ring []string) error {
+	if err := checkRing(st, ring); err != nil {
+		return err
+	}
+	st.Trunks = append(st.Trunks, t)
+	addLineRoutes(st, t.ID, ring)
+	return nil
+}
+
+// checkRing makes sure the extensions to ring exist and incoming calls aren't set up yet.
+func checkRing(st *store.State, ring []string) error {
+	known := map[string]bool{}
+	for _, e := range st.Extensions {
+		known[e.ID] = true
+	}
+	for _, id := range ring {
+		if !known[id] {
+			return &store.ValidationError{Msg: "unknown extension"}
+		}
+	}
+	for _, ir := range st.InboundRoutes {
+		if ir.DID == "any" {
+			return &store.ValidationError{Msg: "incoming calls are already set up; change them in Where calls go"}
+		}
+	}
+	return nil
+}
+
+// addOutboundRoutes adds the 911/933 and US & Canada rules for a line.
+func addOutboundRoutes(st *store.State, trunkID string) {
+	st.OutboundRoutes = append(st.OutboundRoutes,
+		store.OutboundRoute{ID: store.NewID(), Name: "Emergency 911", Patterns: []string{"911", "933"}, Trunks: []string{trunkID}},
+		store.OutboundRoute{ID: store.NewID(), Name: "US & Canada", Patterns: []string{"NXXNXXXXXX", "1NXXNXXXXXX", "+1NXXNXXXXXX"}, Trunks: []string{trunkID}})
+}
+
+// addLineRoutes adds the rules around a line already in the state.
+func addLineRoutes(st *store.State, trunkID string, ring []string) {
+	addOutboundRoutes(st, trunkID)
+	if len(ring) == 0 {
+		return
+	}
+	vm := &store.Dest{Type: "voicemail", Target: ring[0]}
+	dest := store.Dest{Type: "extension", Target: ring[0]}
+	if len(ring) > 1 {
+		g := store.RingGroup{ID: store.NewID(), Number: nextFreeNumber(st), Name: "Everyone", Members: ring, RingSeconds: 25, Failover: vm}
+		st.RingGroups = append(st.RingGroups, g)
+		dest = store.Dest{Type: "ringgroup", Target: g.ID}
+	}
+	st.InboundRoutes = append(st.InboundRoutes, store.InboundRoute{ID: store.NewID(), Name: "Incoming calls", DID: "any", Dest: dest})
 }

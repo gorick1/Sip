@@ -48,7 +48,7 @@ func TrunkProbe(st Reader, connected func() bool, regs func(ctx context.Context)
 		st.Read(func(s *store.State) { trunks = append(trunks, s.Trunks...) })
 		if len(trunks) == 0 {
 			return []Check{{ID: "trunks", Group: "Connections", Title: "Outside line", Level: Off,
-				Detail: "No trunk yet: you can only call between your own phones.", Fix: "trunks"}}
+				Detail: "No phone line yet: you can only call between your own phones.", Fix: "trunks"}}
 		}
 		var r map[string]string
 		var err error
@@ -73,7 +73,7 @@ func TrunkProbe(st Reader, connected func() bool, regs func(ctx context.Context)
 				if state == "" {
 					state = "not signed in"
 				}
-				c.Level = Bad
+				c.Level, c.Personal = Bad, true
 				c.Title = t.Name + " isn't signed in"
 				c.Detail = fmt.Sprintf("Asterisk reports “%s” for %s. Calls to and from this line won't work. Check the username and password, and that %s is reachable.",
 					state, t.Host, t.Host)
@@ -125,9 +125,10 @@ func PhoneProbe(st Reader, connected func() bool, registered func(ctx context.Co
 				c.Level, c.Title = Warn, p.Name+" is offline"
 				c.Detail = "It was online earlier. Check its power and network cable."
 				c.Alert = alerts == nil || alerts()
+				c.Personal = true
 			default:
 				c.Level = Warn
-				c.Detail = "Hasn't signed in yet. Plug it in, or press Re-sync on the Phones page."
+				c.Detail = "Hasn't signed in yet. Plug it in, or press Update now on the Desk phones page."
 			}
 			out = append(out, c)
 		}
@@ -372,5 +373,55 @@ func MusicProbe(st Reader, players func() (total, connected int)) Probe {
 			c.Level, c.Detail = OK, fmt.Sprintf("%d player%s connected.", total, map[bool]string{true: "", false: "s"}[total == 1])
 		}
 		return []Check{c}
+	}
+}
+
+// TunnelProbe: is the internet tunnel (for texts and AI tools) connected?
+// state is the runner's state: "connected", "starting", "not_connected",
+// "missing" or "off". Nothing is shown unless the tunnel is turned on.
+func TunnelProbe(st Reader, state func() string) Probe {
+	return func(ctx context.Context) []Check {
+		var on bool
+		st.Read(func(s *store.State) { on = s.Tunnel != nil && s.Tunnel.Enabled })
+		if !on {
+			return nil
+		}
+		c := Check{ID: "tunnel", Group: "Connections", Title: "Internet connection for texts and AI tools", Fix: "connections",
+			Alert: true, Grace: 2 * time.Minute}
+		switch state() {
+		case "connected":
+			c.Level, c.Detail = OK, "Connected through your Cloudflare Tunnel."
+		case "starting":
+			c.Level, c.Detail, c.Alert = Info, "Connecting.", false
+		case "missing":
+			c.Level, c.Title = Warn, "The internet connection for texts and AI tools is down."
+			c.Detail = "cloudflared isn't installed on this computer, so texts and AI tools can't reach SipDeck."
+		default:
+			c.Level, c.Title = Warn, "The internet connection for texts and AI tools is down."
+			c.Detail = "SipDeck can't reach Cloudflare through the tunnel, so texts and AI tools can't reach SipDeck. Calls are not affected."
+		}
+		return []Check{c}
+	}
+}
+
+// TextingProbe: can SipDeck read its saved texts? If not, texting is paused
+// (nothing is sent) so nobody who said STOP gets a text by mistake.
+func TextingProbe(st Reader, damaged func() string) Probe {
+	return func(ctx context.Context) []Check {
+		var on, enabled bool
+		st.Read(func(s *store.State) {
+			on = s.Texting != nil && (s.Texting.Enabled || s.Texting.PublicKey != "")
+			enabled = s.Texting != nil && s.Texting.Enabled
+		})
+		if !on {
+			return nil
+		}
+		if d := damaged(); d != "" {
+			return []Check{{ID: "texting", Group: "Connections", Title: "Texting is paused", Level: Bad, Detail: d, Fix: "connections", Alert: true}}
+		}
+		if !enabled {
+			return nil
+		}
+		return []Check{{ID: "texting", Group: "Connections", Title: "Texting", Level: OK, Detail: "Saved texts are readable."}}
 	}
 }

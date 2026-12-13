@@ -27,6 +27,10 @@ type PBX struct {
 	AsteriskDir string
 	Paths       gen.Paths
 	mu          sync.Mutex // one apply at a time
+
+	watchOnce sync.Once
+	watchMu   sync.Mutex
+	watching  map[string]chan string // AI check channel -> OriginateResponse reason
 }
 
 type ApplyResult struct {
@@ -142,6 +146,41 @@ func (p *PBX) Apply(ctx context.Context) (*ApplyResult, error) {
 	return res, err
 }
 
+// MarkStale sets "changes waiting" when the files on disk differ from what
+// Apply would write now, so a box updated to a version that generates
+// something new is offered an Apply. It never applies anything. A box that was
+// never applied is left alone: it has no files to compare.
+func (p *PBX) MarkStale() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	st := p.Store.Snapshot()
+	if st.Dirty || st.AppliedAt == nil {
+		return nil
+	}
+	files, err := gen.Render(st, p.Paths)
+	if err != nil {
+		return err
+	}
+	stale := false
+	var readErr error
+	for _, f := range gen.Owned {
+		old, err := os.ReadFile(filepath.Join(p.AsteriskDir, f.Name))
+		switch {
+		case errors.Is(err, os.ErrNotExist) || (err == nil && !bytes.Equal(old, []byte(files[f.Name]))):
+			stale = true
+		case err != nil && readErr == nil:
+			readErr = err
+		}
+	}
+	// One stale file is enough to ask for Apply, even if another can't be read.
+	if stale {
+		if err := p.Store.Update(true, func(*store.State) error { return nil }); err != nil {
+			return err
+		}
+	}
+	return readErr
+}
+
 // Contact is a registered device as Asterisk sees it.
 type Contact struct {
 	Endpoint  string `json:"endpoint"`
@@ -226,12 +265,18 @@ func (p *PBX) CheckSync(ctx context.Context, extNumber, vendor string) error {
 
 // Originate places a call to extension number and connects it to the AGI
 // script at agiPath (e.g. "deliver,<id>").
-func (p *PBX) OriginateAGI(ctx context.Context, extNumber, agiArgs, callerName string, ringSeconds int) error {
+// With intercom, the call goes through sipdeck-wakeup-ic so the phone is
+// told to answer by itself on its speaker.
+func (p *PBX) OriginateAGI(ctx context.Context, extNumber, agiArgs, callerName string, ringSeconds int, intercom bool) error {
 	if !store.ValidExtNum(extNumber) {
 		return errors.New("bad extension")
 	}
+	channel := "PJSIP/" + extNumber
+	if intercom {
+		channel = "Local/" + extNumber + "@sipdeck-wakeup-ic/n"
+	}
 	m, err := p.AMI.Action(ctx, "Originate", ami.Message{
-		"Channel":     "PJSIP/" + extNumber,
+		"Channel":     channel,
 		"Application": "AGI",
 		"Data":        "agi://" + p.Paths.AGIAddr + "/" + agiArgs,
 		"Timeout":     fmt.Sprint(ringSeconds * 1000),
@@ -279,6 +324,29 @@ func (p *PBX) PageAnnounce(ctx context.Context, groupID, soundPath string, secon
 	}
 	if m["Response"] != "Success" {
 		return fmt.Errorf("page failed: %s", m["Message"])
+	}
+	return nil
+}
+
+// AnnounceExtension rings one extension and plays a recording when it is
+// answered, once. The other half waits a little longer than the recording.
+func (p *PBX) AnnounceExtension(ctx context.Context, extNumber, soundPath string) error {
+	if !store.ValidExtNum(extNumber) || !reSoundPath.MatchString(soundPath) {
+		return errors.New("bad announcement")
+	}
+	m, err := p.AMI.Action(ctx, "Originate", ami.Message{
+		"Channel":     "PJSIP/" + extNumber,
+		"Application": "Playback",
+		"Data":        soundPath,
+		"Timeout":     "30000",
+		"CallerID":    `"SipDeck" <page>`,
+		"Async":       "true",
+	})
+	if err != nil {
+		return err
+	}
+	if m["Response"] != "Success" {
+		return fmt.Errorf("ring failed: %s", m["Message"])
 	}
 	return nil
 }
@@ -403,4 +471,76 @@ func ContactUp(status string) bool {
 	s := strings.ToLower(status)
 	return strings.Contains(s, "avail") && !strings.Contains(s, "unavail") || strings.Contains(s, "reachable") && !strings.Contains(s, "unreachable") ||
 		s == "created" || s == "unknown"
+}
+
+// onOriginate passes the result of a CheckAssistant call to whoever waits for it.
+func (p *PBX) onOriginate(m ami.Message) {
+	if m["Event"] != "OriginateResponse" {
+		return
+	}
+	p.watchMu.Lock()
+	defer p.watchMu.Unlock()
+	for ch, w := range p.watching {
+		_, line, _ := strings.Cut(ch, "@")
+		if m["Channel"] == ch || strings.HasPrefix(m["Channel"], "PJSIP/"+line+"-") {
+			select {
+			case w <- m["Reason"]:
+			default:
+			}
+		}
+	}
+}
+
+// CheckAssistant places a short test call to an assistant's AI over its own
+// line and says whether it answered. A call that isn't answered says why in
+// plain words.
+func (p *PBX) CheckAssistant(ctx context.Context, trunkID, agent string) (answered bool, reason string, err error) {
+	if !store.ValidID(trunkID) || !store.ValidAgent(agent) {
+		return false, "", errors.New("bad assistant")
+	}
+	p.watchOnce.Do(func() {
+		p.watching = map[string]chan string{}
+		p.AMI.Subscribe(p.onOriginate)
+	})
+	ch := "PJSIP/" + agent + "@" + gen.TrunkName(trunkID)
+	w := make(chan string, 1)
+	p.watchMu.Lock()
+	p.watching[ch] = w
+	p.watchMu.Unlock()
+	defer func() {
+		p.watchMu.Lock()
+		delete(p.watching, ch)
+		p.watchMu.Unlock()
+	}()
+	m, err := p.AMI.Action(ctx, "Originate", ami.Message{
+		"Channel":     ch,
+		"Application": "Wait",
+		"Data":        "3",
+		"Timeout":     "15000",
+		"CallerID":    `"SipDeck check" <0>`,
+	})
+	if err != nil {
+		return false, "", err
+	}
+	if m["Response"] == "Success" {
+		return true, "", nil
+	}
+	code := ""
+	select {
+	case code = <-w:
+	case <-time.After(2 * time.Second):
+	case <-ctx.Done():
+	}
+	if code == "" {
+		code = m["Reason"]
+	}
+	switch code {
+	case "3":
+		return false, "no answer", nil
+	case "5":
+		return false, "busy", nil
+	case "8":
+		return false, "couldn't reach it", nil
+	}
+	return false, "it refused the call", nil
 }

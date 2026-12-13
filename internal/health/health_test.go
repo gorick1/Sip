@@ -158,6 +158,37 @@ func TestTestAlert(t *testing.T) {
 	}
 }
 
+// A one-off alert (911 was dialed) is sent whatever the policy says, and is
+// never "OK again", even after a restart.
+func TestRaise(t *testing.T) {
+	ck := newClock()
+	file := filepath.Join(t.TempDir(), "alerts.jsonl")
+	var got []Alert
+	notify := func(_ context.Context, a Alert) ([]string, []string) {
+		got = append(got, a)
+		return []string{"test"}, nil
+	}
+	ctx := context.Background()
+	m := &Monitor{Now: ck.now, File: file, Probes: []Probe{lvl(OK, true, 0)}, Notify: notify, Policy: func(Check) bool { return false }}
+	m.Raise(ctx, Alert{Time: ck.t, Check: "emergency-1", Title: "911 test from Office", Level: Warn, Detail: "d"})
+	if len(got) != 1 || got[0].Check != "emergency-1" || got[0].Title != "911 test from Office" {
+		t.Fatalf("sent %+v", got)
+	}
+	if h := m.History(5); len(h) != 1 || h[0].Check != "emergency-1" || len(h[0].Sent) != 1 {
+		t.Fatalf("history %+v", h)
+	}
+	m.Tick(ctx)
+	m2 := &Monitor{Now: ck.now, File: file, Probes: []Probe{lvl(OK, true, 0)}, Notify: notify}
+	m2.Tick(ctx)
+	m2.Tick(ctx)
+	if len(got) != 1 {
+		t.Fatalf("sent again: %+v", got[1:])
+	}
+	if h := m2.History(5); len(h) != 1 {
+		t.Fatalf("history after restart %+v", h)
+	}
+}
+
 type fakeStore struct{ s store.State }
 
 func (f *fakeStore) Read(fn func(*store.State)) { fn(&f.s) }
@@ -308,5 +339,42 @@ func TestMusicProbe(t *testing.T) {
 	up = 2
 	if c := probe(context.Background()); c[0].Level != OK || c[0].Detail != "2 players connected." {
 		t.Fatalf("all connected: %+v", c)
+	}
+}
+
+func TestPersonalAlertIgnoresHouseSettings(t *testing.T) {
+	ck := newClock()
+	level := OK
+	var house, personal []Alert
+	m := &Monitor{Now: ck.now,
+		Probes: []Probe{func(context.Context) []Check {
+			// Alert false: the house-wide alerts are off for this check.
+			return []Check{{ID: "phone-x", Title: "Hall is offline", Level: level, Personal: true, Grace: 5 * time.Minute}}
+		}},
+		Notify:     func(_ context.Context, a Alert) ([]string, []string) { house = append(house, a); return nil, nil },
+		OnPersonal: func(a Alert) { personal = append(personal, a) }}
+	ctx := context.Background()
+	m.Tick(ctx)
+	level = Warn
+	m.Tick(ctx)
+	ck.add(4 * time.Minute)
+	m.Tick(ctx)
+	if len(personal) != 0 {
+		t.Fatalf("told inside grace: %+v", personal)
+	}
+	ck.add(2 * time.Minute)
+	m.Tick(ctx)
+	m.Tick(ctx)
+	if len(personal) != 1 || personal[0].Check != "phone-x" || len(house) != 0 {
+		t.Fatalf("personal=%+v house=%+v", personal, house)
+	}
+	level = OK
+	m.Tick(ctx)
+	level = Warn
+	m.Tick(ctx)
+	ck.add(6 * time.Minute)
+	m.Tick(ctx)
+	if len(personal) != 2 || len(house) != 0 {
+		t.Fatalf("after recovery: personal=%d house=%d", len(personal), len(house))
 	}
 }

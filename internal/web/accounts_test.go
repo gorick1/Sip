@@ -100,7 +100,8 @@ func newTestServer(t *testing.T) (*Server, http.Handler) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Server{Cfg: &config.Config{}, Store: st, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Static: fstest.MapFS{}}
+	// Telnyx is never reachable from tests: this address can't resolve.
+	s := &Server{Cfg: &config.Config{TelnyxURL: "http://telnyx.example.invalid"}, Store: st, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Static: fstest.MapFS{}}
 	return s, s.Handler()
 }
 

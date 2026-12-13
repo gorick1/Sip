@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -87,7 +88,7 @@ func (s *Server) issueSession(w http.ResponseWriter, r *http.Request, u store.Us
 	}
 	s.Log.Info("login", "user", u.Username, "method", method, "ip", s.clientIP(r))
 	s.auditSignIn(r, u.Username, signInText[method], true, "")
-	return map[string]any{"authenticated": true, "username": u.Username, "csrf": sess.CSRF}
+	return map[string]any{"authenticated": true, "username": u.Username, "csrf": sess.CSRF, "onboarding": u.Onboarding}
 }
 
 func hashInvite(tok string) string {
@@ -127,11 +128,21 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 	needsSetup := false
 	s.Store.Read(func(st *store.State) { needsSetup = len(st.Users) == 0 })
 	resp := map[string]any{"setup_required": needsSetup, "authenticated": false}
+	if needsSetup {
+		resp["setup_code_required"] = s.setupCodeNeeded(r)
+	}
 	if c, err := r.Cookie(auth.CookieName); err == nil {
 		if sess := s.sessions.Get(c.Value); sess != nil {
 			resp["authenticated"] = true
 			resp["username"] = sess.Username
 			resp["csrf"] = sess.CSRF
+			s.Store.Read(func(st *store.State) {
+				for _, u := range st.Users {
+					if u.ID == sess.UserID {
+						resp["onboarding"] = u.Onboarding
+					}
+				}
+			})
 		}
 	}
 	jsonOut(w, http.StatusOK, resp)
@@ -196,6 +207,25 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request, _ *auth.Se
 	jsonOut(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
+// setupCodeNeeded reports whether creating the first account needs the code
+// from the server's log. On the home network (or VPN) it doesn't: whoever
+// opens SipDeck first makes the account, like a new router. It's still asked
+// for when the request comes from anywhere else (SIPDECK_ADMIN_ALLOW=any), or
+// through a proxy that doesn't tell us who is really calling.
+func (s *Server) setupCodeNeeded(r *http.Request) bool {
+	if s.Cfg.DisableTLS && !s.Cfg.TrustedProxy {
+		return true
+	}
+	ip, err := netip.ParseAddr(s.clientIP(r))
+	if err != nil {
+		return true
+	}
+	ip = ip.Unmap().WithZone("")
+	return !(ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || tailnet.Contains(ip))
+}
+
+var tailnet = netip.MustParsePrefix("100.64.0.0/10")
+
 func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 	if !s.sameOrigin(r) {
 		jsonErr(w, http.StatusForbidden, "cross-site request blocked")
@@ -214,10 +244,16 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusTooManyRequests, "too many attempts; try again in "+wait.String())
 		return
 	}
-	if s.SetupToken == "" || !auth.ConstantEqual(strings.TrimSpace(req.Token), s.SetupToken) {
+	done := false
+	s.Store.Read(func(st *store.State) { done = len(st.Users) > 0 })
+	if done {
+		jsonErr(w, http.StatusForbidden, "SipDeck is already set up; reload the page and sign in")
+		return
+	}
+	if s.setupCodeNeeded(r) && (s.SetupToken == "" || !auth.ConstantEqual(strings.TrimSpace(req.Token), s.SetupToken)) {
 		s.limiter.Fail(keys...)
-		s.auditSignIn(r, "", "First-run setup refused", false, "wrong setup token")
-		jsonErr(w, http.StatusForbidden, "setup token is wrong (see the SipDeck log or setup-token file)")
+		s.auditSignIn(r, "", "First-run setup refused", false, "wrong setup code")
+		jsonErr(w, http.StatusForbidden, "that setup code is wrong (it's in the SipDeck log and the setup-token file)")
 		return
 	}
 	req.Username = strings.ToLower(strings.TrimSpace(req.Username))
@@ -230,7 +266,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	u := store.User{ID: store.NewID(), Username: req.Username, PasswordHash: hash, CreatedAt: time.Now(), PasswordAt: time.Now()}
+	u := store.User{ID: store.NewID(), Username: req.Username, PasswordHash: hash, CreatedAt: time.Now(), PasswordAt: time.Now(), Onboarding: true}
 	err = s.Store.Update(false, func(st *store.State) error {
 		if len(st.Users) > 0 {
 			return &store.ValidationError{Msg: "setup already completed"}

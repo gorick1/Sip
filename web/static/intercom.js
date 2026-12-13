@@ -1,5 +1,5 @@
 // Intercom & paging, and Home Assistant phone buttons.
-import { h, clear, api, toast, attempt, modal, confirmBox, pill, table, icon, tile, busy, fmtTime, form } from './ui.js';
+import { h, clear, api, toast, attempt, modal, confirmBox, pill, table, icon, tile, busy, fmtTime, form, rowMenu } from './ui.js';
 
 const copy = (text, what = 'Copied') => navigator.clipboard.writeText(text).then(() => toast(what), () => toast('Copy failed — select the text and copy it yourself', true));
 
@@ -11,7 +11,7 @@ function phonePicker(phones, extName, checked = () => false) {
       h('div', { class: 'muted small-text' }, extName(p.extension_id))))];
   });
   const all = h('button', { class: 'btn small', type: 'button', onclick: () => { const on = !rows.every((r) => r[1].checked); rows.forEach((r) => { r[1].checked = on; }); } }, 'All / none');
-  return { el: h('div', {}, h('div', { class: 'row mb' }, all), rows.length ? h('div', { class: 'group pick-list' }, rows.map((r) => r[2])) : h('p', { class: 'muted' }, 'No phones adopted yet.')),
+  return { el: h('div', {}, h('div', { class: 'row mb' }, all), rows.length ? h('div', { class: 'group pick-list' }, rows.map((r) => r[2])) : h('p', { class: 'muted' }, 'No desk phones yet.')),
     get: () => rows.filter((r) => r[1].checked).map((r) => r[0].id) };
 }
 
@@ -29,7 +29,7 @@ async function putOnPhones(title, key, ctx) {
     localStorage.setItem('lastKeyPos', pos.value);
     return api('POST', '/phones/bulk', { ids, set_keys: { [String(pos.value)]: key }, resync: rs.checked });
   } });
-  if (r) toast(`Key ${pos.value} set on ${r.updated} phone${r.updated === 1 ? '' : 's'}` + (rs.checked ? ` · re-sync sent to ${r.resynced}` : ''));
+  if (r) toast(`Key ${pos.value} set on ${r.updated} phone${r.updated === 1 ? '' : 's'}` + (rs.checked ? ` · ${r.resynced} updating now` : ''));
 }
 
 // ---------------- intercom & paging ----------------
@@ -44,17 +44,17 @@ export async function intercomPage(c, ctx) {
 
   const ex = L.extensions[0]?.number || '101';
   c.append(h('div', { class: 'grid' },
-    h('div', { class: 'card how' }, tile('person', 'blue'), h('h3', {}, 'Intercom one phone'),
-      icCode ? h('p', {}, 'Dial ', h('b', { class: 'mono' }, icCode), ' then the extension — e.g. ', h('b', { class: 'mono' }, icCode + ex), '. It answers on speaker and you can both talk.')
-        : h('p', {}, 'The intercom code is turned off. ', h('a', { href: '#/featurecodes' }, 'Turn it on in Feature codes'), '.')),
-    h('div', { class: 'card how' }, tile('users', 'orange'), h('h3', {}, 'Page a group'),
+    h('div', { class: 'card how' }, tile('person'), h('h3', {}, 'Intercom one phone'),
+      icCode ? h('p', {}, 'Dial ', h('b', { class: 'mono' }, icCode), ' then the person’s number, like ', h('b', { class: 'mono' }, icCode + ex), '. It answers on speaker and you can both talk.')
+        : h('p', {}, 'The intercom code is turned off. ', h('a', { href: '#/featurecodes' }, 'Turn it on in Star codes'), '.')),
+    h('div', { class: 'card how' }, tile('users'), h('h3', {}, 'Page a group'),
       h('p', {}, 'Dial the group’s number. Your voice comes out of every phone in the group. Two-way groups let everyone talk back.')),
-    h('div', { class: 'card how' }, tile('keys', 'indigo'), h('h3', {}, 'One-touch buttons'),
-      h('p', {}, 'Put intercom and page keys on phones: use the key buttons below, or Intercom / Page key types in ', h('a', { href: '#/keyprofiles' }, 'Key layouts'), '.'))));
+    h('div', { class: 'card how' }, tile('keys'), h('h3', {}, 'One-touch buttons'),
+      h('p', {}, 'Put intercom and page keys on phones: use the key buttons below, or Intercom / Page key types in ', h('a', { href: '#/keyprofiles' }, 'Phone buttons'), '.'))));
 
   if (icCode && L.extensions.length) {
     c.append(h('div', { class: 'card mt' }, h('h2', { class: 'mb' }, 'Intercom keys'),
-      h('p', { class: 'muted' }, 'Program a key that intercoms one extension:'),
+      h('p', { class: 'muted' }, 'Put a button on a phone that talks to one person or room:'),
       h('div', { class: 'chips' }, L.extensions.map((e) => h('button', { class: 'btn small', onclick: () => putOnPhones(`Intercom key for ${e.name}`, { type: 'intercom', value: e.number, label: `Intercom ${e.name}`.slice(0, 24) }, ctx) }, `${e.number} · ${e.name}`)))));
   }
 
@@ -66,8 +66,8 @@ export async function intercomPage(c, ctx) {
     { label: '', class: 'actions', get: (g) => [
       h('button', { class: 'btn small', onclick: () => pageNow(g) }, icon('play'), 'Play a recording…'), ' ',
       h('button', { class: 'btn small', onclick: () => putOnPhones(`Page key for ${g.name}`, { type: 'page', value: g.number, label: g.name.slice(0, 24) }, ctx) }, 'Add key…'), ' ',
-      h('button', { class: 'btn small', onclick: () => edit(g) }, 'Edit'), ' ',
-      h('button', { class: 'btn small danger', onclick: async () => { if (await confirmBox(`Delete page group “${g.name}”?`)) { await attempt(() => api('DELETE', '/pagegroups/' + g.id), 'Deleted — press Apply changes'); route(); } } }, 'Delete')] },
+      h('button', { class: 'btn small', onclick: () => edit(g) }, 'Edit'),
+      rowMenu(g.name, [['Delete', async () => { if (await confirmBox(`Delete page group “${g.name}”?`)) { await attempt(() => api('DELETE', '/pagegroups/' + g.id), 'Deleted — press Apply changes'); route(); } }, true]])] },
   ], groups || [], 'No page groups yet. Make one for the whole house, upstairs, the kids’ rooms…'));
 
   async function edit(g) {
@@ -219,7 +219,7 @@ export async function haPage(c, ctx) {
           pre, h('div', { class: 'row' }, h('button', { class: 'btn small', type: 'button', onclick: () => copy(a.yaml, 'Automation copied') }, 'Copy automation'))),
         h('div', { class: 'hastep' }, h('b', {}, '3. Try it'),
           h('div', { class: 'row' }, h('button', { class: 'btn small', type: 'button', onclick: (e) => busy(e.currentTarget, () => attempt(() => api('POST', `/haactions/${b.id}/test`), 'Sent — check Home Assistant')) }, 'Send a test press'),
-            h('span', { class: 'muted small-text' }, 'then press the key on a phone after it re-syncs.'))))), { wide: true });
+            h('span', { class: 'muted small-text' }, 'then press the key on a phone once it has updated.'))))), { wide: true });
     route();
   }
 }

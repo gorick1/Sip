@@ -5,6 +5,7 @@ package config
 import (
 	"fmt"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -39,6 +40,16 @@ type Config struct {
 	UpdateRepo     string         // GitHub owner/name with signed releases
 	UpdateAPI      string         // GitHub API base (for tests or a mirror)
 	UpdateMode     string         // systemd (root helper installs) | manual
+
+	// PublicListenAddr is the public door: the only thing a Cloudflare
+	// Tunnel may be pointed at. Loopback only.
+	PublicListenAddr string
+	// CloudflaredPath is the cloudflared program; TunnelCheckURL replaces
+	// https://<hostname> when SipDeck checks its own tunnel (for tests).
+	CloudflaredPath string
+	TunnelCheckURL  string
+	// TelnyxURL replaces https://api.telnyx.com (tests only).
+	TelnyxURL string
 }
 
 func env(key, def string) string {
@@ -73,6 +84,10 @@ func Load() (*Config, error) {
 		UpdateAPI:      env("SIPDECK_UPDATE_API", "https://api.github.com"),
 		UpdateMode:     env("SIPDECK_UPDATE_MODE", ""),
 	}
+	c.PublicListenAddr = env("SIPDECK_PUBLIC_LISTEN", "127.0.0.1:8099")
+	c.CloudflaredPath = env("SIPDECK_CLOUDFLARED", "cloudflared")
+	c.TunnelCheckURL = env("SIPDECK_TUNNEL_CHECK_URL", "")
+	c.TelnyxURL = env("SIPDECK_TELNYX_URL", "")
 	if sf := env("SIPDECK_AMI_SECRET_FILE", ""); sf != "" {
 		b, err := os.ReadFile(filepath.Clean(sf))
 		if err != nil {
@@ -136,6 +151,23 @@ func Load() (*Config, error) {
 	if ip, err := netip.ParseAddr(host); err != nil || !ip.IsLoopback() {
 		return nil, fmt.Errorf("SIPDECK_DOOR_AUDIO_LISTEN must be a loopback address")
 	}
+	// The public door is reached only by the tunnel program on this machine.
+	host, _, err = splitHost(c.PublicListenAddr)
+	if err != nil {
+		return nil, fmt.Errorf("SIPDECK_PUBLIC_LISTEN: %w", err)
+	}
+	if ip, err := netip.ParseAddr(host); err != nil || !ip.IsLoopback() {
+		return nil, fmt.Errorf("SIPDECK_PUBLIC_LISTEN must be a loopback address")
+	}
+	// The Telnyx address override is for tests: the API key is sent there, so
+	// it must be https or on this computer.
+	if c.TelnyxURL != "" {
+		u, err := url.Parse(c.TelnyxURL)
+		ok := err == nil && u.Host != "" && (u.Scheme == "https" || (u.Scheme == "http" && (u.Hostname() == "localhost" || isLoopback(u.Hostname()))))
+		if !ok {
+			return nil, fmt.Errorf("SIPDECK_TELNYX_URL must be an https address, or an http address on this computer")
+		}
+	}
 	for name, addr := range map[string]string{"SIPDECK_MUSIC_AUDIO_LISTEN": c.MusicAudioAddr, "SIPDECK_MUSIC_HOLD_LISTEN": c.MusicHoldAddr} {
 		host, _, err = splitHost(addr)
 		if err != nil {
@@ -163,4 +195,9 @@ func splitHost(addr string) (string, string, error) {
 		return "", "", fmt.Errorf("address %q needs host:port", addr)
 	}
 	return strings.Trim(addr[:i], "[]"), addr[i+1:], nil
+}
+
+func isLoopback(h string) bool {
+	ip, err := netip.ParseAddr(h)
+	return err == nil && ip.IsLoopback()
 }

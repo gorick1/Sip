@@ -1,26 +1,29 @@
 // Call flow: a tree of where every call goes — phone numbers, schedules,
 // call menus and their submenus — that you can edit in place.
-import { h, clear, api, toast, attempt, modal, confirmBox, pill, form, icon, tile } from './ui.js';
-import { playButton } from './voice.js';
+import { h, clear, api, toast, attempt, modal, confirmBox, pill, form, icon, tile, prettyNumber } from './ui.js';
+import { playButton, ttsSheet } from './voice.js';
+import { outgoingView } from './outgoing.js';
+import { createMap } from './mapview.js';
 
 const DAYS = [['mon', 'M', 'Monday'], ['tue', 'T', 'Tuesday'], ['wed', 'W', 'Wednesday'], ['thu', 'T', 'Thursday'], ['fri', 'F', 'Friday'], ['sat', 'S', 'Saturday'], ['sun', 'S', 'Sunday']];
 const KEYS = '1234567890*#'.split('');
 
 // What each kind of destination looks like in the tree and the picker.
 export const DEST_TYPES = [
-  ['extension', 'Ring a phone', 'person', 'blue'],
-  ['ringgroup', 'Ring a group', 'users', 'orange'],
-  ['ivr', 'Call menu', 'tree', 'indigo'],
-  ['timerule', 'Schedule', 'clock', 'teal'],
-  ['voicemail', 'Voicemail', 'voicemail', 'cyan'],
-  ['page', 'Page / intercom group', 'megaphone', 'orange'],
-  ['trunk', 'Outside line / AI agent / Home Assistant', 'cloud', 'purple'],
-  ['playback', 'Play a recording', 'play', 'pink'],
-  ['moh', 'Hold music', 'music', 'red'],
-  ['hangup', 'Hang up', 'hangup', 'gray'],
+  ['extension', 'Ring a phone', 'person'],
+  ['ringgroup', 'Ring a group', 'users'],
+  ['ivr', 'Call menu', 'tree'],
+  ['timerule', 'Schedule', 'clock'],
+  ['voicemail', 'Voicemail', 'voicemail'],
+  ['page', 'Page / intercom group', 'megaphone'],
+  ['assistant', 'AI assistant', 'sparkle'],
+  ['trunk', 'Another line, AI agent or Home Assistant', 'cloud'],
+  ['playback', 'Play a recording', 'play'],
+  ['moh', 'Hold music', 'music'],
+  ['hangup', 'Hang up', 'hangup'],
 ];
-const META = Object.fromEntries(DEST_TYPES.map(([t, label, ic, color]) => [t, { label, ic, color }]));
-META.wakeup = { label: 'Wake-up call menu', ic: 'alarm', color: 'orange' };
+const META = Object.fromEntries(DEST_TYPES.map(([t, label, ic]) => [t, { label, ic }]));
+META.wakeup = { label: 'Wake-up call menu', ic: 'alarm' };
 
 export function daysLabel(days) {
   const set = new Set(days);
@@ -45,8 +48,16 @@ export const rangeLabel = (r) => `${daysLabel(r.days)} ${fmt12(r.start)}–${fmt
 export async function flowPage(c, ctx) {
   const { header, route, mediaSelect } = ctx;
   const F = await api('GET', '/flow');
+  // A call from call history whose path to light up ("Show path").
+  let callTrace = null;
+  try { callTrace = JSON.parse(sessionStorage.getItem('flowCall') || 'null'); } catch { /* ignore */ }
+  if (!Array.isArray(callTrace?.path) || !callTrace.path.length) callTrace = null;
   const byId = (list, id) => F[list].find((x) => x.id === id);
   const ext = (id) => byId('extensions', id);
+  const mbox = (id) => byId('mailboxes', id);
+  // The shared box a person's voicemail really goes to, if they use one.
+  const boxOf = (e) => (e?.box ? mbox(e.box) : null);
+  const vmLabel = (id) => { const m = mbox(id) || boxOf(ext(id)); return m ? `${m.name} · ${m.number}` : extLabel(id); };
   const extLabel = (id) => { const e = ext(id); return e ? `${e.name} · ${e.number}` : 'missing phone'; };
 
   // ---------- saving ----------
@@ -70,11 +81,12 @@ export async function flowPage(c, ctx) {
     const detail = h('div');
     const opts = (t) => ({
       extension: F.extensions.map((e) => [e.id, `${e.name} · ${e.number}`]),
-      voicemail: F.extensions.filter((e) => e.extra).map((e) => [e.id, `${e.name} · ${e.number}`]),
+      voicemail: [...F.mailboxes.map((m) => [m.id, `${m.name} · ${m.number}`]), ...F.extensions.filter((e) => e.extra).map((e) => [e.id, `${e.name} · ${e.number}`])],
       ringgroup: F.ringgroups.map((g) => [g.id, `${g.name} · ${g.number}`]),
       page: (F.pagegroups || []).map((g) => [g.id, `${g.name} · ${g.number}`]),
       ivr: F.ivrs.map((m) => [m.id, m.name]),
       timerule: F.timerules.map((r) => [r.id, r.name]),
+      assistant: (F.assistants || []).map((a) => [a.id, `${a.name} · ${a.number}`]),
       trunk: F.trunks.filter((t) => t.extra).map((t) => [t.id, t.name]),
       playback: F.media.map((m) => [m.id, m.name]),
       moh: F.moh.map((m) => [m.id, m.name]),
@@ -82,9 +94,9 @@ export async function flowPage(c, ctx) {
     const draw = () => {
       clear(list);
       const rows = allowNone ? [['', noneLabel, 'hangup', 'gray'], ...DEST_TYPES.filter((d) => d[0] !== 'hangup')] : DEST_TYPES;
-      for (const [t, label, ic, color] of rows) {
+      for (const [t, label, ic] of rows) {
         list.append(h('button', { type: 'button', class: 'group-row link pick' + (t === type ? ' sel' : ''), 'aria-pressed': t === type ? 'true' : 'false', onclick: () => { type = t; target = ''; draw(); } },
-          tile(ic, color), h('div', { class: 'gt' }, h('div', { class: 't' }, label)), t === type ? icon('check', 'tick') : null));
+          tile(ic), h('div', { class: 'gt' }, h('div', { class: 't' }, label)), t === type ? icon('check', 'tick') : null));
       }
       clear(detail);
       const o = opts(type);
@@ -119,14 +131,40 @@ export async function flowPage(c, ctx) {
   }
 
   // ---------- editors ----------
+  // The greeting "Write from choices" drafts from a menu's keys.
+  const SPOKEN = { '*': 'star', '#': 'pound' };
+  function menuDraft(m) {
+    const opts = [...(m.options || [])].sort((a, b) => KEYS.indexOf(a.digit) - KEYS.indexOf(b.digit));
+    if (!opts.length) return '';
+    const say = opts.map((o) => `Press ${SPOKEN[o.digit] || o.digit} for ${(o.label || shortName(o.dest) || 'the next option').trim()}.`);
+    const out = ['Thanks for calling.', ...say];
+    if (m.direct_dial) out.push('If you know the extension you want, you can dial it at any time.');
+    if (m.fallback && m.fallback.type !== 'hangup') out.push('Or stay on the line.');
+    return out.join(' ');
+  }
+  // True when the greeting was written from the keys and the keys have changed since.
+  const greetingStale = (m) => !!(m.greeting_from && m.greeting && byId('media', m.greeting)?.text && m.greeting_from !== menuDraft(m));
+
+  // Re-write a menu's greeting from its keys, replacing the old one in place.
+  async function updateGreeting(m) {
+    const cur = byId('media', m.greeting);
+    const text = menuDraft(m);
+    const md = await ttsSheet({ title: 'Update the greeting', text, voice: cur?.voice, style: cur?.style, name: cur?.name || `${m.name} — Greeting`,
+      fixedCategory: 'prompt', replace: cur?.id || '', replaceName: cur?.name || '' });
+    if (!md) return;
+    const mm = structuredClone(m); mm.greeting = md.id; mm.greeting_from = text;
+    save(() => putIVR(mm));
+  }
+
   async function editMenu(m) {
     const obj = m ? structuredClone(m) : { name: '', number: '', greeting: '', timeout: 5, repeats: 2, direct_dial: false, options: [] };
     const f = form([
       { key: 'name', label: 'Name', placeholder: 'Main menu' },
-      mediaSelect('Greeting', 'greeting', 'prompt', 'Say the choices, e.g. “Press 1 for the kitchen, 2 for the office, or stay on the line.”', () => ({ name: obj.name || 'Menu' })),
+      mediaSelect('Greeting', 'greeting', 'prompt', obj.options.length ? 'Write from choices drafts it from the menu’s keys; you can change the wording before saving.' : 'Say the choices, e.g. “Press 1 for the kitchen, 2 for the office, or stay on the line.”',
+        () => ({ name: obj.name || 'Menu', draft: obj.options.length ? () => menuDraft({ ...obj, ...f.values() }) : null, onDraft: (t) => { obj.greeting_from = t; } })),
       { key: 'timeout', label: 'Wait for a key (seconds)', type: 'number', min: 1, max: 30, half: true },
       { key: 'repeats', label: 'Play greeting up to (times)', type: 'number', min: 1, max: 5, half: true },
-      { key: 'direct_dial', label: 'Callers can dial an extension number', type: 'checkbox', hint: 'Lets callers type 101 to reach the Kitchen. Keys that start an extension number wait 3 seconds for more digits.' },
+      { key: 'direct_dial', label: 'Callers can dial a person’s number', type: 'checkbox', hint: 'Lets callers type 101 to reach the Kitchen. Keys that start someone’s number wait 3 seconds for more digits.' },
       { key: 'number', label: 'Internal number (optional)', placeholder: 'e.g. 700 — dial it from a phone to try the menu' },
     ], obj);
     const saved = await modal(m ? `Edit ${m.name}` : 'New call menu', f.el, {
@@ -209,33 +247,57 @@ export async function flowPage(c, ctx) {
     save(() => putIVR(mm));
   }
 
+  // "Every call" is the simple case: one line, one number, no typing it in.
+  function numberForm(r) {
+    const taken = F.inbound.some((x) => x.did === 'any' && x.id !== r?.id);
+    const any = h('input', { type: 'radio', name: 'which', value: 'any', checked: r ? r.did === 'any' : !taken, disabled: taken });
+    const one = h('input', { type: 'radio', name: 'which', value: 'one', checked: r ? r.did !== 'any' : taken });
+    const did = h('input', { type: 'tel', 'aria-label': 'Phone number', placeholder: '+15551234567', value: r && r.did !== 'any' ? r.did : '', onfocus: () => { one.checked = true; } });
+    const name = h('input', { type: 'text', id: 'num-name', placeholder: 'Main line', maxlength: 40, value: r?.name || '' });
+    const screen = h('input', { type: 'checkbox', class: 'switch', role: 'switch', id: 'num-screen', checked: !r?.skip_screening });
+    const el = h('div', { class: 'form' }, h('div', { class: 'choice-list' },
+      h('label', { class: 'choice' }, any, h('div', { class: 'grow' }, h('b', {}, r || !F.inbound.length ? 'Every incoming call' : 'Any other number'), h('div', { class: 'muted small-text' }, taken ? 'Already set up' : 'Best if you have one phone number. No need to type it.'))),
+      h('label', { class: 'choice' }, one, h('div', { class: 'grow' }, h('b', {}, 'Only calls to one number'), h('div', { class: 'muted small-text' }, 'If you have several and want them to ring different places.'), did))),
+    h('div', { class: 'field' }, h('label', { for: 'num-name' }, 'Name'), name),
+    h('div', { class: 'field' }, h('div', { class: 'switchrow' }, h('label', { for: 'num-screen' }, h('div', { class: 'lbl' }, 'Check for spam callers'), h('div', { class: 'hint' }, 'Also shows names from your contacts.')), screen)));
+    return { el, values: () => {
+      const v = any.checked ? 'any' : did.value.replace(/[\s().-]/g, '');
+      if (!v) throw new Error('Type the phone number, or choose the first option.');
+      return { name: name.value.trim() || (v === 'any' ? 'Main line' : v), did: v, skip_screening: !screen.checked };
+    } };
+  }
   async function newNumber() {
-    const obj = { name: '', did: '' };
-    const f = form([{ key: 'name', label: 'Name', placeholder: 'Main line', half: true }, { key: 'did', label: 'Phone number', placeholder: '+15551234567 or any', half: true, hint: '“any” catches calls to numbers that aren’t listed.' }], obj);
-    const ok = await modal('Add a phone number', f.el, { saveLabel: 'Next', onSave: async () => f.values() });
+    const f = numberForm(null);
+    const ok = await modal('When someone calls you', f.el, { saveLabel: 'Next', onSave: async () => f.values() });
     if (!ok) return;
-    const d = await pickDest(`Calls to ${ok.did || 'this number'} go to…`, null);
+    const d = await pickDest(ok.did === 'any' ? 'Incoming calls go to…' : `Calls to ${prettyNumber(ok.did)} go to…`, F.ringgroups.length ? { type: 'ringgroup', target: F.ringgroups[0].id } : { type: 'extension', target: '' });
     if (!d || d.none) return;
     save(() => api('POST', '/inbound', { ...ok, dest: d }));
+  }
+  async function editNumber(r) {
+    const f = numberForm(r);
+    const ok = await modal('Edit number', f.el, { onSave: async () => f.values() });
+    if (ok) save(() => api('PUT', `/inbound/${r.id}`, { ...strip(r), ...ok }));
   }
 
   // ---------- text ----------
   function shortName(d) {
     if (!d) return '';
     const n = { extension: () => ext(d.target)?.name, voicemail: () => 'Voicemail', ringgroup: () => byId('ringgroups', d.target)?.name, ivr: () => byId('ivrs', d.target)?.name,
-      timerule: () => byId('timerules', d.target)?.name, page: () => byId('pagegroups', d.target)?.name, trunk: () => byId('trunks', d.target)?.name, playback: () => 'Recording', moh: () => 'Hold music', hangup: () => 'Hang up' }[d.type];
+      timerule: () => byId('timerules', d.target)?.name, page: () => byId('pagegroups', d.target)?.name, assistant: () => byId('assistants', d.target)?.name, trunk: () => byId('trunks', d.target)?.name, playback: () => 'Recording', moh: () => 'Hold music', hangup: () => 'Hang up' }[d.type];
     return ((n && n()) || META[d.type]?.label || '').slice(0, 24);
   }
   function destText(d) {
     if (!d) return 'Hang up';
     switch (d.type) {
       case 'extension': return `Ring ${extLabel(d.target)}`;
-      case 'voicemail': return `Voicemail for ${extLabel(d.target)}`;
+      case 'voicemail': return `Voicemail for ${vmLabel(d.target)}`;
       case 'ringgroup': { const g = byId('ringgroups', d.target); return g ? `Ring group ${g.name} · ${g.number}` : 'Missing ring group'; }
       case 'ivr': return `Menu: ${byId('ivrs', d.target)?.name || 'missing'}`;
       case 'timerule': return `Schedule: ${byId('timerules', d.target)?.name || 'missing'}`;
+      case 'assistant': { const a = byId('assistants', d.target); return a ? `AI assistant ${a.name} · ${a.number}` : 'Missing AI assistant'; }
       case 'page': return `Page ${byId('pagegroups', d.target)?.name || 'missing group'}`;
-      case 'trunk': return `${byId('trunks', d.target)?.name || 'Trunk'} → ${d.number}`;
+      case 'trunk': return `${byId('trunks', d.target)?.name || 'Phone line'} → ${prettyNumber(d.number)}`;
       case 'playback': return `Play “${byId('media', d.target)?.name || 'missing'}”`;
       case 'moh': return `Hold music: ${byId('moh', d.target)?.name || 'missing'}`;
       default: return META[d.type]?.label || d.type;
@@ -266,12 +328,12 @@ export async function flowPage(c, ctx) {
   function make(d, edge, change, path) {
     const n = { uid: 'n' + (uid++), d, edge, change, kids: [], type: d?.type || 'hangup' };
     const m = META[n.type] || META.hangup;
-    Object.assign(n, { ic: m.ic, color: m.color });
+    n.ic = m.ic;
     if (!d) { n.type = 'hangup'; n.title = 'Hang up'; n.sub = 'Call ends'; return n; }
     const key = d.type + ':' + d.target;
     const big = d.type === 'ivr' || d.type === 'timerule' || d.type === 'ringgroup';
     if (big && drawnInTree.has(key)) {
-      n.ref = key; n.ic = 'back'; n.color = 'gray';
+      n.ref = key; n.ic = 'back';
       n.title = shortName(d) || 'Missing';
       n.sub = path.has(key) ? 'Loops back' : 'Shown above';
       return n;
@@ -282,9 +344,13 @@ export async function flowPage(c, ctx) {
       case 'extension': {
         const e = ext(d.target);
         if (!e) return Object.assign(n, { title: 'Missing phone', sub: 'Deleted', missing: true });
-        return Object.assign(n, { title: e.name, sub: `Ext ${e.number}${e.extra ? ' · then voicemail' : ''}` });
+        return Object.assign(n, { title: e.name, sub: `${e.number}${e.extra ? (boxOf(e) ? ` · then ${boxOf(e).name} voicemail` : ' · then voicemail') : ''}` });
       }
-      case 'voicemail': { const e = ext(d.target); return Object.assign(n, { title: e ? `${e.name} voicemail` : 'Missing mailbox', sub: e ? `Box ${e.number}` : '', missing: !e }); }
+      case 'voicemail': {
+        const e = ext(d.target), m = mbox(d.target) || boxOf(e);
+        if (m) return Object.assign(n, { title: `${m.name} voicemail`, sub: `Shared box ${m.number}` });
+        return Object.assign(n, { title: e ? `${e.name} voicemail` : 'Missing mailbox', sub: e ? `Box ${e.number}` : '', missing: !e });
+      }
       case 'ringgroup': {
         const g = byId('ringgroups', d.target);
         if (!g) return Object.assign(n, { title: 'Missing ring group', missing: true });
@@ -310,7 +376,14 @@ export async function flowPage(c, ctx) {
         n.kids = [a, b];
         return n;
       }
-      case 'trunk': { const t = byId('trunks', d.target); return Object.assign(n, { title: t ? t.name : 'Missing trunk', sub: `→ ${d.number}${t && !t.extra ? ' · off' : ''}`, missing: !t }); }
+      case 'assistant': {
+        const a = byId('assistants', d.target);
+        if (!a) return Object.assign(n, { title: 'Missing AI assistant', missing: true });
+        Object.assign(n, { title: a.name, sub: `AI assistant ${a.number}${a.phones_only ? ' · house phones only' : ''}` });
+        n.kids = [make(a.then || null, "Can't answer", () => { location.hash = '#/extensions'; }, p)];
+        return n;
+      }
+      case 'trunk': { const t = byId('trunks', d.target); return Object.assign(n, { title: t ? t.name : 'Missing phone line', sub: `→ ${prettyNumber(d.number)}${t && !t.extra ? ' · off' : ''}`, missing: !t }); }
       case 'playback': { const md = byId('media', d.target); return Object.assign(n, { title: md ? md.name : 'Missing recording', sub: 'Plays, then hangs up', missing: !md }); }
       case 'moh': return Object.assign(n, { title: byId('moh', d.target)?.name || 'Hold music', sub: 'Hold music' });
       case 'wakeup': return Object.assign(n, { title: 'Wake-up menu', sub: 'Schedule a call' });
@@ -333,7 +406,8 @@ export async function flowPage(c, ctx) {
   };
 
   // Roots: phone numbers, dial codes and anything not connected yet.
-  const roots = [];
+  const side = callTrace ? (callTrace.path[0].startsWith('in:') ? 'in' : 'house') : { out: 'out', house: 'house' }[sessionStorage.getItem('flowSide')] || 'in';
+  let roots = [];
   const root = (o, d, change) => {
     drawnInTree = new Set();
     const r = { uid: 'n' + (uid++), root: true, type: 'root', ...o, kids: [make(d, '', change, new Set())] };
@@ -342,20 +416,100 @@ export async function flowPage(c, ctx) {
   };
   const anyRoute = F.inbound.find((r) => r.did === 'any');
   for (const r of [...F.inbound.filter((x) => x.did !== 'any'), ...(anyRoute ? [anyRoute] : [])]) {
-    root({ ic: 'phone', color: 'green', title: r.did === 'any' ? 'Other numbers' : r.did, sub: r.name, inbound: r }, r.dest, async () => {
-      const nd = await pickDest(`Calls to ${r.did === 'any' ? 'other numbers' : r.did} go to…`, r.dest);
-      if (nd && !nd.none) save(() => api('PUT', `/inbound/${r.id}`, { name: r.name, did: r.did, dest: nd }));
+    root({ ic: 'phone', side: 'in', title: r.did !== 'any' ? prettyNumber(r.did) : F.inbound.length > 1 ? 'Any other number' : 'Someone calls', sub: r.name, inbound: r }, r.dest, async () => {
+      const nd = await pickDest(r.did === 'any' ? 'Incoming calls go to…' : `Calls to ${r.did} go to…`, r.dest);
+      if (nd && !nd.none) save(() => api('PUT', `/inbound/${r.id}`, { ...strip(r), dest: nd }));
     });
   }
-  for (const m of F.ivrs.filter((x) => x.number)) root({ ic: 'hash', color: 'pink', title: `Dial ${m.number}`, sub: 'Internal' }, { type: 'ivr', target: m.id, number: '' }, null);
+  for (const m of F.ivrs.filter((x) => x.number)) root({ ic: 'hash', side: 'house', title: `Dial ${m.number}`, sub: 'From any phone' }, { type: 'ivr', target: m.id, number: '' }, null);
   for (const f of F.features) {
-    root({ ic: 'hash', color: 'pink', title: `Dial ${f.code}`, sub: f.name }, f.dest, async () => {
+    root({ ic: 'hash', side: 'house', title: `Dial ${f.code}`, sub: f.name }, f.dest, async () => {
       const nd = await pickDest(`Dialling ${f.code} goes to…`, f.dest);
       if (nd && !nd.none) save(() => api('PUT', `/featurecodes/${f.id}`, { code: f.code, name: f.name, enabled: true, dest: nd }));
     });
   }
-  for (const m of F.ivrs.filter((x) => !everDrawn.has('ivr:' + x.id))) root({ ic: 'link', color: 'gray', title: 'Not connected', sub: m.name, loose: true }, { type: 'ivr', target: m.id, number: '' }, null);
-  for (const t of F.timerules.filter((x) => !everDrawn.has('timerule:' + x.id))) root({ ic: 'link', color: 'gray', title: 'Not connected', sub: t.name, loose: true }, { type: 'timerule', target: t.id, number: '' }, null);
+  for (const m of F.ivrs.filter((x) => !everDrawn.has('ivr:' + x.id))) root({ ic: 'link', side: 'in', title: 'Not used yet', sub: m.name, loose: true }, { type: 'ivr', target: m.id, number: '' }, null);
+  for (const t of F.timerules.filter((x) => !everDrawn.has('timerule:' + x.id))) root({ ic: 'link', side: 'in', title: 'Not used yet', sub: t.name, loose: true }, { type: 'timerule', target: t.id, number: '' }, null);
+
+  // Numbered menus only count as "used" on the side being looked at.
+  const houseCount = roots.filter((r) => r.side === 'house').length;
+  roots = roots.filter((r) => r.side === side);
+
+  // ---------- a call's path (from call history) ----------
+  // lit: node uid -> the step numbers it was at (a menu can be met twice).
+  const lit = new Map();
+  let traceEnd = '';
+  const STEP_TYPE = { tr: 'timerule', ivr: 'ivr', rg: 'ringgroup', asst: 'assistant', ext: 'extension', vm: 'voicemail', trunk: 'trunk', play: 'playback', moh: 'moh', page: 'page', hangup: 'hangup', wakeup: 'wakeup' };
+  function traceCall() {
+    const path = callTrace.path;
+    let k = 0;
+    const mark = (n) => { k++; lit.set(n.uid, [...(lit.get(n.uid) || []), k]); };
+    let i = 0, cur = null;
+    if (path[0].startsWith('in:')) {
+      const r = roots.find((x) => x.inbound?.id === path[0].slice(3));
+      if (!r) { traceEnd = 'That number’s rule has since been removed.'; return; }
+      mark(r); cur = r.kids[0]; i = 1;
+    } else {
+      const want = path[0].split(':');
+      const r = roots.find((x) => x.kids[0]?.d?.type === STEP_TYPE[want[0]] && x.kids[0]?.d?.target === want[1]);
+      if (r) { mark(r); cur = r.kids[0]; }
+    }
+    while (cur && i < path.length) {
+      if (cur.ref) { mark(cur); cur = nodesByKey.get(cur.ref); continue; }
+      const [kind, id, extra] = path[i].split(':');
+      const want = STEP_TYPE[kind];
+      if (!want) { i++; continue; }
+      if (cur.type !== want || (id && cur.d?.target !== id)) { traceEnd = 'The call flow has changed since this call, so the rest isn’t shown on the map.'; return; }
+      mark(cur); i++;
+      if (want === 'timerule') { cur = cur.kids[extra === 'open' ? 0 : 1]; continue; }
+      if (want === 'ivr') {
+        while (path[i] === 'key:bad') i++;
+        const key = path[i];
+        if (!key?.startsWith('key:')) return;
+        i++;
+        const d = key.slice(4);
+        cur = d === 'none' ? cur.kids[cur.kids.length - 1] : cur.kids.find((x) => x.digit === d);
+        continue;
+      }
+      if ((want === 'ringgroup' || want === 'assistant') && path[i] === 'noanswer') { i++; cur = cur.kids[0]; continue; }
+      return;
+    }
+  }
+  // Plain words for one step, for the numbered list above the map.
+  function stepText(s) {
+    const [kind, id, extra] = s.split(':');
+    const nm = (list, fallback) => byId(list, id)?.name || fallback;
+    switch (kind) {
+      case 'in': { const r = F.inbound.find((x) => x.id === id); return r ? `Came in on ${r.did === 'any' ? 'your line' : prettyNumber(r.did)}` : 'Came in'; }
+      case 'tr': return `${nm('timerules', 'Schedule')}: ${extra === 'open' ? 'open hours' : 'closed'}`;
+      case 'ivr': return `Menu: ${nm('ivrs', 'a menu')}`;
+      case 'key': return id === 'none' ? 'No key pressed' : id === 'bad' ? 'Pressed a key that isn’t in the menu' : `Pressed ${id}`;
+      case 'rg': return `Rang ${nm('ringgroups', 'a group')}`;
+      case 'noanswer': return 'Nobody answered';
+      case 'asst': return `AI assistant: ${nm('assistants', 'an assistant')}`;
+      case 'ext': return `Rang ${ext(id)?.name || 'a phone'}`;
+      case 'vm': return `Voicemail: ${mbox(id)?.name || boxOf(ext(id))?.name || ext(id)?.name || 'a mailbox'}`;
+      case 'trunk': return `Sent out on ${nm('trunks', 'a line')}`;
+      case 'play': return `Played ${nm('media', 'a recording')}`;
+      case 'moh': return 'Hold music';
+      case 'page': return `Paged ${nm('pagegroups', 'a group')}`;
+      case 'wakeup': return 'Wake-up call menu';
+      case 'hangup': return 'SipDeck hung up';
+      default: return s;
+    }
+  }
+  function traceBanner() {
+    const t = callTrace;
+    const res = { answered: t.answered_by ? `Answered by ${t.answered_by}` : 'Answered', voicemail: 'Left in voicemail', missed: 'Ended without anyone answering; the caller hung up or SipDeck did', busy: 'Busy', failed: 'The call failed' }[t.disposition] || '';
+    const when = t.start ? new Date(t.start).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '';
+    const close = () => { sessionStorage.removeItem('flowCall'); sessionStorage.removeItem('flowCam'); route(); };
+    return h('div', { class: 'card trace mb' },
+      h('div', { class: 'row' }, h('div', {}, h('b', {}, `Call from ${prettyNumber(t.from) || 'unknown'}`), h('div', { class: 'muted small-text' }, when)),
+        h('div', { class: 'grow' }), h('a', { class: 'btn small', href: '#/calls' }, 'Back to call history'), h('button', { class: 'btn small', type: 'button', onclick: close }, 'Close path')),
+      h('ol', { class: 'trace-steps' }, t.path.map((s) => h('li', {}, stepText(s)))),
+      res ? h('p', { class: 'trace-end' }, res + '.') : null,
+      traceEnd ? h('p', { class: 'note warn' }, traceEnd) : null);
+  }
 
   // ---------- detail sheet ----------
   const row = (left, title, sub, ...right) => h('div', { class: 'group-row' }, left, h('div', { class: 'gt' }, h('div', { class: 't' }, title), sub ? h('div', { class: 'muted small-text' }, sub) : null), ...right);
@@ -367,26 +521,27 @@ export async function flowPage(c, ctx) {
     const close = () => ctrl?.close(null);
     const after = (fn) => async () => { close(); currentInspect = n.key || null; try { await fn(); } finally { currentInspect = null; } };
     const body = h('div', { class: 'inspect' });
-    const head = h('div', { class: 'inspect-head' }, h('span', { class: 'disc lg t-' + (n.missing ? 'red' : n.color) }, icon(n.missing ? 'hangup' : n.ic)),
+    const head = h('div', { class: 'inspect-head' }, h('span', { class: 'disc lg' + (n.missing ? ' is-bad' : '') }, icon(n.missing ? 'hangup' : n.ic)),
       h('div', {}, h('div', { class: 'inspect-title' }, n.title), n.sub ? h('div', { class: 'muted' }, n.sub) : null));
     body.append(head);
     const groups = [];
     if (n.root && n.inbound) {
-      groups.push(h('div', { class: 'group' }, row(tile('route', 'purple'), 'Goes to', destText(n.inbound.dest), btn('Change', after(n.kids[0].change)))));
-      groups.push(h('div', { class: 'row mt' }, btn('Remove this number', after(async () => { if (await confirmBox(`Remove the number ${n.inbound.did}? Calls to it will be rejected.`, 'Remove')) save(() => api('DELETE', `/inbound/${n.inbound.id}`), 'Removed — press Apply changes'); }), 'danger')));
+      groups.push(h('div', { class: 'group' }, row(tile('route'), 'Goes to', destText(n.inbound.dest), btn('Change', after(n.kids[0].change)))));
+      groups.push(h('div', { class: 'row mt' }, btn('Edit', after(() => editNumber(n.inbound))), btn('Remove', after(async () => { if (await confirmBox(n.inbound.did === 'any' ? 'Remove this? Calls to numbers that aren’t listed will be rejected.' : `Remove the number ${n.inbound.did}? Calls to it will be rejected${F.inbound.some((x) => x.did === 'any') ? ' unless “Any other number” catches them' : ''}.`, 'Remove')) save(() => api('DELETE', `/inbound/${n.inbound.id}`), 'Removed — press Apply changes'); }), 'danger')));
     } else if (n.type === 'ivr' && n.obj) {
       const m = n.obj;
       const greet = m.greeting ? byId('media', m.greeting) : null;
       groups.push(h('div', { class: 'group' },
-        row(tile('wave', 'purple'), greet ? `Greeting: ${greet.name}` : 'No greeting yet', 'Callers hear this first', greet ? playButton(() => `/api/media/${greet.id}/audio`) : null),
-        row(tile('clock', 'teal'), `Waits ${m.timeout}s for a key`, m.repeats > 1 ? `Repeats the greeting up to ${m.repeats} times` : 'Plays the greeting once'),
-        m.direct_dial ? row(tile('person', 'blue'), 'Callers can dial extensions', 'e.g. 101 rings that phone') : null,
-        m.number ? row(tile('hash', 'pink'), `Dial ${m.number} to try it`, 'From any phone in the house') : null));
+        row(tile('wave'), greet ? `Greeting: ${greet.name}` : 'No greeting yet', 'Callers hear this first', greet ? playButton(() => `/api/media/${greet.id}/audio`) : null),
+        greetingStale(m) ? row(tile('refresh'), 'Greeting may be out of date', 'The keys changed since it was written', btn('Update', after(() => updateGreeting(m)))) : null,
+        row(tile('clock'), `Waits ${m.timeout}s for a key`, m.repeats > 1 ? `Repeats the greeting up to ${m.repeats} times` : 'Plays the greeting once'),
+        m.direct_dial ? row(tile('person'), 'Callers can dial a person’s number', 'e.g. 101 rings that phone') : null,
+        m.number ? row(tile('hash'), `Dial ${m.number} to try it`, 'From any phone in the house') : null));
       groups.push(h('div', { class: 'group-label' }, 'Keys'));
       groups.push(h('div', { class: 'group' },
         m.options.map((o, i) => row(h('kbd', { class: 'key big' }, o.digit), o.label || shortName(o.dest), destText(o.dest), btn('Change', after(() => editOption(m, i))))),
-        row(tile('more', 'gray'), 'No key, or a wrong key', destText(m.fallback), btn('Change', after(() => changeFallback(m)))),
-        m.options.length < 12 ? h('button', { class: 'group-row link', type: 'button', onclick: after(() => editOption(m, null)) }, tile('plus', 'blue'), h('div', { class: 'gt' }, h('div', { class: 't accent-text' }, 'Add a key'))) : null));
+        row(tile('more'), 'No key, or a wrong key', destText(m.fallback), btn('Change', after(() => changeFallback(m)))),
+        m.options.length < 12 ? h('button', { class: 'group-row link', type: 'button', onclick: after(() => editOption(m, null)) }, tile('plus'), h('div', { class: 'gt' }, h('div', { class: 't accent-text' }, 'Add a key'))) : null));
       groups.push(h('div', { class: 'row mt' }, btn('Edit menu', after(async () => { if (await editMenu(m)) { toast('Saved — press Apply changes'); route(); } })),
         btn('Delete menu', after(async () => { if (await confirmBox(`Delete the menu “${m.name}”? Anything that still sends calls here must be changed first.`)) save(() => api('DELETE', `/ivrs/${m.id}`), 'Deleted'); }), 'danger')));
     } else if (n.type === 'timerule' && n.obj) {
@@ -396,274 +551,52 @@ export async function flowPage(c, ctx) {
       groups.push(h('div', { class: 'inspect-status' }, pill(F.open_now[t.id] ? 'Open now' : 'Closed now', F.open_now[t.id] ? 'ok' : 'warn'), h('span', { class: 'muted small-text' }, `Server time ${F.server_time}`)));
       groups.push(seg);
       groups.push(h('div', { class: 'group-label' }, 'Open hours'));
-      groups.push(h('div', { class: 'group' }, t.ranges.length ? t.ranges.map((r) => row(tile('clock', 'teal'), rangeLabel(r), null)) : row(tile('clock', 'gray'), 'No open hours', 'Always uses the Closed branch unless forced open')));
+      groups.push(h('div', { class: 'group' }, t.ranges.length ? t.ranges.map((r) => row(tile('clock'), rangeLabel(r), null)) : row(tile('clock'), 'No open hours', 'Always uses the Closed branch unless forced open')));
       groups.push(h('div', { class: 'group-label' }, 'Where calls go'));
       groups.push(h('div', { class: 'group' },
-        row(tile('check', 'green'), 'While open', destText(t.open), btn('Change', after(() => changeRule(t, 'open')))),
-        row(tile('stop', 'orange'), 'While closed', destText(t.closed), btn('Change', after(() => changeRule(t, 'closed'))))));
+        row(tile('check'), 'While open', destText(t.open), btn('Change', after(() => changeRule(t, 'open')))),
+        row(tile('stop'), 'While closed', destText(t.closed), btn('Change', after(() => changeRule(t, 'closed'))))));
       groups.push(h('div', { class: 'row mt' }, btn('Edit hours', after(async () => { if (await editRule(t)) { toast('Saved — press Apply changes'); route(); } })),
         btn('Delete schedule', after(async () => { if (await confirmBox(`Delete the schedule “${t.name}”?`)) save(() => api('DELETE', `/timerules/${t.id}`), 'Deleted'); }), 'danger')));
     } else if (n.type === 'ringgroup' && n.obj) {
       const g = n.obj;
-      groups.push(h('div', { class: 'group' }, g.members.map((id) => row(tile('person', 'blue'), ext(id)?.name || 'Missing', ext(id) ? `Ext ${ext(id).number}` : '')),
-        row(tile('clock', 'teal'), `Rings for ${g.ring_seconds}s`, 'All phones ring at once'),
-        row(tile('more', 'gray'), 'If nobody answers', destText(g.failover), btn('Change', after(() => changeFailover(g))))));
+      groups.push(h('div', { class: 'group' }, g.members.map((id) => row(tile('person'), ext(id)?.name || 'Missing', ext(id) ? `Ext ${ext(id).number}` : '')),
+        row(tile('clock'), `Rings for ${g.ring_seconds}s`, 'All phones ring at once'),
+        row(tile('more'), 'If nobody answers', destText(g.failover), btn('Change', after(() => changeFailover(g))))));
       groups.push(h('div', { class: 'row mt' }, h('a', { class: 'btn small', href: '#/ringgroups' }, 'Edit ring group')));
     } else if (n.type === 'extension') {
-      groups.push(h('div', { class: 'group' }, row(tile('clock', 'teal'), `Rings for ${F.ring_seconds}s`, ext(n.d.target)?.extra ? 'Then goes to voicemail' : 'Then hangs up')));
+      groups.push(h('div', { class: 'group' }, row(tile('clock'), `Rings for ${F.ring_seconds}s`, ext(n.d.target)?.extra ? (boxOf(ext(n.d.target)) ? `Then goes to ${boxOf(ext(n.d.target)).name} voicemail` : 'Then goes to voicemail') : 'Then hangs up')));
     } else if (n.type === 'playback') {
-      groups.push(h('div', { class: 'group' }, row(tile('play', 'pink'), 'Listen', null, playButton(() => `/api/media/${n.d.target}/audio`))));
+      groups.push(h('div', { class: 'group' }, row(tile('play'), 'Listen', null, playButton(() => `/api/media/${n.d.target}/audio`))));
     }
     if (n.change && !n.root) {
-      groups.unshift(h('div', { class: 'group' }, row(tile('route', 'purple'), n.edge ? `Branch: ${n.digit ? 'key ' + n.digit + ' · ' : ''}${n.edge}` : 'Calls arrive here', 'Send them somewhere else instead', btn('Change', after(n.change)))));
+      groups.unshift(h('div', { class: 'group' }, row(tile('route'), n.edge ? `Branch: ${n.digit ? 'key ' + n.digit + ' · ' : ''}${n.edge}` : 'Calls arrive here', 'Send them somewhere else instead', btn('Change', after(n.change)))));
     }
     body.append(...groups);
     await modal(n.title, body, { cls: 'inspect-sheet', init: (c2) => { ctrl = c2; } });
   }
 
   // ---------- map ----------
-  const NW = 128, NH = 82, GX = 14, LV = 140, ROOTGAP = 56;
-  const collapsed = new Set(JSON.parse(localStorage.getItem('flowCollapsed') || '[]'));
-  const isShut = (n) => n.kids.length && collapsed.has(n.key || n.uid);
-  const visKids = (n) => (isShut(n) ? [] : n.kids);
-  function measure(n) {
-    const k = visKids(n);
-    k.forEach(measure);
-    n.w = k.length ? Math.max(NW, k.reduce((s, x) => s + x.w, 0) + GX * (k.length - 1)) : NW;
-  }
-  function place(n, x, y) {
-    n.y = y; n.left = x;
-    const k = visKids(n);
-    if (!k.length) { n.x = x + n.w / 2; return; }
-    const kw = k.reduce((s, c2) => s + c2.w, 0) + GX * (k.length - 1);
-    let cx = x + (n.w - kw) / 2;
-    for (const c2 of k) { place(c2, cx, y + LV); cx += c2.w + GX; }
-    n.x = (k[0].x + k[k.length - 1].x) / 2;
-  }
-
-  const SVGNS = 'http://www.w3.org/2000/svg';
-  const svgEl = (tag, attrs) => { const e = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v)); return e; };
-  const byUid = new Map();
-  let cam = JSON.parse(sessionStorage.getItem('flowCam') || 'null');
-  let stage, svg, viewport, fitNow;
-
-  function drawMap(host) {
-    viewport = h('div', { class: 'flowmap', tabindex: '0', 'aria-label': 'Call flow map. Drag to move, pinch or Ctrl+scroll to zoom.' });
-    stage = h('div', { class: 'stage' });
-    svg = svgEl('svg', { class: 'wires', 'aria-hidden': 'true' });
-    stage.append(svg);
-    viewport.append(stage);
-    host.append(viewport);
-    layout();
-    controls(host);
-    sizeViewport();
-    if (cam) apply(); else fit();
-    const reopen = sessionStorage.getItem('flowReopen');
-    if (reopen) { sessionStorage.removeItem('flowReopen'); const n = nodesByKey.get(reopen); if (n) setTimeout(() => inspect(n), 50); }
-  }
-
-  function layout() {
-    clear(stage); stage.append(svg); while (svg.firstChild) svg.firstChild.remove();
-    byUid.clear();
-    let x = 0;
-    for (const r of roots) { measure(r); place(r, x, 0); x += r.w + ROOTGAP; }
-    const all = [];
-    const walk = (n) => { all.push(n); byUid.set(n.uid, n); visKids(n).forEach(walk); };
-    roots.forEach(walk);
-    const maxX = Math.max(...all.map((n) => n.x), 0) + NW, maxY = Math.max(...all.map((n) => n.y), 0) + NH + 40;
-    svg.setAttribute('width', maxX + 40); svg.setAttribute('height', maxY);
-    stage.dataset.w = maxX; stage.dataset.h = maxY;
-    for (const n of all) {
-      stage.append(nodeEl(n));
-      const k = visKids(n);
-      if (n.kids.length) wires(n, k);
-    }
-  }
-
-  function wires(n, k) {
-    const sy = n.y + NH - 2, jy = n.y + NH + 16;
-    const g = svgEl('g', {});
-    if (k.length) {
-      g.append(svgEl('path', { d: `M${n.x},${sy} V${jy}`, class: 'wire' }));
-      for (const c2 of k) {
-        const r = Math.min(10, Math.abs(c2.x - n.x) / 2);
-        const dir = c2.x > n.x ? 1 : -1;
-        const d = Math.abs(c2.x - n.x) < 1 ? `M${n.x},${jy} V${c2.y}` : `M${n.x},${jy} H${c2.x - dir * r} Q${c2.x},${jy} ${c2.x},${jy + r} V${c2.y}`;
-        const cls = 'wire' + (c2.live === false ? ' idle' : c2.live ? ' live' : '') + (c2.missing ? ' bad' : '') + (c2.ref ? ' ref' : '');
-        g.append(svgEl('path', { d, class: cls }));
-        if (c2.edge) {
-          const lab = h('div', { class: 'wire-label' + (c2.live ? ' live' : c2.live === false ? ' idle' : '') }, c2.digit ? h('kbd', { class: 'key' }, c2.digit) : null, h('span', {}, c2.edge));
-          lab.style.left = (c2.x + 6) + 'px'; lab.style.top = (jy + 6) + 'px';
-          stage.append(lab);
-        }
-      }
-    }
-    svg.append(g);
-    // Junction dot: collapse / expand this branch.
-    const shut = isShut(n);
-    const dot = h('button', { class: 'junction' + (shut ? ' shut' : ''), type: 'button', 'aria-label': shut ? `Show ${n.kids.length} branches under ${n.title}` : `Hide branches under ${n.title}`,
-      onclick: (e) => { e.stopPropagation(); const id = n.key || n.uid; if (collapsed.has(id)) collapsed.delete(id); else collapsed.add(id); localStorage.setItem('flowCollapsed', JSON.stringify([...collapsed])); layout(); } },
-      shut ? String(n.kids.length) : '–');
-    dot.style.left = n.x + 'px'; dot.style.top = (shut ? sy + 10 : jy) + 'px';
-    stage.append(dot);
-  }
-
-  function nodeEl(n) {
-    const color = n.missing ? 'red' : n.color;
-    const el = h('button', { class: 'fnode' + (n.root ? ' root' : '') + (n.ref ? ' ref' : '') + (n.loose ? ' loose' : ''), type: 'button', id: n.uid,
-      'aria-label': `${n.title}${n.sub ? ', ' + n.sub : ''}`, onclick: () => { if (!moved) inspect(n); } },
-    h('span', { class: 'disc t-' + color }, icon(n.missing ? 'hangup' : n.ic), n.status ? h('span', { class: 'status s-' + n.status }) : null),
-    h('span', { class: 'fn-title' + (n.root && /^[+\d]|^Dial /.test(n.title) ? ' mono' : '') }, n.title),
-    n.sub ? h('span', { class: 'fn-sub' }, n.sub) : null);
-    el.style.left = (n.x - NW / 2) + 'px'; el.style.top = n.y + 'px';
-    return el;
-  }
-
-  // ---------- camera: drag to pan, pinch / ctrl-wheel to zoom ----------
-  let moved = false;
-  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-  function apply() {
-    stage.style.transform = `translate(${cam.x}px, ${cam.y}px) scale(${cam.s})`;
-    sessionStorage.setItem('flowCam', JSON.stringify(cam));
-  }
-  function zoomAt(f, px, py) {
-    const s = clamp(cam.s * f, 0.25, 2.5);
-    cam.x = px - (px - cam.x) * (s / cam.s); cam.y = py - (py - cam.y) * (s / cam.s); cam.s = s; apply();
-  }
-  // Show everything if it fits at a readable size; otherwise start at the
-  // first number's tree, readable, and let people pan to the rest.
-  function fit() {
-    const W = viewport.clientWidth, H = viewport.clientHeight;
-    const w = Number(stage.dataset.w) + 40, hh = Number(stage.dataset.h);
-    const all = Math.min(W / w, H / hh, 1.1);
-    if (all >= 0.7) { cam = { s: all, x: (W - w * all) / 2, y: 24 }; apply(); return; }
-    const r = roots[0];
-    const s = clamp(Math.min((W - 24) / (r.w + 20), 1), 0.6, 1);
-    cam = { s, x: r.w * s < W ? (W - r.w * s) / 2 - r.left * s : W / 2 - r.x * s, y: 24 };
-    apply();
-  }
-  fitNow = () => { stage.classList.add('glide'); fit(); setTimeout(() => stage.classList.remove('glide'), 300); };
-  function focusNode(id) {
-    const n = byUid.get(id) || [...byUid.values()].find((x) => x.uid === id);
-    if (!n) return;
-    stage.classList.add('glide');
-    cam.s = Math.max(cam.s, 0.9);
-    cam.x = viewport.clientWidth / 2 - n.x * cam.s; cam.y = viewport.clientHeight / 3 - n.y * cam.s; apply();
-    setTimeout(() => stage.classList.remove('glide'), 300);
-    const el = document.getElementById(id);
-    if (el) { el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); }
-  }
-  function sizeViewport() {
-    const top = viewport.getBoundingClientRect().top + window.scrollY;
-    const tab = document.querySelector('.tabbar');
-    const bottom = tab && getComputedStyle(tab).display !== 'none' ? tab.getBoundingClientRect().height : 0;
-    viewport.style.height = Math.max(320, window.innerHeight - top - bottom - 12) + 'px';
-  }
-  const onResize = () => { if (viewport?.isConnected) sizeViewport(); else window.removeEventListener('resize', onResize); };
-  window.addEventListener('resize', onResize);
-
-  function controls(host) {
-    const pts = new Map(); let start = null;
-    viewport.addEventListener('pointerdown', (e) => {
-      if (e.target.closest('.junction')) return;
-      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      moved = false;
-      start = { cam: { ...cam }, pts: new Map([...pts].map(([k, v]) => [k, { ...v }])) };
-    });
-    viewport.addEventListener('pointermove', (e) => {
-      if (!pts.has(e.pointerId) || !start) return;
-      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      const r = viewport.getBoundingClientRect();
-      if (pts.size === 1 && start.pts.size === 1) {
-        const p0 = [...start.pts.values()][0], p1 = [...pts.values()][0];
-        const dx = p1.x - p0.x, dy = p1.y - p0.y;
-        if (!moved && Math.hypot(dx, dy) < 6) return;
-        if (!moved) { moved = true; viewport.setPointerCapture(e.pointerId); viewport.classList.add('panning'); }
-        cam.x = start.cam.x + dx; cam.y = start.cam.y + dy; apply();
-      } else if (pts.size === 2 && start.pts.size === 2) {
-        moved = true;
-        const [a0, b0] = [...start.pts.values()], [a1, b1] = [...pts.values()];
-        const d0 = Math.hypot(a0.x - b0.x, a0.y - b0.y), d1 = Math.hypot(a1.x - b1.x, a1.y - b1.y);
-        const m0 = { x: (a0.x + b0.x) / 2 - r.left, y: (a0.y + b0.y) / 2 - r.top }, m1 = { x: (a1.x + b1.x) / 2 - r.left, y: (a1.y + b1.y) / 2 - r.top };
-        const s = clamp(start.cam.s * (d1 / d0), 0.25, 2.5);
-        cam.s = s;
-        cam.x = m1.x - (m0.x - start.cam.x) * (s / start.cam.s);
-        cam.y = m1.y - (m0.y - start.cam.y) * (s / start.cam.s);
-        apply();
-      }
-    });
-    const end = (e) => {
-      pts.delete(e.pointerId);
-      start = pts.size ? { cam: { ...cam }, pts: new Map([...pts].map(([k, v]) => [k, { ...v }])) } : null;
-      viewport.classList.remove('panning');
-      setTimeout(() => { if (!pts.size) moved = false; }, 0);
-    };
-    viewport.addEventListener('pointerup', end);
-    viewport.addEventListener('pointercancel', end);
-    viewport.addEventListener('wheel', (e) => {
-      e.preventDefault();
-      const r = viewport.getBoundingClientRect();
-      if (e.ctrlKey || e.metaKey) zoomAt(Math.exp(-e.deltaY * 0.01), e.clientX - r.left, e.clientY - r.top);
-      else { cam.x -= e.deltaX; cam.y -= e.deltaY; apply(); }
-    }, { passive: false });
-    viewport.addEventListener('keydown', (e) => {
-      const step = 60;
-      if (e.key === '+' || e.key === '=') zoomAt(1.2, viewport.clientWidth / 2, viewport.clientHeight / 2);
-      else if (e.key === '-') zoomAt(1 / 1.2, viewport.clientWidth / 2, viewport.clientHeight / 2);
-      else if (e.key === 'ArrowLeft') { cam.x += step; apply(); } else if (e.key === 'ArrowRight') { cam.x -= step; apply(); }
-      else if (e.key === 'ArrowUp') { cam.y += step; apply(); } else if (e.key === 'ArrowDown') { cam.y -= step; apply(); }
-      else if (e.key === '0') fitNow();
-      else return;
-      e.preventDefault();
-    });
-
-    const tool = (ic, label, fn) => h('button', { class: 'tool', type: 'button', title: label, 'aria-label': label, onclick: fn }, icon(ic));
-    const allShut = () => roots.every((r) => r.kids.every((k) => !k.kids.length || isShut(k)));
-    const bar = h('div', { class: 'maptools', role: 'toolbar', 'aria-label': 'Map controls' },
-      h('div', { class: 'toolgroup' },
-        tool('list', 'Show as a list', () => { localStorage.setItem('flowView', 'list'); route(); }),
-        tool('target', 'Fit everything on screen', fitNow),
-        tool('search', 'Find a menu, phone or number', findSheet)),
-      h('div', { class: 'toolgroup zoom' },
-        tool('plus', 'Zoom in', () => zoomAt(1.25, viewport.clientWidth / 2, viewport.clientHeight / 2)),
-        tool('minus', 'Zoom out', () => zoomAt(0.8, viewport.clientWidth / 2, viewport.clientHeight / 2))),
-      h('div', { class: 'toolgroup' }, tool(allShut() ? 'chevron-down' : 'chevron-up', allShut() ? 'Expand everything' : 'Collapse to the first level', () => {
-        const shut = !allShut();
-        collapsed.clear();
-        if (shut) for (const r of roots) for (const k of r.kids) if (k.kids.length) collapsed.add(k.key || k.uid);
-        localStorage.setItem('flowCollapsed', JSON.stringify([...collapsed]));
-        route();
-      })));
-    const add = h('button', { class: 'map-add', type: 'button', 'aria-label': 'Add a number, menu or schedule', onclick: addSheet }, icon('plus'));
-    viewport.append(bar, add);
-    void host;
-  }
-
-  async function findSheet() {
-    const all = [...byUid.values()].filter((n) => !n.ref);
-    const q = h('input', { type: 'search', placeholder: 'Menu, phone, number…', 'aria-label': 'Search the map' });
-    const list = h('div', { class: 'group mt' });
-    let ctrl;
-    const draw = () => {
-      const t = q.value.trim().toLowerCase();
-      clear(list);
-      const hits = all.filter((n) => !t || `${n.title} ${n.sub || ''} ${n.edge || ''}`.toLowerCase().includes(t)).slice(0, 30);
-      for (const n of hits) list.append(h('button', { class: 'group-row link', type: 'button', onclick: () => { ctrl.close(null); focusNode(n.uid); } },
-        h('span', { class: 'disc sm t-' + (n.missing ? 'red' : n.color) }, icon(n.ic)), h('div', { class: 'gt' }, h('div', { class: 't' }, n.title), h('div', { class: 'muted small-text' }, [n.edge, n.sub].filter(Boolean).join(' · ')))));
-      if (!hits.length) list.append(h('div', { class: 'empty' }, 'Nothing matches'));
-    };
-    q.oninput = draw; draw();
-    await modal('Find', h('div', {}, q, list), { init: (c2) => { ctrl = c2; } });
-  }
+  let map = null;
+  const drawMap = (host) => {
+    map = createMap({ roots, key: 'flow', lit, forceOpen: !!callTrace, onOpen: inspect, findLabel: 'Find a menu, phone or number', findPlaceholder: 'Menu, phone, number…',
+      onList: () => { localStorage.setItem('flowView', 'list'); route(); },
+      afterDraw: () => {
+        const reopen = sessionStorage.getItem('flowReopen');
+        if (reopen) { sessionStorage.removeItem('flowReopen'); const n = nodesByKey.get(reopen); if (n) setTimeout(() => inspect(n), 50); }
+      } });
+    map.draw(host);
+  };
+  const focusNode = (id) => map?.focusNode(id);
 
   async function addSheet() {
     let ctrl;
-    const item = (ic, color, t, sub, fn) => h('button', { class: 'group-row link', type: 'button', onclick: async () => { ctrl.close(null); await fn(); } },
-      tile(ic, color), h('div', { class: 'gt' }, h('div', { class: 't' }, t), h('div', { class: 'muted small-text' }, sub)), h('span', { class: 'go' }, icon('chevron')));
+    const item = (ic, t, sub, fn) => h('button', { class: 'group-row link', type: 'button', onclick: async () => { ctrl.close(null); await fn(); } },
+      tile(ic), h('div', { class: 'gt' }, h('div', { class: 't' }, t), h('div', { class: 'muted small-text' }, sub)), h('span', { class: 'go' }, icon('chevron')));
     await modal('Add', h('div', { class: 'group' },
-      item('phone', 'green', 'Phone number', 'Where calls to one of your numbers go', newNumber),
-      item('tree', 'indigo', 'Call menu', '“Press 1 for…”, with submenus', async () => { const m = await editMenu(null); if (m) { toast('Menu created — connect it from a number or key'); route(); } }),
-      item('clock', 'teal', 'Schedule', 'Open hours vs. after hours, holidays', async () => { const t = await editRule(null); if (t) { toast('Schedule created'); route(); } })), { init: (c2) => { ctrl = c2; } });
+      item('phone', 'Phone number', 'Where calls to one of your numbers go', newNumber),
+      item('tree', 'Call menu', '“Press 1 for…”, with submenus', async () => { const m = await editMenu(null); if (m) { toast('Menu created — connect it from a number or key'); route(); } }),
+      item('clock', 'Schedule', 'Open hours vs. after hours, holidays', async () => { const t = await editRule(null); if (t) { toast('Schedule created'); route(); } })), { init: (c2) => { ctrl = c2; } });
   }
 
   // ---------- list (accessible alternative to the map) ----------
@@ -673,29 +606,94 @@ export async function flowPage(c, ctx) {
       h('button', { class: 'btn small', type: 'button', onclick: addSheet }, icon('plus'), 'Add'),
       h('span', { class: 'muted small-text' }, `Server time ${F.server_time}`)));
     const item = (n) => {
-      const color = n.missing ? 'red' : n.color;
       const li = h('li', { class: 'br' },
         n.edge ? h('div', { class: 'edge' + (n.live ? ' live' : '') }, h('span', { class: 'edge-label' }, n.digit ? h('kbd', { class: 'key' }, n.digit) : null, n.edge)) : null,
         h('button', { class: 'node lnode' + (n.ref ? ' ref' : ''), type: 'button', onclick: () => (n.ref ? null : inspect(n)) },
-          h('div', { class: 'node-main' }, tile(n.missing ? 'hangup' : n.ic, color), h('div', { class: 'node-text' }, h('div', { class: 'node-title' }, n.title), n.sub ? h('div', { class: 'node-sub' }, n.sub) : null),
+          h('div', { class: 'node-main' }, tile(n.missing ? 'hangup' : n.ic), h('div', { class: 'node-text' }, h('div', { class: 'node-title' }, n.title), n.sub ? h('div', { class: 'node-sub' }, n.sub) : null),
             n.ref ? null : h('span', { class: 'go' }, icon('chevron')))));
       if (n.kids.length) li.append(h('ul', { class: 'kids' }, n.kids.map(item)));
       return li;
     };
     host.append(h('div', { class: 'flow' }, roots.map((r) => h('div', { class: 'flow-root' },
-      h('button', { class: 'node root lnode', type: 'button', onclick: () => inspect(r) }, h('div', { class: 'node-main' }, tile(r.ic, r.color),
+      h('button', { class: 'node root lnode', type: 'button', onclick: () => inspect(r) }, h('div', { class: 'node-main' }, tile(r.ic),
         h('div', { class: 'node-text' }, h('div', { class: 'node-title mono-title' }, r.title), h('div', { class: 'node-sub' }, r.sub)))),
       h('ul', { class: 'kids' }, r.kids.map(item))))));
   }
 
+  // ---------- simple setups read as a sentence ----------
+  // story follows a destination while it's only "ring this, then that". A menu,
+  // schedule or anything else needs the map, and gives null.
+  function story(d, depth = 0) {
+    if (!d || d.type === 'hangup') return { steps: [], end: 'hang up' };
+    if (depth > 3) return null;
+    const e = ext(d.target);
+    if (d.type === 'voicemail') {
+      const m = mbox(d.target) || boxOf(e);
+      return m ? { steps: [], end: `go to the ${m.name} mailbox`, vm: true } : e ? { steps: [], end: `go to ${e.name}’s voicemail`, vm: true } : null;
+    }
+    if (d.type === 'extension') return e ? { steps: [[`ring ${e.name}`, `#/person/${e.id}`]], end: e.extra ? (boxOf(e) ? `go to the ${boxOf(e).name} mailbox` : `go to ${e.name}’s voicemail`) : 'hang up', vm: !!e.extra, add: e.extra ? null : () => voicemailFor(e) } : null;
+    if (d.type !== 'ringgroup') return null;
+    const g = byId('ringgroups', d.target);
+    const next = g && story(g.failover, depth + 1);
+    return next ? { ...next, steps: [[`ring ${g.name}`, '#/ringgroups', g.members.map((id) => ext(id)?.name).filter(Boolean)], ...next.steps], add: next.vm ? null : next.add || (() => voicemailAfter(g)) } : null;
+  }
+  async function voicemailFor(e) {
+    const full = (await api('GET', '/extensions')).find((x) => x.id === e.id);
+    save(() => api('PUT', '/extensions/' + e.id, { ...strip(full), voicemail: true }));
+  }
+  async function voicemailAfter(g) {
+    const boxes = [...F.mailboxes.map((m) => ({ id: m.id, name: `${m.name} · ${m.number}` })), ...F.extensions.filter((e) => e.extra)];
+    if (!boxes.length) { toast('Nobody has voicemail yet. Open someone in People & rooms and turn it on.', true); return; }
+    const f = form([{ key: 'box', label: 'Whose voicemail should take the message?', type: 'select', options: boxes.map((e) => [e.id, e.name]) }], {});
+    const ok = await modal('Add voicemail', f.el, { saveLabel: 'Add', onSave: async () => f.values() });
+    if (ok) save(() => api('PUT', `/ringgroups/${g.id}`, { number: g.number, name: g.name, members: g.members, ring_seconds: g.ring_seconds, failover: { type: 'voicemail', target: ok.box, number: '' } }));
+  }
+  function drawSimple(host, stories) {
+    for (const [r, st] of stories) {
+      const who = r.inbound.did === 'any' ? (stories.length > 1 ? 'Calls to any other number ' : 'Calls ') : `Calls to ${prettyNumber(r.inbound.did)} `;
+      const names = st.steps.flatMap((x) => x[2] || []);
+      host.append(h('div', { class: 'card story' },
+        h('p', { class: 'story-line' }, who, st.steps.map(([t, href], i) => [i ? ', then ' : '', h('a', { href }, t)]), st.steps.length ? ', then ' : '', st.end, '.'),
+        names.length ? h('p', { class: 'muted' }, `That’s ${names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' : ''}${names[names.length - 1]}.`) : null,
+        h('div', { class: 'row' }, h('button', { class: 'btn', type: 'button', onclick: r.kids[0].change }, 'Change who rings'),
+          st.add ? h('button', { class: 'btn', type: 'button', onclick: st.add }, icon('voicemail'), 'Add voicemail') : null,
+          h('button', { class: 'btn plain', type: 'button', onclick: () => editNumber(r.inbound) }, 'Edit number'))));
+    }
+    host.append(h('p', { class: 'muted' }, 'Want open hours or a “press 1 for…” menu? Press Add. ', h('button', { class: 'linkbtn', type: 'button', onclick: () => { sessionStorage.setItem('flowShow', 'map'); route(); } }, 'Show this as a map')));
+  }
+
   // ---------- page ----------
-  c.append(h('div', { class: 'page-head flow-head' }, h('div', { class: 'titles' }, h('h1', {}, 'Call flow'),
-    h('p', { class: 'lede' }, 'Where every call goes. Tap anything to see it or send its calls somewhere else.'))));
+  const pickSide = (k) => { sessionStorage.setItem('flowSide', k); sessionStorage.removeItem('flowCam'); route(); };
+  const addBtn = h('button', { class: 'btn primary', type: 'button', 'aria-label': 'Add a number, menu or schedule', onclick: addSheet }, icon('plus'), 'Add');
+  header(c, 'Where calls go', null, ...(side === 'in' && roots.length ? [addBtn] : []));
+  c.append(h('div', { class: 'tabs', role: 'group', 'aria-label': 'Which calls' }, [['in', 'Coming in'], ['out', 'Going out'], ...(houseCount || side === 'house' ? [['house', 'Star codes']] : [])].map(([k, l]) =>
+    h('button', { type: 'button', class: k === side ? 'active' : '', 'aria-pressed': k === side ? 'true' : 'false', onclick: () => pickSide(k) }, l))));
+  if (side === 'out') { outgoingView(c, F, { route }); return; }
+  const stories = side === 'in' && roots.length && roots.length <= 3 && roots.every((r) => r.inbound) ? roots.map((r) => [r, story(r.inbound.dest)]) : [];
+  const simple = stories.length > 0 && stories.every((x) => x[1]);
+  const asMap = simple && sessionStorage.getItem('flowShow') === 'map';
+  if (!simple || asMap) c.append(h('div', { class: 'explain' }, icon(side === 'in' ? 'phone' : 'hash'), h('p', {}, side === 'in'
+    ? (roots.length ? 'Follow the lines down to see what a caller reaches. Tap anything to change it.' : 'When someone calls your number, the call arrives on your phone line. Choose what rings.')
+    : ['Short numbers you dial from a phone in the house. Add more under ', h('a', { href: '#/featurecodes' }, 'Star codes'), '.'])));
   if (!roots.length) {
-    c.append(h('div', { class: 'card flow-intro' }, tile('tree', 'indigo', true),
-      h('div', {}, h('b', {}, 'Map out your calls'), h('p', { class: 'muted' }, 'Add your phone number, then send it to a schedule (open vs. after hours) or a call menu (“press 1 for…”). Menus can lead to more menus.'),
-        h('button', { class: 'btn primary mt', type: 'button', onclick: addSheet }, icon('plus'), 'Add'))));
+    if (side === 'house') { c.append(h('div', { class: 'card empty' }, 'None yet.')); return; }
+    const hasLine = F.lines.some((l) => l.enabled);
+    c.append(h('div', { class: 'card flow-intro' }, tile('phone', true),
+      h('div', {}, h('b', {}, 'Incoming calls don’t ring anything yet'), h('p', { class: 'muted' }, hasLine ? 'Start simple: have every call ring one phone or a group. You can add open hours or a “press 1 for…” menu later.' : 'You’ll also need a phone line, which is what carries calls in and out.'),
+        h('button', { class: 'btn primary mt', type: 'button', onclick: newNumber }, 'Choose what rings'), hasLine ? null : h('a', { class: 'btn mt', href: '#/trunks' }, 'Connect a phone line'))));
     return;
   }
+  if (!F.lines.some((l) => l.enabled)) c.append(h('div', { class: 'note warn mb' }, h('b', {}, 'No phone line is connected, '), 'so nobody can call in yet. ', h('a', { href: '#/trunks' }, 'Connect one')));
+  if (callTrace) {
+    traceCall();
+    c.append(traceBanner());
+    drawMap(c);
+    map.stage.classList.add('tracing');
+    const first = [...lit.keys()].find((u) => !map.byUid.get(u)?.root) || [...lit.keys()][0];
+    if (first) setTimeout(() => focusNode(first), 60);
+    return;
+  }
+  if (simple && !asMap) { drawSimple(c, stories); return; }
+  if (asMap) c.append(h('button', { class: 'linkbtn mb', type: 'button', onclick: () => { sessionStorage.removeItem('flowShow'); route(); } }, 'Back to the short version'));
   if (localStorage.getItem('flowView') === 'list') drawList(c); else drawMap(c);
 }

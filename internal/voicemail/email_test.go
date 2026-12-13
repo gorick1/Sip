@@ -2,17 +2,134 @@ package voicemail
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/gorick1/Sip/internal/mail"
+	"github.com/gorick1/Sip/internal/speech"
 	"github.com/gorick1/Sip/internal/store"
 )
+
+// shareBox puts both people (100 and 101) on a new shared box 300 with the
+// given address.
+func shareBox(t *testing.T, ml *Mailer, email string) {
+	t.Helper()
+	err := ml.Store.Update(false, func(s *store.State) error {
+		m := store.Mailbox{ID: store.NewID(), Number: "300", Name: "Family", PIN: "4321", Email: email}
+		s.Mailboxes = append(s.Mailboxes, m)
+		for i := range s.Extensions {
+			s.Extensions[i].MailboxID = m.ID
+		}
+		s.Extensions[1].Email = "other@example.com"
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A message in a shared box is e-mailed once, to the box's own address, not
+// to each person who uses it.
+func TestMailerSharedBox(t *testing.T) {
+	ml, f, spool, now := setup(t, true)
+	shareBox(t, ml, "family@example.com")
+	ml.Scan(context.Background()) // first run
+	writeMsg(t, spool, "300", "INBOX", 0, "1700000010-ab", `"Alice" <5551234>`, now.Add(-time.Minute), 20, []byte("wav"))
+	ml.Scan(context.Background())
+	ml.Scan(context.Background())
+	if len(f.sent) != 1 {
+		t.Fatalf("sent %d, want 1: %+v", len(f.sent), f.sent)
+	}
+	if m := f.sent[0]; len(m.To) != 1 || m.To[0] != "family@example.com" || !strings.Contains(m.Text, "Family (300)") {
+		t.Fatalf("%+v", m)
+	}
+}
+
+// With no address on the box, nobody gets it: not the people who use it.
+func TestMailerSharedBoxWithoutAddress(t *testing.T) {
+	ml, f, spool, now := setup(t, true)
+	shareBox(t, ml, "")
+	ml.Scan(context.Background())
+	writeMsg(t, spool, "300", "INBOX", 0, "1700000011-ab", `"Alice" <5551234>`, now.Add(-time.Minute), 20, []byte("wav"))
+	ml.Scan(context.Background())
+	if len(f.sent) != 0 {
+		t.Fatalf("sent to %+v", f.sent)
+	}
+}
+
+// Both loops walk each box exactly once, however many people use a shared one.
+func TestLoopsWalkEachBoxOnce(t *testing.T) {
+	ml, _, _, _ := setup(t, true)
+	shareBox(t, ml, "family@example.com")
+	var nums []string
+	var mails []box
+	ml.Store.Read(func(st *store.State) { nums, mails = boxNumbers(st), mailBoxes(st) })
+	if got := strings.Join(nums, ","); got != "100,101,300" {
+		t.Errorf("transcriber walks %s", got)
+	}
+	if len(mails) != 3 || mails[2] != (box{"300", "Family", "family@example.com"}) {
+		t.Errorf("mailer walks %+v", mails)
+	}
+	shareBox2 := func(email string) []box {
+		ml.Store.Update(false, func(s *store.State) error { s.Mailboxes[0].Email = email; return nil })
+		var m []box
+		ml.Store.Read(func(st *store.State) { m = mailBoxes(st) })
+		return m
+	}
+	for _, b := range shareBox2("") {
+		if b.number == "300" {
+			t.Errorf("a shared box with no address is still e-mailed: %+v", b)
+		}
+	}
+}
+
+// A message in a shared box is picked up by the transcriber.
+func TestTranscriberReadsSharedBox(t *testing.T) {
+	ml, _, spool, now := setup(t, true)
+	shareBox(t, ml, "family@example.com")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	var dials atomic.Int32
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			dials.Add(1)
+			c.Close()
+		}
+	}()
+	wav := make([]byte, 48)
+	copy(wav, "RIFF")
+	copy(wav[8:], "WAVEfmt ")
+	binary.LittleEndian.PutUint32(wav[16:], 16)
+	binary.LittleEndian.PutUint16(wav[20:], 1)
+	binary.LittleEndian.PutUint16(wav[22:], 1)
+	binary.LittleEndian.PutUint32(wav[24:], 8000)
+	binary.LittleEndian.PutUint16(wav[34:], 16)
+	copy(wav[36:], "data")
+	writeMsg(t, spool, "300", "INBOX", 0, "1700000012-ab", `"Alice" <5551234>`, now.Add(-time.Minute), 20, wav)
+	tr := &Transcriber{Store: ml.Store, Spool: spool, Dir: t.TempDir(), Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Config: func() (speech.Config, bool) { return speech.Config{WhisperAddr: ln.Addr().String()}, true }, failed: map[string]time.Time{}}
+	tr.scan(context.Background())
+	if n := dials.Load(); n != 1 {
+		t.Fatalf("transcribed %d times, want 1", n)
+	}
+}
 
 type fakeSend struct {
 	sent []mail.Message

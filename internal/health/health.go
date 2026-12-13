@@ -46,8 +46,11 @@ type Check struct {
 	Since  time.Time `json:"since"`         // when it reached this level
 	// Alert says whether this check may raise an alert; Grace is how long
 	// a problem must last first (so a blip doesn't wake anyone).
-	Alert bool          `json:"-"`
-	Grace time.Duration `json:"-"`
+	Alert bool `json:"-"`
+	// Personal says a person may be told when this goes wrong, whatever the
+	// house-wide alert settings are (an offline line or phone).
+	Personal bool          `json:"-"`
+	Grace    time.Duration `json:"-"`
 }
 
 // Alert is a problem that started or ended.
@@ -75,13 +78,16 @@ type Policy func(c Check) bool
 
 // Monitor runs the probes and raises alerts.
 type Monitor struct {
-	Probes   []Probe
-	Notify   Notifier
-	Policy   Policy        // nil = alert on Bad only
-	File     string        // alert history (JSON lines, 0600); "" = memory only
-	Interval time.Duration // default 30 s
-	Log      *slog.Logger
-	Now      func() time.Time
+	Probes []Probe
+	Notify Notifier
+	Policy Policy // nil = alert on Bad only
+	// OnPersonal is called once when a Personal check has been down past its
+	// grace time. It is separate from the house-wide alerts and their policy.
+	OnPersonal func(Alert)
+	File       string        // alert history (JSON lines, 0600); "" = memory only
+	Interval   time.Duration // default 30 s
+	Log        *slog.Logger
+	Now        func() time.Time
 
 	mu      sync.Mutex
 	state   map[string]*state
@@ -92,10 +98,11 @@ type Monitor struct {
 }
 
 type state struct {
-	level   Level
-	since   time.Time
-	alerted Level // level last alerted for; "" = none open
-	title   string
+	level    Level
+	since    time.Time
+	alerted  Level // level last alerted for; "" = none open
+	personal Level // level last passed to OnPersonal
+	title    string
 }
 
 const keepHistory = 200
@@ -145,7 +152,7 @@ func (m *Monitor) Tick(ctx context.Context) {
 	if m.state == nil {
 		m.state = map[string]*state{}
 	}
-	var due []Alert
+	var due, personal []Alert
 	seen := map[string]bool{}
 	for i := range all {
 		c := &all[i]
@@ -159,6 +166,12 @@ func (m *Monitor) Tick(ctx context.Context) {
 		}
 		s.title = c.Title
 		c.Since = s.since
+		if c.Personal && c.Level.rank() > 0 && s.personal != c.Level && now.Sub(s.since) >= c.Grace {
+			s.personal = c.Level
+			personal = append(personal, Alert{Time: now, Check: c.ID, Title: c.Title, Level: c.Level, Detail: c.Detail})
+		} else if c.Level.rank() == 0 {
+			s.personal = ""
+		}
 		switch {
 		case c.Level.rank() > 0 && c.Alert && s.alerted != c.Level && now.Sub(s.since) >= c.Grace && m.allowed(*c):
 			// A problem that's lasted long enough (or got worse/better
@@ -178,6 +191,11 @@ func (m *Monitor) Tick(ctx context.Context) {
 	sortChecks(all)
 	m.checks, m.ran = all, now
 	m.mu.Unlock()
+	if m.OnPersonal != nil {
+		for _, a := range personal {
+			m.OnPersonal(a)
+		}
+	}
 	for _, a := range due {
 		m.send(ctx, a)
 	}
@@ -205,6 +223,10 @@ func (m *Monitor) send(ctx context.Context, a Alert) {
 	}
 	m.record(a)
 }
+
+// Raise sends and records a one-off alert (911 was dialed, say): the policy
+// for checks doesn't apply, and no "OK again" follows.
+func (m *Monitor) Raise(ctx context.Context, a Alert) { m.send(ctx, a) }
 
 // Test sends a test alert through every destination.
 func (m *Monitor) Test(ctx context.Context) Alert {

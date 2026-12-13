@@ -227,8 +227,14 @@ func Identify(ua, mac string) (vendor, model string) {
 	return vendor, model
 }
 
-// Record merges a sighting into the store's discovered list. Phones that
-// are already adopted only get their IP refreshed.
+// ARP looks up the MAC an address answers to. Tests replace it.
+var ARP = LookupMAC
+
+// Record merges a sighting into the store's discovered list. A request nobody
+// has vouched for (a phone asking for its file) can add a new entry but never
+// moves a known MAC to another address: an existing entry's IP, or an adopted
+// phone's, changes only when ARP ties the new address to that MAC. An adopted
+// phone's address is otherwise set only when a file is actually served to it.
 func Record(st *store.Store, source, ip, mac, ua string) error {
 	mac = store.NormalizeMAC(mac)
 	ua = Clean(ua)
@@ -241,8 +247,8 @@ func Record(st *store.Store, source, ip, mac, ua string) error {
 	fresh := false
 	st.Read(func(s *store.State) {
 		for _, p := range s.Phones {
-			if mac != "" && p.MAC == mac && p.IP == ip {
-				fresh = true
+			if mac != "" && p.MAC == mac {
+				fresh = true // adopted phones are not touched here
 			}
 		}
 		for _, d := range s.Discovered {
@@ -254,29 +260,35 @@ func Record(st *store.Store, source, ip, mac, ua string) error {
 	if fresh {
 		return nil
 	}
+	tied := mac != "" && store.NormalizeMAC(ARP(ip)) == mac
 	return st.Update(false, func(s *store.State) error {
-		if mac != "" {
-			for i := range s.Phones {
-				if s.Phones[i].MAC == mac {
-					s.Phones[i].IP = ip
-					return nil
+		if mac != "" && !tied {
+			for _, d := range s.Discovered {
+				if d.MAC == mac && d.IP != ip {
+					return nil // already listed: only ARP can move it, and never a second entry
 				}
 			}
 		}
 		for i := range s.Discovered {
 			d := &s.Discovered[i]
-			if (mac != "" && d.MAC == mac) || (d.MAC == "" && d.IP == ip) || (mac == "" && d.IP == ip) {
-				d.LastSeen = now
-				d.IP = ip
-				if mac != "" {
-					d.MAC = mac
-				}
-				if ua != "" {
-					d.UserAgent = ua
-					d.Vendor, d.Model = vendor, model
-				}
-				return nil
+			sameIP := d.IP == ip
+			switch {
+			case mac != "" && d.MAC == mac && !sameIP && !tied:
+				continue // unreachable: handled above
+			case (mac != "" && d.MAC == mac) || (d.MAC == "" && sameIP) || (mac == "" && sameIP):
+			default:
+				continue
 			}
+			d.LastSeen = now
+			d.IP = ip
+			if mac != "" {
+				d.MAC = mac
+			}
+			if ua != "" {
+				d.UserAgent = ua
+				d.Vendor, d.Model = vendor, model
+			}
+			return nil
 		}
 		if len(s.Discovered) >= 500 {
 			return nil // bounded

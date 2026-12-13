@@ -12,7 +12,22 @@ HERE="$(cd "$(dirname "$0")/.." && pwd)"
 
 echo "==> Installing packages"
 apt-get update -q
-DEBIAN_FRONTEND=noninteractive apt-get install -y -q asterisk asterisk-core-sounds-en asterisk-moh-opsound-wav ffmpeg ca-certificates fail2ban
+DEBIAN_FRONTEND=noninteractive apt-get install -y -q asterisk asterisk-core-sounds-en asterisk-moh-opsound-wav ffmpeg ca-certificates curl fail2ban
+
+# cloudflared carries the optional internet tunnel (texts and AI tools). It
+# comes from Cloudflare's own signed apt repository. If it can't be added,
+# SipDeck still works; only the tunnel is unavailable.
+echo "==> Installing cloudflared (for the optional internet tunnel)"
+if install -d -m 0755 /usr/share/keyrings \
+   && curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg -o /usr/share/keyrings/cloudflare-main.gpg \
+   && echo 'deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main' > /etc/apt/sources.list.d/cloudflared.list \
+   && apt-get update -q \
+   && DEBIAN_FRONTEND=noninteractive apt-get install -y -q cloudflared; then
+  # SipDeck starts cloudflared itself, with the token from its settings.
+  systemctl disable --now cloudflared >/dev/null 2>&1 || true
+else
+  echo "    couldn't install cloudflared; the Connections page will say so. Everything else works."
+fi
 
 if ! command -v go >/dev/null; then
   echo "Go 1.24+ is needed (it fetches the pinned, patched toolchain automatically) to build SipDeck (https://go.dev/dl/), or copy a prebuilt binary to /usr/local/bin/sipdeck"; exit 1
@@ -80,8 +95,8 @@ sleep 2
 
 echo
 echo "==> Done. Open https://$(hostname -I | awk '{print $1}'):8443/"
-echo "    Your one-time setup token:"
-cat /var/lib/sipdeck/setup-token 2>/dev/null || journalctl -u sipdeck -n 20 --no-pager | grep -i token
+echo "    Do this now, from a computer or phone at home: the first person to open it creates the admin account."
+echo "    (Not on your home network? You'll be asked for the code in /var/lib/sipdeck/setup-token.)"
 echo
 echo "    Firewall suggestion (ufw): allow 5060/udp and 10000:20000/udp from your LAN and Telnyx;"
 echo "    allow 8443/tcp and 8088/tcp from your LAN only. Never expose 8088 or 5038 to the Internet."

@@ -23,6 +23,9 @@ type crudOpts[T any] struct {
 	present func(item T) T
 	// onDelete removes references to the deleted item (cascade).
 	onDelete func(st *store.State, id string)
+	// removeLabel names an item in front of the reason it can't be removed,
+	// like "Can't remove Family (300): ".
+	removeLabel func(item T) string
 	// dirty: whether changes affect the Asterisk configuration.
 	dirty bool
 }
@@ -113,6 +116,17 @@ func crud[T any, PT interface {
 	}))
 	s.mux.HandleFunc("DELETE /api/"+name+"/{id}", s.authed(func(w http.ResponseWriter, r *http.Request, _ *auth.Session) {
 		id := r.PathValue("id")
+		var label string
+		if o.removeLabel != nil {
+			s.Store.Read(func(st *store.State) {
+				l := list(st)
+				for i := range *l {
+					if PT(&(*l)[i]).GetID() == id {
+						label = o.removeLabel((*l)[i])
+					}
+				}
+			})
+		}
 		err := s.Store.Update(o.dirty, func(st *store.State) error {
 			l := list(st)
 			for i := range *l {
@@ -126,6 +140,9 @@ func crud[T any, PT interface {
 			}
 			return errNotFound
 		})
+		if err != nil && label != "" && store.IsValidation(err) {
+			err = &store.ValidationError{Msg: label + err.Error()}
+		}
 		if err != nil {
 			s.fail(w, err)
 			return

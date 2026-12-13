@@ -10,6 +10,31 @@ already in progress are dropped when SipDeck restarts. Downloading, installing
 and going back each ask you to confirm it's you (password or passkey within
 the last 10 minutes), and each is recorded in the activity log.
 
+**Going back to a version from before this one** can stop SipDeck from
+starting: older versions refuse settings they don't know, such as a star code
+added later. Calls keep working meanwhile, because Asterisk keeps running. If
+it happens, restore the last backup made before updating
+([BACKUPS.md](BACKUPS.md)). From this version on, unknown star codes are kept
+but not used, and unknown screening results are shown as they are, so going
+back from a later version to this one works.
+
+**Going back to the version before shared mailboxes** stops SipDeck from
+starting if any ring group, incoming rule, menu option or star code sends
+callers to a shared mailbox. Before going back, point those somewhere else.
+After going back and saving, the shared mailboxes are gone; their messages stay
+on disk under the box number. Restoring a backup made with shared mailboxes
+into the older version fails the same way.
+
+**Going back to the version before AI assistants** stops SipDeck from starting
+if any incoming rule, menu, schedule, ring group failover or star code sends
+callers to an AI assistant. Before going back, point those somewhere else, then
+delete the assistants. The "SipDeck" endpoints SipDeck made in ThunderPhone, and
+the `sip:...@sipdeck.home.arpa` entries in each agent's transfer list, stay on
+your ThunderPhone account until you remove them there. Rolling back to a version
+saved before an agent was added again brings back its old password, so calls to
+it fail. Press **Update** on the assistant, or add the agent again, to get a
+working password.
+
 ## How it stays safe
 
 SipDeck runs as the unprivileged `asterisk` user, with a read-only system, so

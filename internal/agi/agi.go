@@ -242,6 +242,20 @@ func (s *Session) MusicOnHold(class string, d time.Duration) error {
 	return err
 }
 
+// Music turns hold music on (class) or off ("") while the script waits for
+// digits, so a caller can still press keys during it.
+func (s *Session) Music(class string) error {
+	if class == "" {
+		_, _, err := s.cmd(5*time.Second, "SET", "MUSIC", "OFF")
+		return err
+	}
+	if !reFile.MatchString(class) {
+		return errors.New("invalid class")
+	}
+	_, _, err := s.cmd(5*time.Second, "SET", "MUSIC", "ON", class)
+	return err
+}
+
 var reVarName = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,31}$`)
 var reVarVal = regexp.MustCompile(`^[A-Za-z0-9 ._:@/+-]{0,80}$`)
 

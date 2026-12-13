@@ -19,6 +19,7 @@ import (
 
 	"github.com/gorick1/Sip/internal/discovery"
 	"github.com/gorick1/Sip/internal/mobile"
+	"github.com/gorick1/Sip/internal/netguard"
 	"github.com/gorick1/Sip/internal/pictures"
 	"github.com/gorick1/Sip/internal/store"
 )
@@ -32,7 +33,9 @@ type Input struct {
 	Server   string
 	Port     int
 	VMCode   string
+	Pickup   map[string]string // extension number -> number that picks it up (absent when pickup is off)
 	Intercom string            // intercom feature code prefix, e.g. *80
+	Park     string            // park star code; empty when call park is off
 	Names    map[string]string // extension number -> name (for BLF labels)
 	// Wallpaper, when set, is the absolute URL of the phone's picture and
 	// WallpaperFile the name the phone stores it under.
@@ -116,8 +119,17 @@ func BuildInput(st *store.State, ph store.Phone, server string) (Input, bool) {
 		if f.Action == "vm_own" && f.Enabled {
 			in.VMCode = f.Code
 		}
+		if f.Action == "park" && f.Enabled {
+			in.Park = f.Code
+		}
 		if f.Action == "intercom" && f.Enabled {
 			in.Intercom = f.Code
+		}
+	}
+	in.Pickup = map[string]string{}
+	for _, e := range st.Extensions {
+		if n := st.PickupNumbers(e.Number); len(n) > 0 {
+			in.Pickup[e.Number] = n[0]
 		}
 	}
 	return in, found
@@ -184,6 +196,11 @@ func dial(k store.Key, in Input) (typ, value string) {
 		return "speeddial", in.Intercom + k.Value
 	case "page", "ha":
 		return "speeddial", k.Value
+	case "park": // always the current code, whatever was stored
+		if in.Park == "" {
+			return "none", ""
+		}
+		return "park", in.Park
 	}
 	return k.Type, k.Value
 }
@@ -269,12 +286,22 @@ func yealink(in Input) string {
 	w("account.1.subscribe_mwi", "1")
 	w("account.1.subscribe_mwi_to_vm", "1")
 	w("account.1.blf.blf_list_uri", "")
+	if in.Phone.FilePass != "" {
+		w("static.auto_provision.server.username", in.Phone.FileUser)
+		w("static.auto_provision.server.password", in.Phone.FilePass)
+	}
 	w("account.1.codec.g722.enable", "1")
 	w("account.1.codec.pcmu.enable", "1")
 	if in.VMCode != "" {
 		w("voice_mail.number.1", in.VMCode)
 	}
 	w("features.direct_ip_call_enable", "0")
+	for _, k := range in.Keys {
+		if k.Type == "park" && in.Park != "" {
+			w("features.call_park.park_mode", "2") // transfer to the park code
+			break
+		}
+	}
 	for i, k := range in.Keys {
 		n := strconv.Itoa(i + 1)
 		typ, val := dial(k, in)
@@ -286,7 +313,7 @@ func yealink(in Input) string {
 		w("linekey."+n+".value", val)
 		w("linekey."+n+".label", label(k, in.Names))
 		if k.Type == "blf" {
-			w("linekey."+n+".extension", "*8") // pickup when ringing
+			w("linekey."+n+".extension", in.Pickup[k.Value]) // pickup when ringing
 		}
 	}
 	s := in.Settings
@@ -413,6 +440,15 @@ func grandstream(in Input) string {
 	set(36, e.Number)
 	set(34, e.Secret)
 	set(3, e.Name)
+	note := ""
+	if in.Phone.FilePass != "" {
+		if in.Phone.FileAuthOK {
+			set(1360, in.Phone.FileUser)
+			set(1361, in.Phone.FilePass)
+		} else {
+			note = "<!-- SipDeck: this phone's own settings-file login is not written yet; the codes are still being checked -->\n"
+		}
+	}
 	if in.VMCode != "" {
 		set(33, in.VMCode)
 	}
@@ -469,7 +505,7 @@ func grandstream(in Input) string {
 	c.Config.Version = "1"
 	c.Config.Items = items
 	out, _ := xml.MarshalIndent(c, "", " ")
-	return xml.Header + string(out) + "\n"
+	return xml.Header + note + string(out) + "\n"
 }
 
 // ---------------- Poly / Polycom ----------------
@@ -572,6 +608,9 @@ type Server struct {
 	CAProfile func(der []byte) []byte
 	// Ringtone returns a ringtone's phone-ready WAV (nil = none).
 	Ringtone func(ctx context.Context, id string) ([]byte, error)
+	// LookupMAC maps an address to a MAC through the ARP table; nil uses
+	// discovery.LookupMAC.
+	LookupMAC func(ip string) string
 
 	guard guard
 }
@@ -604,6 +643,12 @@ var (
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	// Never through the internet tunnel, whatever the allow list says
+	// (cloudflared connects from loopback). Before anything is counted.
+	if netguard.FromTunnel(r) {
+		http.Error(w, "SipDeck's phone setup port can't be opened from the internet.", http.StatusForbidden)
+		return
+	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		http.Error(w, "forbidden", http.StatusForbidden)
@@ -720,21 +765,35 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if mac == "" {
-		mac = discovery.LookupMAC(ip.String())
+		mac = s.lookupMAC(ip.String())
 	}
 	// Discovery happens before auth: knowing a phone exists is not secret,
 	// and lets an un-configured phone show up in the UI.
 	discovery.Record(s.Store, "provisioning", ip.String(), mac, ua)
 
+	// Files with no MAC in their name belong to whichever phone is asking.
+	subject := mac
+	if subject == "" {
+		s.Store.Read(func(st *store.State) {
+			for _, p := range st.Phones {
+				if p.IP == ip.String() {
+					subject = p.MAC
+				}
+			}
+		})
+	}
+	u, pw, hasAuth := r.BasicAuth()
 	var creds store.Provisioning
-	s.Store.Read(func(st *store.State) { creds = st.Provisioning })
-	u, pw, ok := r.BasicAuth()
-	if !ok || creds.Username == "" || creds.Password == "" ||
-		subtle.ConstantTimeCompare([]byte(u), []byte(creds.Username)) != 1 ||
-		subtle.ConstantTimeCompare([]byte(pw), []byte(creds.Password)) != 1 {
+	var how access
+	now := time.Now()
+	s.Store.Read(func(st *store.State) {
+		creds = st.Provisioning
+		how = decide(st, creds, u, pw, hasAuth, ip.String(), subject, kind == "mac-cfg" || kind == "grandstream" || kind == "poly-config", now, s.lookupMAC)
+	})
+	if how == accessDenied {
 		// Phones ask once without a password to get the challenge; only
 		// a wrong password counts towards blocking.
-		if ok {
+		if hasAuth {
 			s.denied(ip)
 		} else {
 			time.Sleep(100 * time.Millisecond)
@@ -743,7 +802,27 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	s.guard.ok(ip)
+	if how == accessOwn && subject != "" {
+		// The phone has moved to its own password: the window is done.
+		s.Store.Update(false, func(st *store.State) error {
+			for i := range st.Phones {
+				if st.Phones[i].MAC == subject && st.Phones[i].FilePass != "" {
+					st.Phones[i].FileUsed = true
+				}
+			}
+			kept := st.SetupWindows[:0]
+			for _, sw := range st.SetupWindows {
+				if sw.MAC != subject {
+					kept = append(kept, sw)
+				}
+			}
+			st.SetupWindows = kept
+			return nil
+		})
+	}
+	if how != accessWindow {
+		s.guard.ok(ip)
+	}
 	if kind == "common" {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Write([]byte("#!version:1.0.0.1\n## SipDeck: per-phone settings are in <mac>.cfg\n"))
@@ -780,8 +859,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if reHostHdr.MatchString(r.Host) {
-		in.SetWallpaper("http://" + creds.Username + ":" + creds.Password + "@" + r.Host)
-		in.SetRingtone("http://" + creds.Username + ":" + creds.Password + "@" + r.Host)
+		// Pictures and ringtones are fetched with the phone's own login once
+		// it has one, so the shared password can stop working for it.
+		login := creds.Username + ":" + creds.Password
+		if in.Phone.FilePass != "" {
+			login = in.Phone.FileUser + ":" + in.Phone.FilePass
+		}
+		in.SetWallpaper("http://" + login + "@" + r.Host)
+		in.SetRingtone("http://" + login + "@" + r.Host)
 		in.Phonebook = "http://" + r.Host + "/pb/" + PhonebookKey(creds)
 		in.DoorBase = "http://" + r.Host
 	}
@@ -799,7 +884,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	now := time.Now()
+	now = time.Now()
 	s.Store.Update(false, func(st *store.State) error {
 		for i := range st.Phones {
 			if st.Phones[i].MAC == mac {
@@ -812,6 +897,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.Log.Info("phone provisioned", "mac", mac, "ip", ip.String())
 	w.Header().Set("Content-Type", ctype)
 	w.Write([]byte(body))
+}
+
+func (s *Server) lookupMAC(ip string) string {
+	if s.LookupMAC != nil {
+		return s.LookupMAC(ip)
+	}
+	return discovery.LookupMAC(ip)
 }
 
 func (s *Server) allowed(ip netip.Addr) bool {

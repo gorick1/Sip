@@ -28,10 +28,8 @@ func (s *Server) mailView() map[string]any {
 	var boxes []map[string]any
 	s.Store.Read(func(st *store.State) {
 		cfg = st.Mail
-		for _, e := range st.Extensions {
-			if e.Voicemail {
-				boxes = append(boxes, map[string]any{"number": e.Number, "name": e.Name, "email": e.Email})
-			}
+		for _, b := range st.Boxes() {
+			boxes = append(boxes, map[string]any{"number": b.Number, "name": b.Name, "email": b.Email, "shared": b.Shared})
 		}
 	})
 	if cfg.Password != "" {

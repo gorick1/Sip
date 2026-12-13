@@ -1,11 +1,10 @@
 // Browser test for the Call flow map. Run it against a FRESH test install
 // (it performs first-run setup and adds sample phones, menus and schedules):
-//   SIPDECK_URL=https://127.0.0.1:8443 SIPDECK_SETUP_TOKEN_FILE=/var/lib/sipdeck/setup-token node test/e2e/callflow.js
+//   SIPDECK_URL=https://127.0.0.1:8443 SIPDECK_DATA=/var/lib/sipdeck node test/e2e/callflow.js
 // Set SIPDECK_SHOTS=/some/dir to save screenshots.
 const { chromium, devices } = require('playwright');
 const fs = require('fs');
 const URL = process.env.SIPDECK_URL || 'https://127.0.0.1:8443';
-const TOKEN = fs.readFileSync(process.env.SIPDECK_SETUP_TOKEN_FILE, 'utf8').trim();
 const SHOTS = process.env.SIPDECK_SHOTS || ''; let fails = 0;
 // Sample household: four phones, a ring group, an AI trunk, a main menu with
 // a submenu (whose * key goes back), and an open-hours schedule.
@@ -44,13 +43,12 @@ const check = (ok, m) => { console.log((ok ? 'PASS ' : 'FAIL ') + m); if (!ok) f
   const ctx = await b.newContext({ viewport: { width: 1280, height: 900 }, ignoreHTTPSErrors: true });
   const p = await ctx.newPage(); globalThis.P = p; const errs = [];
   p.on('pageerror', (e) => errs.push(e.message));
-  p.on('console', (m) => { if (m.type() === 'error' && !/service ?worker|SSL/i.test(m.text())) errs.push(m.text()); });
+  p.on('console', (m) => { if (m.type() === 'error' && !/service ?worker|SSL|status of 422/i.test(m.text())) errs.push(m.text()); });
   p.on('response', async (r) => { if (r.status() === 422) console.log('422', r.url(), await r.text()); });
   await p.goto(URL + '/');
-  await p.getByLabel('Setup token').fill(TOKEN);
-  await p.getByLabel('Admin username').fill('garrett');
+  await p.getByLabel('Username').fill('garrett');
   await p.getByLabel('Password').fill('correct horse battery');
-  await p.getByRole('button', { name: 'Create admin' }).click();
+  await p.getByRole('button', { name: 'Create account' }).click();
   await p.waitForSelector('.content');
   await p.evaluate(seed);
   await p.goto(URL + '/#/flow'); await p.locator('.flowmap').waitFor();
@@ -103,6 +101,7 @@ const check = (ok, m) => { console.log((ok ? 'PASS ' : 'FAIL ') + m); if (!ok) f
   check(await p.locator('.wire.live').count() > 0 && await p.locator('.wire.idle').count() > 0, 'active branch solid, inactive dashed');
 
   // 3. Tap a leaf (Kitchen) -> change the branch that leads to it
+  await p.getByRole('button', { name: 'Fit everything on screen' }).click(); await settle();
   await node('Kitchen').click();
   await sheet('Kitchen').getByRole('button', { name: 'Change' }).first().click();
   await p.getByRole('dialog', { name: /^Key 1 in Main menu/ }).getByLabel('Label (shown here only)').fill('Cook');
@@ -112,6 +111,7 @@ const check = (ok, m) => { console.log((ok ? 'PASS ' : 'FAIL ') + m); if (!ok) f
   check(F.ivrs.find((m) => m.name === 'Main menu').options.find((o) => o.digit === '1').label === 'Cook', 'renamed key 1 from the leaf’s sheet');
 
   // 4. Remove a key
+  await p.getByRole('button', { name: 'Fit everything on screen' }).click(); await settle();
   await node('AI concierge').click();
   await sheet('AI concierge').getByRole('button', { name: 'Change' }).first().click();
   await p.locator('.modal').getByRole('button', { name: 'Remove this key' }).click();
@@ -121,6 +121,7 @@ const check = (ok, m) => { console.log((ok ? 'PASS ' : 'FAIL ') + m); if (!ok) f
   check(!F.ivrs.find((m) => m.name === 'Main menu').options.some((o) => o.digit === '3'), 'removed key 3');
 
   // 5. Collapse/expand with the junction dot
+  await p.getByRole('button', { name: 'Fit everything on screen' }).click(); await settle();
   const before = await p.locator('.fnode').count();
   await p.getByRole('button', { name: /Hide branches under Family/ }).first().click();
   const after = await p.locator('.fnode').count();
@@ -141,8 +142,8 @@ const check = (ok, m) => { console.log((ok ? 'PASS ' : 'FAIL ') + m); if (!ok) f
   // 7. Add a catch-all number from the + button
   await p.getByRole('button', { name: 'Add a number, menu or schedule' }).click();
   await sheet('Add').getByRole('button', { name: /Phone number/ }).click();
-  await p.locator('.modal').getByLabel('Name').fill('Catch all');
-  await p.locator('.modal').getByLabel('Phone number').fill('any');
+  await p.locator('.modal').getByLabel('Name', { exact: true }).fill('Catch all');
+  check(await p.locator('.modal').getByText('No need to type it.').isVisible() && await p.locator('.modal input[value=any]').isChecked(), 'catch-all needs no number typed');
   await p.locator('.modal').getByRole('button', { name: 'Next' }).click();
   await p.locator('.modal').getByRole('button', { name: 'Schedule' }).click();
   await p.locator('.modal').getByLabel('Which one').selectOption({ label: 'Holiday mode' });
@@ -155,7 +156,94 @@ const check = (ok, m) => { console.log((ok ? 'PASS ' : 'FAIL ') + m); if (!ok) f
   await p.getByRole('button', { name: 'Show as a list' }).click();
   await p.getByRole('button', { name: 'Show as a map' }).waitFor();
   check(await p.locator('.flow-root').count() >= 3, 'list view shows every number');
+  check(!(await p.locator('.flow').innerText()).includes('Dial 700'), 'numbers dialled inside the house are on their own tab');
   await p.getByRole('button', { name: 'Show as a map' }).click(); await p.locator('.flowmap').waitFor();
+
+  // 9. Changing where a number goes keeps its spam setting.
+  const kids = F.inbound.find((r) => r.name === 'Kids line');
+  const find = async (t) => {
+    await p.getByRole('button', { name: 'Find a menu, phone or number' }).click();
+    await sheet('Find').getByLabel('Search the map').fill(t);
+    await sheet('Find').locator('.group-row').first().click();
+    await settle();
+  };
+  await find('Kids line');
+  await node('\\(555\\) 987-6543').click();
+  await p.getByRole('dialog').getByRole('button', { name: 'Edit' }).click();
+  await p.locator('#num-screen').uncheck();
+  await p.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
+  await settle();
+  await find('Kids line');
+  await node('\\(555\\) 987-6543').click();
+  await p.getByRole('dialog').getByRole('button', { name: 'Change' }).first().click();
+  await p.locator('.modal').last().getByRole('button', { name: 'Hold music' }).waitFor();
+  await p.locator('.modal').last().getByRole('button', { name: 'Ring a phone' }).click();
+  await p.locator('.modal').last().getByRole('button', { name: 'Save' }).click();
+  await settle();
+  F = await flow();
+  const k2 = F.inbound.find((r) => r.id === kids.id);
+  check(k2.skip_screening === true && k2.dest.type === 'extension' && k2.did === kids.did, 'number edited; spam setting survives a new destination');
+
+  // 10. Calls going out.
+  const post = (pth, body, m = 'POST') => p.evaluate(async ([pth, body, m]) => { const s = await (await fetch('/api/session')).json();
+    return (await fetch('/api' + pth, { method: m, headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': s.csrf }, body: JSON.stringify(body) })).json(); }, [pth, body, m]);
+  await p.getByRole('button', { name: 'Going out' }).click();
+  await p.getByText('No phone line yet').waitFor();
+  check(await p.getByText('You don’t enter numbers here.').isVisible(), 'explains outgoing calls');
+  await post('/trunks', { kind: 'telnyx', name: 'Main line', host: 'sip.telnyx.com', port: 5060, transport: 'udp', codecs: ['ulaw'], enabled: true, register: true, e164: true, username: 'u', secret: 'secret-1234567', caller_id_num: '+15551234567', match: [], headers: [] });
+  await p.reload();
+  await p.locator('#out-allow').click();
+  await p.locator('.out-rule').nth(1).waitFor();
+  F = await flow();
+  check(F.outbound.length === 2 && F.emergency && !JSON.stringify(F).includes('secret-1234567'), 'one press allows 911, US and Canada');
+  check(/US and Canada[\s\S]*Main line[\s\S]*\(555\) 123-4567/.test(await p.locator('.out-rule').nth(1).innerText()), 'rule reads: dialled, line, number shown');
+  const tryIt = async (n) => { const d = p.waitForResponse(/flow\/try/); await p.locator('#try-num').fill(n); await p.getByRole('button', { name: 'Check' }).click(); await d; await p.waitForTimeout(150); return p.locator('#try-out').innerText(); };
+  check(/Goes out on Main line/.test(await tryIt('555 234 5678')), 'try an outside number');
+  check(/Rings Office/.test(await tryIt('102')), 'try an inside number');
+  check(/Nothing happens/.test(await tryIt('01144207946')), 'try a number no rule covers');
+  check(/digits/.test(await tryIt('abc')), 'letters are explained');
+  if (SHOTS) await p.screenshot({ path: `${SHOTS}/callflow-out.png`, fullPage: true });
+  await p.locator('.out-rule').nth(1).getByRole('button', { name: 'Change' }).click();
+  await p.getByRole('dialog').locator('label.choice', { hasText: 'Other countries' }).locator('input').check();
+  await p.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
+  await p.locator('.out-main', { hasText: 'Other countries' }).waitFor();
+  check((await flow()).outbound[1].patterns.includes('011.'), 'rule changed without typing patterns');
+  await p.getByRole('button', { name: 'More for Emergency 911' }).click();
+  await p.getByRole('menuitem', { name: 'Remove' }).click();
+  await p.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
+  await p.locator('#out-911').click();
+  await p.locator('#out-911').waitFor({ state: 'detached' });
+  check((await flow()).emergency, 'warns when 911 is missing, and fixes it');
+  await p.getByRole('button', { name: 'Coming in' }).click(); await p.locator('.flowmap').waitFor();
+
+  // 11. Shared mailboxes
+  const mb = await post('/mailboxes', { number: '300', name: 'Downstairs', pin: '', email: '' });
+  const kit = (await p.evaluate(() => fetch('/api/extensions').then((r) => r.json()))).find((e) => e.number === '101');
+  const { id: kitId, ...kitBody } = kit;
+  await post('/extensions/' + kitId, { ...kitBody, mailbox_id: mb.id }, 'PUT');
+  await p.reload(); await p.locator('.flowmap').waitFor();
+  F = await flow();
+  check(F.mailboxes.length === 1 && F.mailboxes[0].id === mb.id && F.mailboxes[0].number === '300', 'the map data lists the shared mailbox');
+  check(F.extensions.find((e) => e.number === '101').box === mb.id && !F.extensions.find((e) => e.number === '102').box, 'and says whose voicemail goes there');
+  await p.getByRole('button', { name: 'Fit everything on screen' }).click(); await settle();
+  await find('Whole house');
+  await node('Whole house').click();
+  await sheet('Whole house').locator('.group-row', { hasText: 'If nobody answers' }).getByRole('button', { name: 'Change' }).click();
+  await p.locator('.modal').last().getByRole('button', { name: 'Voicemail' }).click();
+  const offered = await p.locator('.modal').last().getByLabel('Which one').locator('option').allInnerTexts();
+  check(offered.includes('Downstairs · 300') && offered.some((t) => /Kitchen/.test(t)), 'the voicemail choice offers shared boxes and people');
+  await p.locator('.modal').last().getByLabel('Which one').selectOption({ label: 'Downstairs · 300' });
+  await p.locator('.modal').last().getByRole('button', { name: 'Save' }).click();
+  await settle();
+  F = await flow();
+  check(F.ringgroups.find((g) => g.name === 'Whole house').failover.target === mb.id, 'a ring group can end in a shared mailbox');
+  check(await sheet('Whole house').getByText('Voicemail for Downstairs · 300').isVisible(), 'and its text names the box');
+  await sheet('Whole house').getByRole('button', { name: 'Done' }).click();
+  await find('Kids line'); // the Kids line rings the group
+  check(await node('Downstairs voicemail').count() > 0, 'the map draws the shared box as a voicemail box');
+  await p.getByRole('button', { name: 'Going out' }).click();
+  check(/Downstairs/.test(await tryIt('300')), '“What happens if I dial” names the shared mailbox');
+  await p.getByRole('button', { name: 'Coming in' }).click(); await p.locator('.flowmap').waitFor();
 
   const ap = await p.evaluate(() => fetch('/api/session').then((r) => r.json()).then((s) => fetch('/api/apply', { method: 'POST', headers: { 'X-CSRF-Token': s.csrf } })).then((r) => r.status));
   check(ap === 200, 'apply renders the new config');

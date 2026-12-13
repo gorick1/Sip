@@ -10,8 +10,10 @@ It needs no internet access, no domain name and no paid service.
 
 ## Trusting it
 
-Open **Security → Secure connection**. It shows the CA's fingerprint, the
-names and addresses the certificate covers, when it renews, and a QR code.
+Open **Security** on the device. **Trust SipDeck on this device** shows the
+download and the steps for it. **Other devices** has the rest and a QR code for
+iPhones; **Certificate details** has the CA's fingerprint, the names and
+addresses the certificate covers, when it renews, and **Renew now**.
 
 | Device | Steps |
 |---|---|
@@ -60,7 +62,7 @@ SipDeck checks every hour and re-issues the server certificate when:
 - the box's LAN address changes (for example a new DHCP lease).
 
 The CA itself lasts 10 years and doesn't change, so devices stay trusted.
-**Renew now** on the Security page re-issues the certificate on demand (it is
+**Renew now** (Security → Certificate details) re-issues the certificate on demand (it is
 recorded in the activity log). Public addresses are never put in the
 certificate.
 

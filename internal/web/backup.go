@@ -340,7 +340,8 @@ func (s *Server) handleRestoreUpload(w http.ResponseWriter, r *http.Request, ses
 	if changes == nil {
 		changes = []backup.Change{}
 	}
-	jsonOut(w, http.StatusOK, map[string]any{"token": tok, "manifest": st.Manifest, "current": backup.Counts(cur), "changes": changes})
+	jsonOut(w, http.StatusOK, map[string]any{"token": tok, "manifest": st.Manifest, "current": backup.Counts(cur), "changes": changes,
+		"tunnel_on": st.State.Tunnel != nil && st.State.Tunnel.Enabled})
 }
 
 func (s *Server) handleRestoreCancel(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
@@ -367,13 +368,24 @@ func (s *Server) handleRestoreConfirm(w http.ResponseWriter, r *http.Request, se
 		return
 	}
 	defer sr.st.Remove()
+	// The texts are merged, not overwritten, so a damaged current file stops
+	// the restore before anything changes.
+	if s.Texting != nil {
+		if d := s.Texting.Msgs.Damaged(); d != "" {
+			jsonErr(w, http.StatusUnprocessableEntity, "The restore can't go ahead: "+d)
+			return
+		}
+	}
 	// Configuration first: if it doesn't validate here, nothing has changed.
 	err := s.Store.Update(true, func(st *store.State) error {
 		next := store.Snapshot(sr.st.State)
+		backup.KeepTexting(next, st, false)    // an admin's "no more texts" or new cell stands
+		backup.KeepToolTokens(next, st, false) // a token revoked now stays revoked
 		if !in.Accounts {
 			next.Users = st.Users
 		}
 		next.AppliedAt = st.AppliedAt
+		next.EmergencyUntil = st.EmergencyUntil // 911 may still call back
 		*st = *next
 		return nil
 	})
@@ -386,6 +398,11 @@ func (s *Server) handleRestoreConfirm(w http.ResponseWriter, r *http.Request, se
 		return
 	}
 	n, ferr := sr.st.RestoreFiles(s.backupSources())
+	if b, ok := sr.st.TextingFile(); ok && s.Texting != nil {
+		if err := s.Texting.Msgs.MergeRestored(b); err != nil {
+			s.Log.Warn("merging the restored texts failed", "err", err)
+		}
+	}
 	if s.OnRestore != nil {
 		s.OnRestore()
 	}

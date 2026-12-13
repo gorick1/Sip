@@ -98,7 +98,7 @@ to their own ring.
 | Speaker plays in Music Assistant but phones stay quiet | Asterisk must be running; the page group must have phones; phones must be set to answer intercom & pages (Phone settings). |
 | Hold music plays the backup files | Music Assistant was unreachable or slow to start; see the SipDeck log (`journalctl -u sipdeck`). |
 | Speaker connects but never plays; log says `refused stream from another host` | Music Assistant told the speaker to fetch audio from a different address than the one SipDeck connects to. In Music Assistant's settings, set the published IP to the address SipDeck uses for it. |
-| Ringtone doesn't change on the phone | Yealink only; re-sync the phone (Phones → Re-sync) so it fetches its settings now. |
+| Ringtone doesn't change on the phone | Yealink only; re-sync the phone (Desk phones) so it fetches its settings now. |
 
 ## Security
 

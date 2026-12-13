@@ -25,16 +25,16 @@ type FieldChange struct {
 }
 
 // Sections that are not compared: runtime data or kept on rollback.
-var skipSections = map[string]bool{"version": true, "dirty": true, "applied_at": true, "users": true, "discovered": true,
+var skipSections = map[string]bool{"version": true, "dirty": true, "applied_at": true, "emergency_until": true, "users": true, "discovered": true,
 	"screen_log": true, "wakeup_calls": true, "provisioning": true, "contacts": true, "screen_list": true, "media": true, "pictures": true,
-	"backup": true, "mail": true, "sip_guard": true, "alerts": true}
+	"backup": true, "setup_windows": true, "phone_admin": true, "mail": true, "sip_guard": true, "alerts": true, "thunderphone": true, "tunnel": true, "texting": true}
 
 var sectionNames = map[string]string{
-	"settings": "Settings", "extensions": "Extensions", "ring_groups": "Ring groups", "phones": "Phones",
-	"key_profiles": "Key layouts", "setting_profiles": "Phone setting profiles", "trunks": "Trunks",
-	"outbound_routes": "Outbound routes", "inbound_routes": "Inbound routes", "ivrs": "Call menus",
+	"settings": "Settings", "extensions": "People & rooms", "mailboxes": "Shared mailboxes", "assistants": "AI assistants", "ring_groups": "Ring groups", "phones": "Phones",
+	"key_profiles": "Phone buttons", "setting_profiles": "Saved phone settings", "trunks": "Phone lines",
+	"outbound_routes": "Outgoing calls", "inbound_routes": "Incoming calls", "ivrs": "Call menus",
 	"page_groups": "Page groups", "ha_actions": "Home Assistant buttons", "screening": "Spam screening",
-	"doorbells": "Doorbells", "time_rules": "Schedules", "feature_codes": "Feature codes",
+	"doorbells": "Doorbells", "time_rules": "Schedules", "feature_codes": "Star codes",
 	"moh_classes": "Hold music", "wakeup": "Wake-up calls", "speech": "Voices",
 }
 
@@ -107,7 +107,7 @@ func fieldDiff(a, b map[string]any) []FieldChange {
 	sort.Strings(names)
 	var out []FieldChange
 	for _, k := range names {
-		if eq(a[k], b[k]) {
+		if eq(a[k], b[k]) || k == "file_used" || k == "integrations" || k == "tool_token_at" || k == "file_auth_ok" {
 			continue
 		}
 		fc := FieldChange{Field: strings.ReplaceAll(k, "_", " "), From: show(a[k]), To: show(b[k])}

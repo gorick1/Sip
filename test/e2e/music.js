@@ -2,7 +2,7 @@
 // and ringtones. Run it against a FRESH test install, with the fake Music
 // Assistant (test/fakema) built:
 //   go build -o /tmp/fakema ./test/fakema
-//   SIPDECK_URL=https://127.0.0.1:8443 SIPDECK_SETUP_TOKEN_FILE=/var/lib/sipdeck/setup-token \
+//   SIPDECK_URL=https://127.0.0.1:8443 SIPDECK_DATA=/var/lib/sipdeck \
 //   SIPDECK_FAKEMA=/tmp/fakema SIPDECK_PROV=http://127.0.0.1:8088 node test/e2e/music.js
 // Asterisk isn't needed: the test checks what reaches Music Assistant.
 const { chromium, devices } = require('playwright');
@@ -10,7 +10,6 @@ const fs = require('fs');
 const http = require('http');
 const { spawn } = require('child_process');
 const URL = process.env.SIPDECK_URL || 'https://127.0.0.1:8443';
-const TOKEN = fs.readFileSync(process.env.SIPDECK_SETUP_TOKEN_FILE, 'utf8').trim();
 const PROV = process.env.SIPDECK_PROV || 'http://127.0.0.1:8088';
 const SHOTS = process.env.SIPDECK_SHOTS || '';
 const MA_TOKEN = 'ma-token-abcdefghijklmnopqrstuvwxyz';
@@ -34,10 +33,9 @@ const maState = async () => JSON.parse((await getJSON('http://127.0.0.1:18095/st
   p.on('dialog', (d) => { errs.push('unexpected dialog: ' + d.message()); d.dismiss(); });
   p.on('console', (m) => { if (m.type() === 'error' && !/service ?worker|SSL|status of 4\d\d|status of 50[23]/i.test(m.text())) errs.push(m.text()); });
   await p.goto(URL + '/');
-  await p.getByLabel('Setup token').fill(TOKEN);
-  await p.getByLabel('Admin username').fill('garrett');
+  await p.getByLabel('Username').fill('garrett');
   await p.getByLabel('Password').fill('correct horse battery');
-  await p.getByRole('button', { name: 'Create admin' }).click();
+  await p.getByRole('button', { name: 'Create account' }).click();
   await p.waitForSelector('.content');
   const api = (m, path, body) => p.evaluate(async ([m, path, body]) => {
     const s = await (await fetch('/api/session')).json();

@@ -20,12 +20,16 @@ import (
 	"time"
 
 	"github.com/gorick1/Sip/internal/agi"
+	"github.com/gorick1/Sip/internal/aitools"
+	"github.com/gorick1/Sip/internal/alerts"
 	"github.com/gorick1/Sip/internal/ami"
 	"github.com/gorick1/Sip/internal/audit"
 	"github.com/gorick1/Sip/internal/backup"
 	"github.com/gorick1/Sip/internal/calls"
+	"github.com/gorick1/Sip/internal/cloudflare"
 	"github.com/gorick1/Sip/internal/config"
 	"github.com/gorick1/Sip/internal/discovery"
+	"github.com/gorick1/Sip/internal/emergency"
 	"github.com/gorick1/Sip/internal/gen"
 	"github.com/gorick1/Sip/internal/ha"
 	"github.com/gorick1/Sip/internal/health"
@@ -34,13 +38,17 @@ import (
 	"github.com/gorick1/Sip/internal/mobile"
 	"github.com/gorick1/Sip/internal/music"
 	"github.com/gorick1/Sip/internal/pbx"
+	"github.com/gorick1/Sip/internal/phones"
+	"github.com/gorick1/Sip/internal/phonesetup"
 	"github.com/gorick1/Sip/internal/pictures"
 	"github.com/gorick1/Sip/internal/provision"
 	"github.com/gorick1/Sip/internal/screen"
 	"github.com/gorick1/Sip/internal/sipguard"
 	"github.com/gorick1/Sip/internal/speech"
 	"github.com/gorick1/Sip/internal/store"
+	"github.com/gorick1/Sip/internal/texting"
 	"github.com/gorick1/Sip/internal/tlsca"
+	"github.com/gorick1/Sip/internal/tunnel"
 	"github.com/gorick1/Sip/internal/voicemail"
 	"github.com/gorick1/Sip/internal/wakeup"
 	"github.com/gorick1/Sip/internal/web"
@@ -111,6 +119,10 @@ func run(log *slog.Logger) error {
 	p := &pbx.PBX{Store: st, AMI: amiClient, Media: conv, AsteriskDir: cfg.AsteriskDir,
 		Paths: gen.Paths{SoundsDir: cfg.SoundsDir, AGIAddr: cfg.AGIListenAddr, AudioAddr: cfg.DoorAudioAddr,
 			SelfExe: self, HoldHub: cfg.MusicHoldAddr}}
+	// After an update the generated files may differ from what is on disk: offer an Apply.
+	if err := p.MarkStale(); err != nil {
+		log.Warn("couldn't check whether the phone system's files are up to date", "err", err)
+	}
 
 	// Music Assistant: page groups as speakers, playlists as hold music.
 	musicMgr := &music.Manager{Store: st, PBX: p, FFmpeg: cfg.FFmpegPath, SoundsDir: cfg.SoundsDir, AudioAddr: cfg.MusicAudioAddr, Log: log}
@@ -127,7 +139,7 @@ func run(log *slog.Logger) error {
 		go l.serve(ln)
 	}
 	musicMgr.Start(ctx)
-	st.OnChange = func() { go musicMgr.Reload() }
+	st.AddOnChange(func() { go musicMgr.Reload() })
 	amiClient.Subscribe(musicMgr.OnAMI)
 	wk := wakeup.New(st, p, cfg.SoundsDir, cfg.TimeZone, log)
 	screener := &screen.Service{Store: st, SoundsDir: cfg.SoundsDir, Log: log}
@@ -170,6 +182,49 @@ func run(log *slog.Logger) error {
 	go guard.Run(ctx)
 	amiClient.Subscribe(func(m ami.Message) { guard.OnAMI(m) })
 
+	host, _ := os.Hostname()
+	auditLog := &audit.Log{Dir: filepath.Join(cfg.DataDir, "audit")}
+	// Texting: one gate every text goes out through.
+	texter := &texting.Sender{
+		P:      texting.Live{State: st.Snapshot, BaseURL: cfg.TelnyxURL},
+		Msgs:   &texting.Messages{Path: filepath.Join(cfg.DataDir, "texting", "messages.json")},
+		State:  st.Snapshot,
+		Update: func(f func(*store.State) error) error { return st.Update(false, f) },
+		Audit: func(action, detail string) {
+			auditLog.Add(audit.Entry{User: "Texting", Action: action, Target: detail, Kind: "change", OK: !strings.HasPrefix(action, "Refused") && !strings.HasPrefix(action, "Couldn't")})
+		},
+		Async: true,
+	}
+
+	// Per-person alerts: who is told about missed calls, voicemail, 911 and so on.
+	alertRouter := &alerts.Router{
+		State: st.Snapshot,
+		Text: func(ctx context.Context, extID, text, reason string, urgent bool) error {
+			s := st.Snapshot()
+			if !s.TextingReady() || len(s.Texting.Numbers) == 0 {
+				return errors.New("Texting isn't set up. Set it up under Connections.")
+			}
+			if urgent {
+				return texter.ToPersonUrgent(ctx, extID, s.Texting.Numbers[0].Number, text, reason)
+			}
+			return texter.ToPerson(ctx, extID, s.Texting.Numbers[0].Number, text, reason)
+		},
+		Email: func(ctx context.Context, to, subject, body string) error {
+			return (&mail.Sender{Settings: st.Snapshot().Mail, Hostname: host}).Send(ctx, mail.Message{To: []string{to}, Subject: subject, Text: body})
+		},
+		Notify: func(ctx context.Context, service, title, body, tag string) error {
+			s := st.Snapshot().Settings
+			return ha.Notify(ctx, ha.BaseURL(s), s.HAToken, service, title, body, tag)
+		},
+		Webhook: func(ctx context.Context, body map[string]any) error {
+			return health.PostJSON(ctx, st.Snapshot().Settings.HAWebhookURL, body)
+		},
+		Audit: func(action, detail string) {
+			auditLog.Add(audit.Entry{User: "Alerts", Action: action, Target: detail, Kind: "change", OK: action == "911 alert sent"})
+		},
+		Loc: cfg.TimeZone,
+	}
+
 	haButtons := &ha.Buttons{Store: st, Log: log}
 	pics := &pictures.Store{Dir: filepath.Join(cfg.DataDir, "pictures")}
 	appLinks := mobile.NewTokens()
@@ -199,6 +254,10 @@ func run(log *slog.Logger) error {
 			return func(ctx context.Context, pcm []byte, rate int) (string, error) {
 				return w.Transcribe(ctx, pcm, rate, c.Language)
 			}
+		},
+		OnPress: func(d store.Doorbell) {
+			alertRouter.Raise(context.Background(), alerts.Event{Kind: alerts.KindDoorbell, Title: d.Name + ": someone's at the door",
+				Key: "door-" + d.ID + "-" + time.Now().Format(time.RFC3339)})
 		},
 		OnVisit: func(v door.Visit) {
 			var url string
@@ -230,19 +289,19 @@ func run(log *slog.Logger) error {
 			doors.OnAMI(m)
 		}
 	})
-	host, _ := os.Hostname()
 	backups := &backup.Scheduler{Store: st, Src: backup.Sources{DataDir: cfg.DataDir, SoundsDir: cfg.SoundsDir, VoicemailDir: cfg.VoicemailDir},
 		TZ: cfg.TimeZone, Log: log, Host: host}
 	go backups.Loop(ctx)
 	// Loaded on first use; old months are pruned then and at each new month.
 	history := &calls.History{Dir: filepath.Join(cfg.DataDir, "calls")}
 	amiClient.Subscribe(history.OnAMI)
+	history.Subscribe((&alerts.Calls{State: st.Snapshot, Raise: alertRouter.Raise}).OnRecord)
 	go func() {
 		route := func(ctx context.Context, a *agi.Session) error {
 			switch a.Path {
 			case "ha":
 				return haButtons.Handle(ctx, a)
-			case "screen", "screen-block":
+			case "screen", "screen-block", "ai-first":
 				return screener.Handle(ctx, a)
 			case "door":
 				return doors.HandleAGI(ctx, a)
@@ -254,7 +313,8 @@ func run(log *slog.Logger) error {
 		}
 	}()
 
-	// First run: create a one-time setup token.
+	// First run. On the home network the first visitor just creates the
+	// account; the code is only asked for from anywhere else.
 	var setupToken string
 	needsSetup := false
 	st.Read(func(s *store.State) { needsSetup = len(s.Users) == 0 })
@@ -264,7 +324,7 @@ func run(log *slog.Logger) error {
 		if err := os.WriteFile(tokFile, []byte(setupToken+"\n"), 0o600); err != nil {
 			return err
 		}
-		log.Warn("FIRST RUN: open the web UI and enter this setup token", "token", setupToken, "file", tokFile)
+		log.Warn("FIRST RUN: open the web page from your home network to create the first account", "code_if_asked", tokFile)
 	} else {
 		os.Remove(filepath.Join(cfg.DataDir, "setup-token"))
 	}
@@ -293,6 +353,16 @@ func run(log *slog.Logger) error {
 			return (&mail.Sender{Settings: c, Hostname: host}).Send(ctx, m)
 		}}
 	go vmMail.Run(ctx)
+	// New voicemail alerts for the people who chose them, whether or not voicemail e-mail is on.
+	vmAlerts := &alerts.Voicemail{State: st.Snapshot, Spool: cfg.VoicemailDir, Raise: alertRouter.Raise,
+		Once:       &alerts.Once{File: filepath.Join(cfg.DataDir, "alerts-sent.json")},
+		Warn:       func(msg string) { alertRouter.Audit("Voicemail alerts", msg) },
+		Transcript: tr.Transcript, Transcribe: func() bool {
+			on := false
+			st.Read(func(s *store.State) { on = s.Speech.Transcribe && s.Speech.WhisperHost != "" })
+			return on
+		}}
+	go vmAlerts.Run(ctx)
 
 	// Trusted HTTPS: SipDeck's own certificate authority, unless a
 	// certificate was configured or a TLS proxy sits in front.
@@ -308,6 +378,25 @@ func run(log *slog.Logger) error {
 		}
 		go tlsMgr.Run(ctx.Done())
 	}
+
+	// The internet tunnel: cloudflared carries traffic to the public door.
+	tunnelRun := &tunnel.Runner{Bin: cfg.CloudflaredPath, Log: log}
+	if _, port, err := net.SplitHostPort(cfg.PublicListenAddr); err == nil && port != "" {
+		tunnelRun.Origin = "http://localhost:" + port // the public door
+	}
+	applyTunnel := func() {
+		var t *store.Tunnel
+		st.Read(func(s *store.State) {
+			if s.Tunnel != nil {
+				c := *s.Tunnel
+				t = &c
+			}
+		})
+		tunnelRun.Apply(t)
+	}
+	applyTunnel()
+	st.AddOnChange(applyTunnel) // every save, and so every restore
+	defer tunnelRun.Close()
 
 	// Health checks and alerts.
 	certPath := func() string {
@@ -335,6 +424,13 @@ func run(log *slog.Logger) error {
 		}
 	}
 	monitor := &health.Monitor{Log: log, File: filepath.Join(cfg.DataDir, "alerts.jsonl"), Notify: dest.Deliver, Policy: dest.Policy,
+		OnPersonal: func(a health.Alert) {
+			if strings.HasPrefix(a.Check, "phone-") || strings.HasPrefix(a.Check, "trunk-") {
+				thing := strings.TrimSuffix(strings.TrimSuffix(a.Title, " is offline"), " isn't signed in")
+				alertRouter.Raise(context.Background(), alerts.Event{Kind: alerts.KindOffline, Title: thing + " is offline", Body: a.Detail,
+					Key: a.Check + "-" + a.Time.Format(time.RFC3339)})
+			}
+		},
 		Probes: []health.Probe{
 			health.AsteriskProbe(st, amiClient.Connected),
 			health.TrunkProbe(st, amiClient.Connected, p.Registrations),
@@ -369,6 +465,8 @@ func run(log *slog.Logger) error {
 				}
 				return
 			}),
+			health.TextingProbe(st, texter.Msgs.Damaged),
+			health.TunnelProbe(st, func() string { return tunnelRun.Status().State }),
 			health.MailProbe(st, func() health.MailStatus {
 				s := vmMail.Status()
 				return health.MailStatus{LastSent: s.LastSent, LastError: s.LastError, LastErrorAt: s.LastErrorAt}
@@ -384,11 +482,50 @@ func run(log *slog.Logger) error {
 					}},
 			}, nil),
 		}}
+	// 911 calls: let 911 call back, and tell the house.
+	sos := &emergency.Watcher{Store: st, Raise: func(ctx context.Context, a health.Alert) {
+		// The people who chose 911 alerts first (it never blocks), then the house-wide alert.
+		alertRouter.Raise(ctx, alerts.Event{Kind: alerts.KindEmergency, Title: a.Title, Body: a.Detail, Key: a.Check})
+		monitor.Raise(ctx, a)
+	}, Loc: cfg.TimeZone, Now: time.Now, Log: log}
+	amiClient.Subscribe(sos.OnAMI)
 	go monitor.Run(ctx)
 
-	webSrv := &web.Server{Health: monitor, Version: version, TLS: tlsMgr, Cfg: cfg, Store: st, PBX: p, Media: conv, Wakeup: wk, Log: log, Static: webui.FS(), SetupToken: setupToken, Transcriber: tr, Mailer: vmMail, SIPGuard: guard, Audit: &audit.Log{Dir: filepath.Join(cfg.DataDir, "audit")}, HA: haButtons, Pictures: pics, Mobile: appLinks, Door: doors, Calls: history, Music: musicMgr,
-		Versions: &backup.Versions{Dir: filepath.Join(cfg.DataDir, "versions")}, Backups: backups,
+	pbxAddr := func() string {
+		h := cfg.PBXHost
+		st.Read(func(s *store.State) {
+			if s.Settings.PBXHost != "" {
+				h = s.Settings.PBXHost
+			}
+		})
+		return h
+	}
+	// Phone setup jobs: they reach phones only inside the networks that may
+	// fetch settings files, and tell phones where SipDeck's settings server is.
+	if len(cfg.ProvAllowCIDRs) > 0 {
+		phones.Networks = cfg.ProvAllowCIDRs
+	}
+	phoneSetup := &phonesetup.Manager{Store: st, PBX: p, Dir: cfg.DataDir, Log: log, FileURL: func(vendor string) string {
+		_, port, _ := net.SplitHostPort(cfg.ProvListenAddr)
+		hp := net.JoinHostPort(pbxAddr(), port)
+		if vendor == "grandstream" {
+			return hp // the phone adds the protocol and file name itself
+		}
+		return "http://" + hp
+	}}
+	if v := os.Getenv("SIPDECK_PHONE_HTTP_PORT"); v != "" {
+		fmt.Sscan(v, &phones.HTTPPort)
+	}
+	if v := os.Getenv("SIPDECK_PHONE_HTTPS_PORT"); v != "" {
+		fmt.Sscan(v, &phones.HTTPSPort)
+	}
+	if err := phoneSetup.Load(); err != nil {
+		log.Warn("couldn't read earlier phone setups", "err", err)
+	}
+	webSrv := &web.Server{Texting: texter, Alerts: alertRouter, Health: monitor, Version: version, TLS: tlsMgr, Cfg: cfg, Store: st, PBX: p, Media: conv, Wakeup: wk, Log: log, Static: webui.FS(), SetupToken: setupToken, Transcriber: tr, Mailer: vmMail, SIPGuard: guard, Audit: auditLog, HA: haButtons, Pictures: pics, Mobile: appLinks, Door: doors, Calls: history, Music: musicMgr,
+		Versions: &backup.Versions{Dir: filepath.Join(cfg.DataDir, "versions")}, Backups: backups, PhoneSetup: phoneSetup, Tunnel: tunnelRun, CFLogin: &cloudflare.Login{Bin: cfg.CloudflaredPath, Log: log},
 		OnRestore: func() {
+			applyTunnel()
 			history.Load()
 			doors.Visits.Reload()
 			musicMgr.Reload()
@@ -398,6 +535,7 @@ func run(log *slog.Logger) error {
 				}
 			}
 		}}
+	webSrv.SyncAssistantsAfter(30 * time.Second)
 	adminHTTP := &http.Server{
 		Addr:              cfg.ListenAddr,
 		Handler:           webSrv.Handler(),
@@ -426,6 +564,53 @@ func run(log *slog.Logger) error {
 		ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10,
 		ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelDebug)}
 
+	// The public door: loopback only, short timeouts, small bodies.
+	publicDoor := web.NewPublicDoor(func() string {
+		v := ""
+		st.Read(func(s *store.State) {
+			if s.Tunnel != nil {
+				v = s.Tunnel.Check
+			}
+		})
+		return v
+	})
+	publicDoor.Handle("/hooks/texts/telnyx", texter.TelnyxWebhook(func() string {
+		key := ""
+		st.Read(func(s *store.State) {
+			if s.Texting != nil { // checked even while texting is off, so a STOP is never lost
+				key = s.Texting.PublicKey
+			}
+		})
+		return key
+	}))
+	toolSrv := &aitools.Server{
+		State: st.Snapshot,
+		Text: func(ctx context.Context, extID, text, reason string) error {
+			s := st.Snapshot()
+			if !s.TextingReady() || len(s.Texting.Numbers) == 0 {
+				return errors.New("Texting isn't set up in SipDeck.")
+			}
+			return texter.ToPerson(ctx, extID, s.Texting.Numbers[0].Number, text, reason)
+		},
+		Alert: alertRouter.Raise,
+		Ring:  spokenRinger(st, p, conv, cfg.SoundsDir),
+		Calls: func(limit int) []calls.Record {
+			recs, _ := history.Find(calls.Query{Direction: "in", Limit: limit}, nil)
+			return recs
+		},
+		Texts: func(limit int) []texting.Message { return recentTexts(texter.Msgs, limit) },
+		Audit: func(action, detail string) {
+			auditLog.Add(audit.Entry{User: "AI tools", Action: action, Target: detail, Kind: "change", OK: action == "AI tool used"})
+		},
+		Loc: cfg.TimeZone,
+	}
+	for _, tool := range store.AssistantTools {
+		publicDoor.Handle("/tools/"+tool, toolSrv.Handler(tool))
+	}
+	publicHTTP := &http.Server{Addr: cfg.PublicListenAddr, Handler: publicDoor, ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10,
+		ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelDebug)}
+
 	errc := make(chan error, 2)
 	go func() {
 		if cfg.DisableTLS {
@@ -443,9 +628,17 @@ func run(log *slog.Logger) error {
 		errc <- adminHTTP.ListenAndServeTLS(cfg.TLSCert, cfg.TLSKey)
 	}()
 	go reportBooted(ctx, cfg)
+	go watchPublicAddress(ctx, st, p, log)
 	go func() {
 		log.Info("provisioning server listening", "addr", cfg.ProvListenAddr)
 		errc <- provHTTP.ListenAndServe()
+	}()
+	go func() {
+		log.Info("public door listening", "addr", cfg.PublicListenAddr)
+		// Optional feature: a busy port must not take SipDeck down.
+		if err := publicHTTP.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Error("public door stopped", "err", err)
+		}
 	}()
 
 	select {
@@ -459,6 +652,7 @@ func run(log *slog.Logger) error {
 	defer cancel()
 	adminHTTP.Shutdown(shCtx)
 	provHTTP.Shutdown(shCtx)
+	publicHTTP.Shutdown(shCtx)
 	log.Info("stopped")
 	return nil
 }

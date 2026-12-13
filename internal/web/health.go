@@ -190,7 +190,7 @@ func (s *Server) healthSummary(ctx context.Context) map[string]any {
 	var items []map[string]string
 	for _, c := range snap.Checks {
 		if c.Level == health.Bad || c.Level == health.Warn {
-			items = append(items, map[string]string{"title": c.Title, "level": string(c.Level), "fix": c.Fix})
+			items = append(items, map[string]string{"id": c.ID, "title": c.Title, "detail": c.Detail, "level": string(c.Level), "fix": c.Fix})
 		}
 	}
 	return map[string]any{"problems": snap.Problems, "warnings": snap.Warnings, "items": items}

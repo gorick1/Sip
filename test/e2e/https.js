@@ -1,6 +1,6 @@
 // Browser test for trusted HTTPS (SipDeck's own certificate authority). Run
 // it against a FRESH test install (Asterisk not needed):
-//   SIPDECK_URL=https://127.0.0.1:8443 SIPDECK_SETUP_TOKEN_FILE=/var/lib/sipdeck/setup-token SIPDECK_PROV=http://127.0.0.1:8088 node test/e2e/https.js
+//   SIPDECK_URL=https://127.0.0.1:8443 SIPDECK_DATA=/var/lib/sipdeck SIPDECK_PROV=http://127.0.0.1:8088 node test/e2e/https.js
 const { chromium, devices } = require('playwright');
 const fs = require('fs');
 const path = require('path');
@@ -8,8 +8,7 @@ const tls = require('tls');
 const crypto = require('crypto');
 const URL = process.env.SIPDECK_URL || 'https://127.0.0.1:8443';
 const PROV = process.env.SIPDECK_PROV || 'http://127.0.0.1:8088';
-const TOKEN = fs.readFileSync(process.env.SIPDECK_SETUP_TOKEN_FILE, 'utf8').trim();
-const DATA = path.dirname(process.env.SIPDECK_SETUP_TOKEN_FILE);
+const DATA = process.env.SIPDECK_DATA;
 const SHOTS = process.env.SIPDECK_SHOTS || ''; let fails = 0;
 const check = (ok, m) => { console.log((ok ? 'PASS ' : 'FAIL ') + m); if (!ok) fails++; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -46,10 +45,9 @@ const trusts = (caDER, servername) => new Promise((resolve) => {
   p.on('dialog', (d) => { errs.push('unexpected dialog: ' + d.message()); d.dismiss(); });
   p.on('console', (m) => { if (m.type() === 'error' && !/service ?worker|SSL|502|503|Bad Gateway|status of 4\d\d|not connected to Asterisk/i.test(m.text())) errs.push(m.text()); });
   await p.goto(URL + '/');
-  await p.getByLabel('Setup token').fill(TOKEN);
-  await p.getByLabel('Admin username').fill('garrett');
+  await p.getByLabel('Username').fill('garrett');
   await p.getByLabel('Password').fill('correct horse battery');
-  await p.getByRole('button', { name: 'Create admin' }).click();
+  await p.getByRole('button', { name: 'Create account' }).click();
   await p.waitForSelector('.content');
   const api = (m, path, body) => p.evaluate(async ([m, path, body]) => {
     const s = await (await fetch('/api/session')).json();
@@ -68,12 +66,13 @@ const trusts = (caDER, servername) => new Promise((resolve) => {
   check(!t0.profile_url, 'no iPhone profile link until the PBX address is known');
 
   // The Security page.
-  await p.locator('nav').getByRole('link', { name: 'Security' }).click();
-  await p.getByRole('heading', { name: 'Secure connection' }).waitFor();
+  await p.goto(URL + '/#/security');
+  await p.getByRole('heading', { name: 'Trust SipDeck on this device' }).waitFor();
+  await p.locator('#tls-details > summary').click();
   check((await p.locator('#tls-fp').innerText()) === t0.info.ca_fingerprint, 'page shows the fingerprint');
   const names = await p.locator('#tls-names').innerText();
   check(/localhost/.test(names) && /127\.0\.0\.1/.test(names), 'page lists the names it works for: ' + names.replace(/\s+/g, ' '));
-  check(await p.getByText(/Renews by itself · good for 39[67] more days/).isVisible(), 'certificate good for ~397 days');
+  check(await p.getByText(/Renews by itself, good for 39[67] more days/).isVisible(), 'certificate good for ~397 days');
 
   // Download the certificate and trust it: the connection is then trusted.
   const [dl] = await Promise.all([p.waitForEvent('download'), p.locator('#tls-download').click()]);
@@ -106,7 +105,8 @@ const trusts = (caDER, servername) => new Promise((resolve) => {
   check(prof.includes('com.apple.security.root') && !/PRIVATE/.test(prof), 'iPhone profile has the root certificate only');
 
   await p.reload();
-  await p.getByRole('heading', { name: 'Secure connection' }).waitFor();
+  await p.getByRole('heading', { name: 'Trust SipDeck on this device' }).waitFor();
+  await p.locator('#tls-others > summary').click();
   check(await p.locator('.tls-qr img').isVisible(), 'QR code for the iPhone profile shown');
   check(await p.getByText(t1.profile_url).isVisible(), 'profile link shown under the code');
   await p.locator('.tls-steps summary', { hasText: 'iPhone and iPad' }).click();
@@ -114,6 +114,7 @@ const trusts = (caDER, servername) => new Promise((resolve) => {
   if (SHOTS) await p.locator('#tls-card').screenshot({ path: path.join(SHOTS, 'https-card.png') });
 
   // Renew now.
+  await p.locator('#tls-details > summary').click();
   await p.locator('#tls-renew').click();
   const d = p.getByRole('dialog');
   await d.getByRole('button', { name: 'Renew' }).click();
@@ -138,7 +139,8 @@ const trusts = (caDER, servername) => new Promise((resolve) => {
   await m.addCookies(await ctx.cookies());
   const mp = await m.newPage();
   await mp.goto(URL + '/#/security');
-  await mp.getByRole('heading', { name: 'Secure connection' }).waitFor();
+  await mp.getByRole('heading', { name: 'Trust SipDeck on this device' }).waitFor();
+  check(/mobileconfig/.test(await mp.locator('#tls-download').getAttribute('href')), 'an iPhone is offered the profile first');
   const over = await mp.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   check(over <= 1, 'no sideways scroll on a phone (' + over + 'px)');
   if (SHOTS) await mp.screenshot({ path: path.join(SHOTS, 'https-phone.png'), fullPage: false });

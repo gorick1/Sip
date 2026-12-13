@@ -1,48 +1,51 @@
 // Security: addresses blocked for failed SIP sign-in.
-import { h, clear, api, toast, attempt, modal, pill, table, icon, fmtTime, form, busy, confirmBox } from './ui.js';
+import { h, clear, api, toast, attempt, modal, pill, table, icon, fmtTime, form, busy, confirmBox, drawer } from './ui.js';
 
 const quiet = (pr) => pr.catch(() => null);
 const EVENTS = { ChallengeResponseFailed: 'Wrong password', InvalidAccountID: 'Unknown account', InvalidPassword: 'Wrong password' };
 const until = (b) => b.until ? fmtTime(b.until) : 'Until removed';
 
 export async function securityPage(c, { header }) {
-  header(c, 'Security', 'A trusted connection to this box, and automatic blocking of anyone guessing SIP passwords.');
+  header(c, 'Security', 'Stop browser warnings, and keep strangers off your phone system.');
   const tlsBox = h('div', { id: 'tls-card' });
   const box = h('div', { id: 'sip-guard' });
   c.append(tlsBox, box);
   quiet(api('GET', '/tls')).then((t) => t && drawTLS(tlsBox, t));
+  const open = new Set();
   const draw = (v) => {
     clear(box);
     const s = v.settings;
-    if (v.reload_error) box.append(h('div', { class: 'note warn' }, v.reload_error));
-    if (!s.enabled) box.append(h('div', { class: 'note warn' }, 'Automatic blocking is off.'));
-
-    // Blocked now.
-    box.append(h('div', { class: 'section-head mt' }, h('h2', {}, 'Blocked addresses'),
-      h('button', { class: 'btn', type: 'button', onclick: () => addBlock(v, draw) }, icon('ban'), 'Block an address')));
-    box.append(table([
+    const n = v.blocks.length;
+    box.append(h('h2', {}, 'Password guessing'));
+    if (v.reload_error) box.append(h('div', { class: 'note warn mb' }, v.reload_error));
+    if (!s.enabled) {
+      box.append(h('div', { class: 'note warn mb row' }, h('div', { class: 'grow' }, h('b', {}, 'Automatic blocking is off. '), 'Anyone who can reach your phone system can keep guessing.'),
+        h('button', { class: 'btn small primary', type: 'button', onclick: (e) => busy(e.currentTarget, async () => { const r = await quiet(attempt(() => api('PUT', '/security/sip/settings', { ...s, enabled: true }), 'Blocking is on')); if (r) draw(r); }) }, 'Turn on')));
+    } else {
+      box.append(h('p', { class: 'guard-line' }, `SipDeck blocks an address after ${s.max_failures} wrong phone passwords. `, n ? `${n} ${n === 1 ? 'address is' : 'addresses are'} blocked now.` : 'Nothing is blocked.'));
+    }
+    if (n) box.append(table([
       { label: 'Address', get: (b) => h('code', {}, b.prefix.replace(/\/(32|128)$/, '')) },
       { label: 'Why', get: (b) => b.reason === 'auto' ? [pill('Automatic', 'bad'), h('div', { class: 'muted small-text' }, `${b.failures} failed sign-ins${b.account ? ' as ' + b.account : ''}`)] : [pill('By hand'), b.note ? h('div', { class: 'muted small-text' }, b.note) : null] },
       { label: 'Since', get: (b) => fmtTime(b.at) },
       { label: 'Until', get: until },
-      { label: '', class: 'actions', get: (b) => h('button', { class: 'btn small', type: 'button', onclick: async (e) => {
+      { label: '', class: 'actions', get: (b) => h('button', { class: 'btn small', type: 'button', onclick: async () => {
         if (!await confirmBox(`Unblock ${b.prefix.replace(/\/(32|128)$/, '')}?`, 'Unblock')) return;
         const r = await quiet(attempt(() => api('DELETE', '/security/sip/blocks?prefix=' + encodeURIComponent(b.prefix)), 'Unblocked'));
         if (r) draw(r);
       } }, 'Unblock') },
-    ], v.blocks, 'Nothing is blocked.'));
+    ], v.blocks));
+    box.append(h('div', { class: 'row mt' }, h('button', { class: 'btn', type: 'button', onclick: () => addBlock(v, draw) }, icon('ban'), 'Block an address')));
 
-    // Recent failures.
-    box.append(h('h2', { class: 'mt' }, 'Recent failed sign-ins'));
-    box.append(table([
+    // Folded away; stays open across a save.
+    const fold = (id, title, sub, ...body) => { const d = drawer(title, sub, ...body); d.id = id; d.open = open.has(id); d.addEventListener('toggle', () => (d.open ? open.add(id) : open.delete(id))); return d; };
+    box.append(fold('sip-failures', 'Failed sign-ins', v.recent.length ? `${Math.min(v.recent.length, 50)} recent` : 'None since SipDeck started', v.recent.length ? table([
       { label: 'When', get: (f) => fmtTime(f.time) },
       { label: 'Address', get: (f) => h('code', {}, f.ip) },
       { label: 'Account', get: (f) => f.account || h('span', { class: 'muted' }, '—') },
       { label: 'What', get: (f) => [EVENTS[f.event] || f.event, f.blocked ? [' ', pill('Blocked', 'bad')] : null, f.trusted ? [' ', pill('Trusted')] : null] },
-    ], v.recent.slice(0, 50), 'No failed sign-ins since SipDeck started.'));
+    ], v.recent.slice(0, 50)) : h('p', { class: 'muted' }, 'A phone with a wrong password, or a stranger trying one, shows up here.')));
 
-    // Settings.
-    box.append(h('h2', { class: 'mt' }, 'Settings'));
     const f = form([
       { key: 'enabled', label: 'Block addresses that keep failing', type: 'checkbox' },
       { key: 'max_failures', label: 'Failed sign-ins before blocking', type: 'number', min: 2, max: 100, half: true },
@@ -51,7 +54,7 @@ export async function securityPage(c, { header }) {
       { key: 'trust_lan', label: 'Never block my local network', type: 'checkbox', hint: 'Addresses like 192.168.x.x. A phone with a wrong password on your LAN keeps working elsewhere instead of locking itself out.' },
       { key: 'trusted', label: 'Never block these addresses', type: 'list', placeholder: 'e.g. your SIP provider: 203.0.113.0/24', hint: `Your address right now is ${v.your_ip}.` },
     ], s);
-    box.append(h('div', { class: 'card' }, f.el, h('div', { class: 'row mt' }, h('button', { class: 'btn primary', type: 'button', onclick: (e) => busy(e.currentTarget, async () => {
+    box.append(fold('sip-settings', 'Blocking settings', 'When to block, and who never to block', f.el, h('div', { class: 'row mt' }, h('button', { class: 'btn primary', type: 'button', onclick: (e) => busy(e.currentTarget, async () => {
       const r = await quiet(attempt(() => api('PUT', '/security/sip/settings', f.values()), 'Saved'));
       if (r) draw(r);
     }) }, 'Save'))));
@@ -86,7 +89,7 @@ const STEPS = [
 
 function drawTLS(box, t) {
   clear(box);
-  box.append(h('h2', {}, 'Secure connection'));
+  box.append(h('h2', {}, t.mode === 'local' ? 'Trust SipDeck on this device' : 'Secure connection'));
   if (t.mode === 'proxy') {
     box.append(h('div', { class: 'card' }, h('p', { class: 'muted' }, 'SipDeck is behind your own HTTPS proxy, which looks after the certificate.')));
     return;
@@ -99,28 +102,44 @@ function drawTLS(box, t) {
   const i = t.info;
   const days = Math.round((new Date(i.cert_expires) - Date.now()) / 86400000);
   const names = [...(i.names || []), ...(i.addresses || [])];
-  const left = h('div', { class: 'tls-main' },
-    h('p', {}, 'SipDeck made its own certificate authority so your browser can trust this box with no warning. Trust it once on each device — it can only vouch for addresses on your home network, never for real websites.'),
-    h('dl', { class: 'facts' },
-      h('dt', {}, 'Fingerprint'), h('dd', {}, h('code', { class: 'fp', id: 'tls-fp' }, i.ca_fingerprint)),
-      h('dt', {}, 'Works for'), h('dd', { id: 'tls-names', class: 'chips' }, names.map((n) => h('code', { class: 'chip' }, n))),
-      h('dt', {}, 'Certificate'), h('dd', {}, `Renews by itself · good for ${days} more days`),
-      h('dt', {}, 'Authority'), h('dd', {}, `${i.ca_name} · until ${fmtTime(i.ca_expires)}`)),
-    h('div', { class: 'row mt' },
-      h('a', { class: 'btn primary', href: '/api/tls/ca.crt', download: 'sipdeck-ca.crt', id: 'tls-download' }, icon('lock'), 'Download certificate'),
-      h('a', { class: 'btn', href: '/api/tls/ca.mobileconfig', download: 'sipdeck.mobileconfig' }, 'iPhone profile'),
-      h('button', { class: 'btn', type: 'button', id: 'tls-renew', onclick: (e) => busy(e.currentTarget, async () => {
+  const here = thisDevice();
+  const steps = STEPS.find((x) => x[0] === here);
+  const cert = (cls) => h('a', { class: 'btn ' + cls, href: '/api/tls/ca.crt', download: 'sipdeck-ca.crt' }, icon('lock'), 'Download certificate');
+  const profile = (cls) => h('a', { class: 'btn ' + cls, href: '/api/tls/ca.mobileconfig', download: 'sipdeck.mobileconfig' }, 'Get the iPhone profile');
+  const main = here === STEPS[0][0] ? profile('primary') : cert('primary');
+  main.id = 'tls-download';
+  // On the device itself there's nothing to scan.
+  const list = here === STEPS[0][0] ? ['Press the button above and allow the download.', ...steps[1].slice(1)] : steps[1];
+  box.append(h('div', { class: 'card tls-card' },
+    h('p', {}, 'Do this once on each phone and computer. After that, the browser stops warning that the connection isn’t private.'),
+    h('div', { class: 'row' }, main),
+    h('ol', { class: 'tls-here' }, list.map((x) => h('li', {}, x))),
+    drawerId('tls-others', drawer('Other devices', 'iPhone code, Mac, Windows, Android, Linux',
+      h('div', { class: 'tls-grid' },
+        h('div', { class: 'tls-steps' }, STEPS.map(([name, l]) => h('details', {}, h('summary', {}, name), h('ol', {}, l.map((x) => h('li', {}, x))))), h('div', { class: 'row mt' }, here === STEPS[0][0] ? cert('small') : profile('small'))),
+        t.profile_qr ? h('div', { class: 'tls-qr' }, h('img', { src: t.profile_qr, alt: 'Code for the iPhone profile', width: 150, height: 150 }), h('div', { class: 'muted small-text' }, 'Scan with an iPhone camera'), h('code', { class: 'small-text' }, t.profile_url)) : null))),
+    drawerId('tls-details', drawer('Certificate details', `Renews by itself, good for ${days} more days`,
+      h('p', { class: 'muted' }, 'SipDeck made its own certificate authority. It can only vouch for addresses on your home network, never for real websites.'),
+      h('dl', { class: 'facts' },
+        h('dt', {}, 'Fingerprint'), h('dd', {}, h('code', { class: 'fp', id: 'tls-fp' }, i.ca_fingerprint)),
+        h('dt', {}, 'Works for'), h('dd', { id: 'tls-names', class: 'chips' }, names.map((n) => h('code', { class: 'chip' }, n))),
+        h('dt', {}, 'Authority'), h('dd', {}, `${i.ca_name}, until ${fmtTime(i.ca_expires)}`)),
+      h('div', { class: 'row mt' }, h('button', { class: 'btn small', type: 'button', id: 'tls-renew', onclick: (e) => busy(e.currentTarget, async () => {
         if (!await confirmBox('Make a new certificate for this box now? Devices that trust SipDeck keep working.', 'Renew')) return;
         const r = await quiet(attempt(() => api('POST', '/tls/renew'), 'New certificate made'));
         if (r) drawTLS(box, { ...t, info: r.info });
-      }) }, 'Renew now')));
-  const right = t.profile_qr ? h('div', { class: 'tls-qr' },
-    h('img', { src: t.profile_qr, alt: 'Code for the iPhone profile', width: 150, height: 150 }),
-    h('div', { class: 'muted small-text' }, 'Scan with an iPhone camera'),
-    h('code', { class: 'small-text' }, t.profile_url)) : null;
-  const steps = h('div', { class: 'tls-steps mt' }, STEPS.map(([name, list]) =>
-    h('details', {}, h('summary', {}, name), h('ol', {}, list.map((x) => h('li', {}, x))))));
-  box.append(h('div', { class: 'card tls-card' }, h('div', { class: 'tls-grid' }, left, right), steps));
+      }) }, 'Renew now'))))));
+}
+
+const drawerId = (id, d) => { d.id = id; return d; };
+
+// Which set of steps to show first. iPads say they're Macs, but have touch.
+function thisDevice() {
+  const ua = navigator.userAgent;
+  if (/iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return 'iPhone and iPad';
+  if (/Android/.test(ua)) return 'Android';
+  if (/Firefox\//.test(ua)) return 'Linux and Firefox';
+  return /Windows/.test(ua) ? 'Windows' : /Macintosh/.test(ua) ? 'Mac' : 'Linux and Firefox';
 }
 
 function addBlock(v, draw) {

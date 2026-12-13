@@ -328,6 +328,30 @@ func TestVersions(t *testing.T) {
 	}
 }
 
+// Going back to an older version must not close the window that lets 911
+// call back, and the window is no configuration change.
+func TestVersionsKeepEmergencyWindow(t *testing.T) {
+	v := &Versions{Dir: t.TempDir()}
+	st := testState(t)
+	ver, err := v.Save(st, "garrett", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	until := time.Now().Add(2 * time.Hour).UTC()
+	cur := store.Snapshot(st)
+	cur.EmergencyUntil = &until
+	if again, _ := v.Save(cur, "garrett", "", nil); again != nil {
+		t.Error("a 911 call made a version")
+	}
+	if d := Diff(st, cur); len(d) != 0 {
+		t.Errorf("shown as a change: %+v", d)
+	}
+	back, _, err := v.Rollback(ver.ID, cur)
+	if err != nil || back.EmergencyUntil == nil || !back.EmergencyUntil.Equal(until) {
+		t.Fatalf("window after rollback: %v %v", back.EmergencyUntil, err)
+	}
+}
+
 func TestScheduler(t *testing.T) {
 	root := t.TempDir()
 	stDir := filepath.Join(root, "data")
@@ -406,5 +430,76 @@ func TestScheduler(t *testing.T) {
 	sc.tick(context.Background(), time.Date(2026, 12, 9, 3, 30, 0, 0, time.UTC))
 	if n := len(sc.List()); n != 1 || before == 0 {
 		t.Fatalf("nightly runs %d", n)
+	}
+}
+
+// A rollback must not bring back an agreement or a cell number that changed.
+func TestRollbackKeepsCurrentTextingFlags(t *testing.T) {
+	now := time.Now()
+	cur := &store.State{Extensions: []store.Extension{{ID: "aaaaaaaaaaaaaaaa", Cell: "+15555550222", TextsAgreed: false}}}
+	old := &store.State{Extensions: []store.Extension{
+		{ID: "aaaaaaaaaaaaaaaa", Cell: "+15555550111", TextsAgreed: true, TextsAgreedAt: &now},
+		{ID: "bbbbbbbbbbbbbbbb", Cell: "+15555550333", TextsAgreed: true, TextsAgreedAt: &now},
+	}}
+	keepCurrent(old, cur)
+	a, b := old.Extensions[0], old.Extensions[1]
+	if a.Cell != "+15555550222" || a.TextsAgreed || a.TextsAgreedAt != nil {
+		t.Errorf("a person who said no is back: %+v", a)
+	}
+	if b.Cell != "" || b.TextsAgreed {
+		t.Errorf("a person who isn't here now came back with a cell: %+v", b)
+	}
+}
+
+// A full restore keeps the current people's texting state; a person who
+// isn't here (a fresh install) keeps the backup's.
+func TestRestoreKeepsCurrentTexting(t *testing.T) {
+	now := time.Now()
+	cur := &store.State{Extensions: []store.Extension{{ID: "aaaaaaaaaaaaaaaa", Cell: "+15555550222"}}}
+	bk := &store.State{Extensions: []store.Extension{
+		{ID: "aaaaaaaaaaaaaaaa", Cell: "+15555550111", TextsAgreed: true, TextsAgreedAt: &now},
+		{ID: "bbbbbbbbbbbbbbbb", Cell: "+15555550333", TextsAgreed: true, TextsAgreedAt: &now},
+	}}
+	KeepTexting(bk, cur, false)
+	if a := bk.Extensions[0]; a.Cell != "+15555550222" || a.TextsAgreed {
+		t.Errorf("restore revived an agreement: %+v", a)
+	}
+	if b := bk.Extensions[1]; b.Cell != "+15555550333" || !b.TextsAgreed {
+		t.Errorf("a person not here lost the backup's values: %+v", b)
+	}
+	KeepTexting(bk, &store.State{}, false) // fresh install
+	if !bk.Extensions[1].TextsAgreed {
+		t.Error("fresh install should keep the backup")
+	}
+}
+
+// A rollback or restore must not bring back a tool token that was revoked.
+func TestRollbackKeepsCurrentToolTokens(t *testing.T) {
+	now := time.Now()
+	cur := &store.State{Assistants: []store.Assistant{{ID: "aaaaaaaaaaaaaaaa", ToolTokenHash: "new", ToolTokenAt: &now, Integrations: map[string]string{"send_alert": "i2"}}}}
+	mk := func() *store.State {
+		return &store.State{Assistants: []store.Assistant{
+			{ID: "aaaaaaaaaaaaaaaa", ToolTokenHash: "old", Integrations: map[string]string{"send_alert": "i1"}},
+			{ID: "bbbbbbbbbbbbbbbb", ToolTokenHash: "other"},
+		}}
+	}
+	old := mk()
+	keepCurrent(old, cur)
+	a, b := old.Assistants[0], old.Assistants[1]
+	if a.ToolTokenHash != "new" || a.ToolTokenAt == nil || a.Integrations["send_alert"] != "i2" {
+		t.Errorf("a rollback brought back an old token: %+v", a)
+	}
+	if b.ToolTokenHash != "" {
+		t.Errorf("an assistant that isn't here now came back with a token: %+v", b)
+	}
+	bk := mk()
+	KeepToolTokens(bk, cur, false)
+	if bk.Assistants[0].ToolTokenHash != "new" || bk.Assistants[1].ToolTokenHash != "" {
+		t.Errorf("restore: an assistant removed here came back with its token: %+v", bk.Assistants)
+	}
+	fresh := mk()
+	KeepToolTokens(fresh, &store.State{}, false)
+	if fresh.Assistants[1].ToolTokenHash != "other" {
+		t.Errorf("a fresh box lost the backup's tokens: %+v", fresh.Assistants)
 	}
 }

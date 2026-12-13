@@ -1,18 +1,17 @@
 // Browser test for the Doorbells page. Run it against a FRESH test install
 // (Asterisk not needed):
-//   SIPDECK_URL=https://127.0.0.1:8443 SIPDECK_SETUP_TOKEN_FILE=/var/lib/sipdeck/setup-token \
+//   SIPDECK_URL=https://127.0.0.1:8443 SIPDECK_DATA=/var/lib/sipdeck \
 //   SIPDECK_PROV=http://127.0.0.1:8088 node test/e2e/doors.js
 // SIPDECK_SHOTS=/some/dir saves screenshots.
 const { chromium, devices } = require('playwright');
 const fs = require('fs');
 const URL = process.env.SIPDECK_URL || 'https://127.0.0.1:8443';
 const PROV = process.env.SIPDECK_PROV || '';
-const TOKEN = fs.readFileSync(process.env.SIPDECK_SETUP_TOKEN_FILE, 'utf8').trim();
 const SHOTS = process.env.SIPDECK_SHOTS || ''; let fails = 0;
 
 // Seed the visit log before the server first reads it: one answered visit
 // with a transcript and a picture, one missed.
-const VISITS = require('path').join(require('path').dirname(process.env.SIPDECK_SETUP_TOKEN_FILE), 'visits');
+const VISITS = require('path').join(process.env.SIPDECK_DATA, 'visits');
 fs.mkdirSync(VISITS, { recursive: true, mode: 0o700 });
 const t0 = new Date(Date.now() - 3600e3);
 const iso = (s) => new Date(t0.getTime() + s * 1000).toISOString();
@@ -32,10 +31,9 @@ const check = (ok, m) => { console.log((ok ? 'PASS ' : 'FAIL ') + m); if (!ok) f
   p.on('pageerror', (e) => errs.push(e.message));
   p.on('console', (m) => { if (m.type() === 'error' && !/service ?worker|SSL|502|503|Bad Gateway|status of 422|status of 404|not connected to Asterisk/i.test(m.text())) errs.push(m.text()); });
   await p.goto(URL + '/');
-  await p.getByLabel('Setup token').fill(TOKEN);
-  await p.getByLabel('Admin username').fill('garrett');
+  await p.getByLabel('Username').fill('garrett');
   await p.getByLabel('Password').fill('correct horse battery');
-  await p.getByRole('button', { name: 'Create admin' }).click();
+  await p.getByRole('button', { name: 'Create account' }).click();
   await p.waitForSelector('.content');
   const api = (m, path, body) => p.evaluate(async ([m, path, body]) => {
     const s = await (await fetch('/api/session')).json();
@@ -46,8 +44,9 @@ const check = (ok, m) => { console.log((ok ? 'PASS ' : 'FAIL ') + m); if (!ok) f
   await api('PUT', '/settings', { ...(await api('GET', '/settings')).body, pbx_host: '127.0.0.1' });
   const kitchen = (await api('POST', '/extensions', { number: '101', name: 'Kitchen', codecs: ['ulaw'], max_contacts: 1, voicemail: false, outbound: false })).body;
 
+  const more = async (item) => { await p.getByRole('button', { name: 'More for Front Door' }).click(); await p.getByRole('menuitem', { name: item }).click(); };
   await p.goto(URL + '/#/doors');
-  await p.getByRole('heading', { name: 'Doorbells' }).waitFor();
+  await p.getByRole('heading', { name: 'Doorbells', exact: true }).waitFor();
   check(await p.getByText('No doorbells yet').isVisible(), 'empty state explains what you need');
   await p.getByRole('button', { name: 'Add doorbell' }).click();
   const dlg = p.getByRole('dialog', { name: 'Add a doorbell' });
@@ -83,7 +82,7 @@ const check = (ok, m) => { console.log((ok ? 'PASS ' : 'FAIL ') + m); if (!ok) f
   check(clash.status === 422 && /already used/.test(clash.body.error), 'number clash with an extension refused');
 
   // Test: nothing listens on port 1, so it says it couldn't connect.
-  await p.getByRole('row', { name: /Front Door/ }).getByRole('button', { name: 'Test' }).click();
+  await more('Test the connection');
   const t = p.getByRole('dialog', { name: 'Test Front Door' });
   await t.getByText(/can't reach the doorbell|Couldn’t connect/).first().waitFor();
   check(true, 'test reports an unreachable doorbell');
@@ -136,12 +135,12 @@ const check = (ok, m) => { console.log((ok ? 'PASS ' : 'FAIL ') + m); if (!ok) f
   check(await p.getByRole('dialog').count() === 0, 'live view closes');
 
   // Ring now without Asterisk: a clear error, no crash.
-  await p.getByRole('row', { name: /Front Door/ }).getByRole('button', { name: 'Ring now' }).click();
+  await more('Ring the phones now');
   await p.locator('.toast').first().waitFor();
   check(true, 'Ring now answers (toast)');
 
   // Delete
-  await p.getByRole('button', { name: 'Delete Front Door' }).click();
+  await more('Delete');
   await p.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
   await p.getByText('No doorbells yet').waitFor();
   check(true, 'doorbell deleted');
@@ -150,7 +149,7 @@ const check = (ok, m) => { console.log((ok ? 'PASS ' : 'FAIL ') + m); if (!ok) f
   const m = await b.newContext({ ...devices['iPhone 14'], ignoreHTTPSErrors: true, storageState: await ctx.storageState() });
   const mp = await m.newPage();
   await mp.goto(URL + '/#/doors');
-  await mp.getByRole('heading', { name: 'Doorbells' }).waitFor();
+  await mp.getByRole('heading', { name: 'Doorbells', exact: true }).waitFor();
   const over = await mp.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   check(over <= 1, 'doorbells fits an iPhone screen');
   await m.close();

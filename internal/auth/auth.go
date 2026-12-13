@@ -121,6 +121,32 @@ func (s *Session) Recent() bool { return time.Since(s.AuthAt) < ReauthWindow }
 type Sessions struct {
 	mu sync.Mutex
 	m  map[string]*Session // key: sha256(token) hex
+	// OnEnd, if set, hears the public id of every session that ends (signed
+	// out, revoked or expired). It must not block or call back into Sessions.
+	OnEnd func(sessionID string)
+}
+
+// ended tells OnEnd. Callers hold s.mu.
+func (s *Sessions) ended(v *Session) {
+	if s.OnEnd != nil {
+		s.OnEnd(v.ID)
+	}
+}
+
+// Alive reports whether a session with this public id still exists.
+func (s *Sessions) Alive(id string) bool { return s.Username(id) != "" }
+
+// Username returns the user name of a live session by its public id, or "".
+func (s *Sessions) Username(id string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	for _, v := range s.m {
+		if v.ID == id && s.valid(v, now) {
+			return v.Username
+		}
+	}
+	return ""
 }
 
 func NewSessions() *Sessions {
@@ -186,6 +212,7 @@ func (s *Sessions) GetKey(k string, touch bool) *Session {
 	now := time.Now()
 	if !s.valid(sess, now) {
 		delete(s.m, k)
+		s.ended(sess)
 		return nil
 	}
 	if touch {
@@ -218,7 +245,10 @@ func (s *Sessions) ForgetAuth(userID string) {
 
 func (s *Sessions) Delete(tok string) {
 	s.mu.Lock()
-	delete(s.m, TokenKey(tok))
+	if v, ok := s.m[TokenKey(tok)]; ok {
+		delete(s.m, TokenKey(tok))
+		s.ended(v)
+	}
 	s.mu.Unlock()
 }
 
@@ -244,6 +274,7 @@ func (s *Sessions) DeleteID(userID, id string) bool {
 	for k, v := range s.m {
 		if v.UserID == userID && v.ID == id {
 			delete(s.m, k)
+			s.ended(v)
 			return true
 		}
 	}
@@ -257,6 +288,7 @@ func (s *Sessions) DeleteUser(userID string, keep ...string) {
 	for k, v := range s.m {
 		if v.UserID == userID && !slices.Contains(keep, v.ID) {
 			delete(s.m, k)
+			s.ended(v)
 		}
 	}
 	s.mu.Unlock()
@@ -269,6 +301,7 @@ func (s *Sessions) gc() {
 		for k, v := range s.m {
 			if !s.valid(v, now) {
 				delete(s.m, k)
+				s.ended(v)
 			}
 		}
 		s.mu.Unlock()

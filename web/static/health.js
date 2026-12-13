@@ -31,7 +31,7 @@ export async function healthPage(c, { header }) {
     const [ic, col, title] = hs.problems ? ['x', 'red', hs.problems === 1 ? '1 problem' : `${hs.problems} problems`]
       : hs.warnings ? ['bolt', 'orange', hs.warnings === 1 ? '1 thing needs a look' : `${hs.warnings} things need a look`]
         : ['check', 'green', 'Everything’s working'];
-    box.append(h('div', { class: 'card health-hero hero-' + col }, tile(ic, col),
+    box.append(h('div', { class: 'card health-hero hero-' + col }, tile(ic),
       h('div', {}, h('h2', {}, title), h('div', { class: 'muted' }, hs.ran ? `Checked ${since(hs.ran)} ago` : 'Not checked yet'))));
 
     // Checks by group.
@@ -91,7 +91,7 @@ function alertsCard(box, v, redraw) {
   const card = h('div', { class: 'card', id: 'alerts-card' });
   box.append(card);
   const specs = [
-    { key: 'enabled', label: 'Send alerts', type: 'checkbox', hint: 'When something stays broken (Asterisk down, a trunk signed out, a failed backup, a full disk), and again when it’s fixed.' },
+    { key: 'enabled', label: 'Send alerts', type: 'checkbox', hint: 'When something stays broken (Asterisk down, a phone line down, a failed backup, a full disk), and again when it’s fixed.' },
     { section: 'Where to send them' },
     { key: 'notify', label: 'Home Assistant notification', type: 'select', blank: 'None', options: a.notify ? [[a.notify, a.notify]] : [],
       hint: v.ha_ready ? 'A push to the Home Assistant app on your phone (notify.mobile_app_…), or a card in Home Assistant.' : 'Add your Home Assistant address and an access token on the Home Assistant page to send pushes.' },
@@ -101,7 +101,7 @@ function alertsCard(box, v, redraw) {
       hint: 'Uses the mail server from Settings → E-mail.' },
     { section: 'What to send' },
     { key: 'warnings', label: 'Warnings too', type: 'checkbox', hint: 'Not just problems: an unreachable voice server, failing voicemail e-mail, a disk getting full.' },
-    { key: 'phones_offline', label: 'Desk phones going offline', type: 'checkbox', hint: 'After 5 minutes, for adopted phones that were online.' },
+    { key: 'phones_offline', label: 'Desk phones going offline', type: 'checkbox', hint: 'After 5 minutes, for phones that were online.' },
   ];
   const f = form(specs, a);
   card.append(f.el);

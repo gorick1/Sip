@@ -39,6 +39,7 @@ export const ICONS = {
   route: [C(6, 18, 3), C(18, 6, 3), P('M6 3v12'), P('M18 9a9 9 0 0 1-9 9')],
   hash: [P('M4 9h16M4 15h16M10 3 8 21M16 3l-2 18')],
   music: [P('M9 18V5l12-2v13'), C(6, 18, 3), C(18, 16, 3)],
+  chat: [P('M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z')],
   voicemail: [C(6, 12, 4), C(18, 12, 4), P('M6 16h12')],
   alarm: [C(12, 13, 8), P('M12 9v4l2 2'), P('M5 3 2 6M22 6l-3-3')],
   gear: [C(12, 12, 3), P('M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z')],
@@ -100,7 +101,7 @@ export function icon(name, cls = '') {
   }
   return svg;
 }
-export const tile = (name, color, lg) => h('span', { class: `tile t-${color}${lg ? ' lg' : ''}` }, icon(name));
+export const tile = (name, lg) => h('span', { class: 'tile' + (lg ? ' lg' : '') }, icon(name));
 
 // Run an async action while a button shows a spinner.
 export async function busy(btn, fn) {
@@ -128,7 +129,13 @@ export async function api(method, path, body, opts = {}) {
   else if (body instanceof Blob) { init.headers['Content-Type'] = body.type || 'application/octet-stream'; init.body = body; }
   else if (body !== undefined) { init.headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(body); }
   Object.assign(init.headers, opts.headers || {});
-  const res = await fetch('/api' + path, init);
+  let res;
+  // Browsers only say "Load failed" / "Failed to fetch" here. The usual causes
+  // are a restart, or a new certificate this tab hasn't accepted yet.
+  try { res = await fetch('/api' + path, init); } catch {
+    throw new ApiError(navigator.onLine === false ? 'This device is offline. Check its Wi-Fi and try again.'
+      : 'Can’t reach SipDeck. Reload this page; if your browser shows a security warning, accept it once more.');
+  }
   // opts.raw: hand back the response itself (file downloads).
   if (opts.raw && res.ok) return res;
   if (res.status === 401 && !opts.allow401) { window.dispatchEvent(new Event('sipdeck:logout')); throw new ApiError('Please log in again'); }
@@ -137,7 +144,7 @@ export async function api(method, path, body, opts = {}) {
     if (await reauthHandler()) return api(method, path, body, { ...opts, retried: true });
     throw new ApiError('Not confirmed — nothing was changed.');
   }
-  if (!res.ok) throw new ApiError((data && data.error) || `Request failed (${res.status})`);
+  if (!res.ok) { const e = new ApiError((data && data.error) || `Request failed (${res.status})`); e.body = data; e.status = res.status; throw e; }
   if (method !== 'GET') window.dispatchEvent(new Event('sipdeck:changed'));
   return data;
 }
@@ -207,6 +214,11 @@ export const fmtTime = (t) => {
   if (diff > -7 && diff < 7) return d.toLocaleDateString([], { weekday: 'short' }) + ' ' + time;
   if (d.getFullYear() === now.getFullYear()) return d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ', ' + time;
   return d.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+};
+// US and Canada numbers read (555) 123-4567; other countries' are left alone.
+export const prettyNumber = (n) => {
+  const m = String(n || '').match(/^(?:\+?1)?([2-9]\d{2})(\d{3})(\d{4})$/);
+  return m ? `(${m[1]}) ${m[2]}-${m[3]}` : n || '';
 };
 export const fmtSecs = (s) => { s = Math.round(s || 0); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 export function pill(text, kind = '') { return h('span', { class: 'pill ' + kind }, text); }
@@ -281,18 +293,59 @@ export function field(spec, value) {
   return { el: wrap(i), get: () => i.value.trim() };
 }
 
+// A closed drawer for things most people don't need.
+export const drawer = (title, sub, ...body) => h('details', { class: 'drawer' },
+  h('summary', {}, h('span', { class: 'dt' }, title), sub ? h('span', { class: 'muted small-text' }, sub) : null, icon('chevron-down')), h('div', { class: 'drawer-body' }, body));
+
+// The "⋯" button at the end of a row. items: [label, fn, danger?]
+export function rowMenu(label, items) {
+  const btn = h('button', { class: 'btn small icon rowmenu', type: 'button', 'aria-label': `More for ${label}`, title: 'More', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, icon('more'));
+  btn.onclick = () => {
+    if (btn.getAttribute('aria-expanded') === 'true') return;
+    const close = (focus) => {
+      menu.remove(); btn.setAttribute('aria-expanded', 'false');
+      document.removeEventListener('pointerdown', away, true); window.removeEventListener('scroll', close0, true); window.removeEventListener('hashchange', close0);
+      if (focus) btn.focus();
+    };
+    const close0 = () => close(false);
+    const away = (e) => { if (!menu.contains(e.target)) close(false); };
+    const menu = h('div', { class: 'popmenu', role: 'menu', 'aria-label': `More for ${label}` }, items.filter(Boolean).map(([l, fn, danger]) =>
+      h('button', { type: 'button', role: 'menuitem', class: danger ? 'danger' : '', onclick: () => { close(true); fn(); } }, l)));
+    menu.onkeydown = (e) => {
+      const all = [...menu.children]; const i = all.indexOf(document.activeElement);
+      if (e.key === 'Escape' || e.key === 'Tab') { close(true); e.preventDefault(); e.stopPropagation(); }
+      else if (e.key === 'ArrowDown') { all[(i + 1) % all.length].focus(); e.preventDefault(); }
+      else if (e.key === 'ArrowUp') { all[(i - 1 + all.length) % all.length].focus(); e.preventDefault(); }
+    };
+    document.body.append(menu);
+    const r = btn.getBoundingClientRect();
+    menu.style.left = Math.max(8, Math.min(r.right - menu.offsetWidth, window.innerWidth - menu.offsetWidth - 8)) + 'px';
+    menu.style.top = (r.bottom + menu.offsetHeight + 12 > window.innerHeight ? r.top - menu.offsetHeight - 4 : r.bottom + 4) + 'px';
+    btn.setAttribute('aria-expanded', 'true');
+    menu.firstChild.focus({ preventScroll: true });
+    setTimeout(() => { document.addEventListener('pointerdown', away, true); window.addEventListener('scroll', close0, true); window.addEventListener('hashchange', close0); });
+  };
+  return btn;
+}
+
 // Build a form from specs; returns {el, values()}.
 export function form(specs, obj = {}) {
   // A spec with `section` (and no key) is a heading that splits a long form.
   const fs = specs.filter((s) => !s.when || s.when(obj)).map((s) => [s, s.section ? null : field(s, obj[s.key])]);
-  const layout = [];
-  for (let i = 0; i < fs.length; i++) {
-    const [s, f] = fs[i];
-    if (s.section) { layout.push(h('div', { class: 'form-section' }, h('h3', {}, s.section), s.hint ? h('div', { class: 'muted small-text' }, s.hint) : null)); continue; }
-    if (s.half && fs[i + 1]?.[0].half && !fs[i + 1][0].section) { layout.push(h('div', { class: 'two' }, f.el, fs[i + 1][1].el)); i++; }
-    else layout.push(f.el);
-  }
-  return { el: h('div', { class: 'form' }, layout), values: () => Object.fromEntries(fs.filter(([, f]) => f).map(([s, f]) => [s.key, f.get()])) };
+  const arrange = (list) => {
+    const layout = [];
+    for (let i = 0; i < list.length; i++) {
+      const [s, f] = list[i];
+      if (s.section) { layout.push(h('div', { class: 'form-section' }, h('h3', {}, s.section), s.hint ? h('div', { class: 'muted small-text' }, s.hint) : null)); continue; }
+      if (s.half && list[i + 1]?.[0].half && !list[i + 1][0].section) { layout.push(h('div', { class: 'two' }, f.el, list[i + 1][1].el)); i++; }
+      else layout.push(f.el);
+    }
+    return layout;
+  };
+  // Specs marked `advanced` are rarely needed: they sit together in one
+  // closed drawer at the end, and are still saved with everything else.
+  const adv = fs.filter(([s]) => s.advanced);
+  return { el: h('div', { class: 'form' }, arrange(fs.filter(([s]) => !s.advanced)), adv.length ? drawer('Advanced', 'Most homes never need these', h('div', { class: 'form' }, arrange(adv))) : null), values: () => Object.fromEntries(fs.filter(([, f]) => f).map(([s, f]) => [s.key, f.get()])) };
 }
 
 // Empty tables show the current page's own icon unless told otherwise.

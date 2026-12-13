@@ -11,7 +11,12 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /sipdeck ./cmd/sipdeck
 
 FROM ubuntu:24.04
 RUN apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
-      asterisk asterisk-core-sounds-en asterisk-moh-opsound-wav ffmpeg ca-certificates iproute2 tini \
+      asterisk asterisk-core-sounds-en asterisk-moh-opsound-wav ffmpeg ca-certificates curl iproute2 tini \
+    # cloudflared (the optional internet tunnel) from Cloudflare's signed apt repository
+    && mkdir -p --mode=0755 /usr/share/keyrings \
+    && curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg -o /usr/share/keyrings/cloudflare-main.gpg \
+    && echo 'deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main' > /etc/apt/sources.list.d/cloudflared.list \
+    && apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends cloudflared \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /sipdeck /usr/local/bin/sipdeck
 COPY deploy/asterisk/ /opt/sipdeck/asterisk/

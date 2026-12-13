@@ -1,15 +1,14 @@
 // Browser test for voicemail to e-mail. Run it against a FRESH test install
 // (Asterisk not needed) with the fake SMTP server running:
 //   go run ./test/fakesmtp -addr 127.0.0.1:2526 -dir /tmp/mails &
-//   SIPDECK_URL=https://127.0.0.1:8443 SIPDECK_SETUP_TOKEN_FILE=/var/lib/sipdeck/setup-token \
+//   SIPDECK_URL=https://127.0.0.1:8443 SIPDECK_DATA=/var/lib/sipdeck \
 //   SIPDECK_SMTP_PORT=2526 SIPDECK_SMTP_DIR=/tmp/mails SIPDECK_VM_DIR=/var/spool/asterisk/voicemail/sipdeck node test/e2e/mail.js
 // SIPDECK_SHOTS=/some/dir saves screenshots.
 const { chromium, devices } = require('playwright');
 const fs = require('fs');
 const path = require('path');
 const URL = process.env.SIPDECK_URL || 'https://127.0.0.1:8443';
-const TOKEN = fs.readFileSync(process.env.SIPDECK_SETUP_TOKEN_FILE, 'utf8').trim();
-const DATA = path.dirname(process.env.SIPDECK_SETUP_TOKEN_FILE);
+const DATA = process.env.SIPDECK_DATA;
 const SMTP_PORT = Number(process.env.SIPDECK_SMTP_PORT || 2526);
 const SMTP_DIR = process.env.SIPDECK_SMTP_DIR;
 const VM = process.env.SIPDECK_VM_DIR;
@@ -30,10 +29,9 @@ const b64parts = (eml) => [...eml.matchAll(/\r\n\r\n([A-Za-z0-9+/=\r\n]+?)\r\n(?
   p.on('dialog', (d) => { errs.push('unexpected dialog: ' + d.message()); d.dismiss(); });
   p.on('console', (m) => { if (m.type() === 'error' && !/service ?worker|SSL|502|503|Bad Gateway|status of 4\d\d|not connected to Asterisk/i.test(m.text())) errs.push(m.text()); });
   await p.goto(URL + '/');
-  await p.getByLabel('Setup token').fill(TOKEN);
-  await p.getByLabel('Admin username').fill('garrett');
+  await p.getByLabel('Username').fill('garrett');
   await p.getByLabel('Password').fill('correct horse battery');
-  await p.getByRole('button', { name: 'Create admin' }).click();
+  await p.getByRole('button', { name: 'Create account' }).click();
   await p.waitForSelector('.content');
   const api = (m, path, body) => p.evaluate(async ([m, path, body]) => {
     const s = await (await fetch('/api/session')).json();
@@ -58,7 +56,7 @@ const b64parts = (eml) => [...eml.matchAll(/\r\n\r\n([A-Za-z0-9+/=\r\n]+?)\r\n(?
   await p.goto(URL + '/#/settings');
   const card = p.locator('#mail-card');
   await card.getByLabel('Mail server').waitFor();
-  check(await card.getByText('100 · Kitchen → me@example.com').isVisible() && await card.getByText('no address (set it on the extension)').isVisible(), 'mailboxes and their addresses listed');
+  check(await card.getByText('100 · Kitchen → me@example.com').isVisible() && await card.getByText('no address (set it in People & rooms)').isVisible(), 'mailboxes and their addresses listed');
   await card.getByLabel('Security').selectOption('tls');
   check(await card.getByLabel('Port').inputValue() === '465', 'choosing TLS fills in port 465');
   await card.getByLabel('Security').selectOption('starttls');
@@ -138,6 +136,7 @@ const b64parts = (eml) => [...eml.matchAll(/\r\n\r\n([A-Za-z0-9+/=\r\n]+?)\r\n(?
   // Extension form has the field with a hint.
   await p.goto(URL + '/#/extensions');
   await p.getByRole('button', { name: 'Add', exact: true }).click();
+  await p.getByRole('dialog').waitFor();
   check(await p.getByRole('dialog').getByText('Needs e-mail set up in Settings.').isVisible(), 'extension form points to the e-mail settings');
   await p.keyboard.press('Escape');
 

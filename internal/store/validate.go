@@ -26,6 +26,7 @@ var (
 	reHost      = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$`)
 	rePattern   = regexp.MustCompile(`^[0-9XNZxnz.!*#+\-\[\]]{1,32}$`)
 	reFeature   = regexp.MustCompile(`^[*#]?[0-9*#]{1,7}$`)
+	reWord      = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`) // star code actions and verdicts, a newer version's too
 	reCID       = regexp.MustCompile(`^\+?[0-9]{2,20}$`)
 	reDialNum   = regexp.MustCompile(`^\+?[0-9*#]{1,32}$`)
 	rePIN       = regexp.MustCompile(`^[0-9]{4,10}$`)
@@ -42,6 +43,11 @@ var (
 	reProvPass  = regexp.MustCompile(`^[A-Za-z0-9]{16,64}$`)
 	reVoice     = regexp.MustCompile(`^(piper|openai|elevenlabs):[A-Za-z0-9_.\-]{1,64}(#[A-Za-z0-9_.\-]{1,64})?$`)
 	reAPIKey    = regexp.MustCompile(`^[A-Za-z0-9_\-.:]{10,256}$`)
+	reTunnelTok = regexp.MustCompile(`^[A-Za-z0-9+/_=-]{50,400}$`)
+	reCFID      = regexp.MustCompile(`^[0-9a-f]{32}$`)
+	reCFTunnel  = regexp.MustCompile(`^[0-9a-f-]{36}$`)
+	reDNSName   = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$`)
+	reCheck     = regexp.MustCompile(`^[A-Za-z0-9]{16,64}$`)
 	reHHMM      = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
 	reKeyValue  = regexp.MustCompile(`^[0-9*#+]{0,32}$`)
 	reHACode    = regexp.MustCompile(`^\*[0-9]{2,6}$`)
@@ -65,7 +71,7 @@ var (
 
 var (
 	ContactLabels = []string{"mobile", "home", "work", "other"}
-	Verdicts      = []string{"contact", "allowed", "passed", "failed", "blocked", "anonymous", "unknown"}
+	Verdicts      = []string{"contact", "allowed", "passed", "failed", "blocked", "anonymous", "unknown", "emergency"}
 )
 
 // ValidContactName allows letters in any language plus common punctuation;
@@ -86,8 +92,8 @@ var (
 	Transports     = []string{"udp", "tcp", "tls"}
 	Vendors        = []string{"yealink", "grandstream", "poly", "generic"}
 	KeyTypes       = []string{"none", "line", "blf", "speeddial", "park", "dtmf", "voicemail", "dnd", "intercom", "page", "ha"}
-	DestTypes      = []string{"extension", "ringgroup", "voicemail", "trunk", "playback", "wakeup", "hangup", "moh", "ivr", "timerule", "page"}
-	FeatureActions = []string{"vm_own", "vm_any", "wakeup", "echo", "pickup", "dnd", "intercom", "followme", "block_last", "dest"}
+	DestTypes      = []string{"extension", "ringgroup", "voicemail", "trunk", "playback", "wakeup", "hangup", "moh", "ivr", "timerule", "page", "assistant"}
+	FeatureActions = []string{"vm_own", "vm_any", "wakeup", "echo", "pickup", "dnd", "intercom", "followme", "block_last", "park", "dest"}
 	MediaCats      = []string{"moh", "prompt", "wakeup", "greeting", "ringtone"}
 	MenuActions    = []string{"character", "menu", "review", "cancel_all", "hangup"}
 	Repeats        = []string{"once", "daily", "weekdays"}
@@ -124,6 +130,19 @@ func (v *verr) err() error {
 // ValidationError is returned for bad input; its message is safe to show users.
 type ValidationError struct{ Msg string }
 
+// EmergencyNumber reports numbers kept for emergency calls (911, and 933 for
+// testing). House numbers are matched before the outbound rules, so a box,
+// extension or group on one of these would catch every phone's emergency call.
+func EmergencyNumber(n string) bool { return n == "911" || n == "933" }
+
+// RefuseEmergencyNumber is the plain refusal for those numbers, or nil.
+func RefuseEmergencyNumber(n string) error {
+	if EmergencyNumber(n) {
+		return &ValidationError{Msg: n + " can't be used here: 911 and 933 are kept for emergency calls."}
+	}
+	return nil
+}
+
 func (e *ValidationError) Error() string { return e.Msg }
 
 func IsValidation(err error) bool {
@@ -137,6 +156,23 @@ func ValidHost(h string) bool {
 	}
 	return reHost.MatchString(h) && !strings.Contains(h, "..")
 }
+
+// Checks other packages use to predict what Validate would refuse.
+func ValidName(n string) bool        { return reName.MatchString(n) }
+func ValidEmail(e string) bool       { return reEmail.MatchString(e) }
+func ValidPIN(p string) bool         { return rePIN.MatchString(p) }
+func ValidSecret(s string) bool      { return reSecret.MatchString(s) }
+func ValidUsername(u string) bool    { return reUser.MatchString(u) }
+func ValidFeatureCode(c string) bool { return reFeature.MatchString(c) }
+func ValidCallerID(c string) bool    { return reCID.MatchString(c) }
+
+// ValidRoutePattern says whether an outgoing call rule may use this pattern.
+func ValidRoutePattern(p string) bool {
+	return rePattern.MatchString(p) && strings.Count(p, "[") == strings.Count(p, "]")
+}
+
+// ValidPrepend says whether digits to put in front of a dialled number are allowed.
+func ValidPrepend(p string) bool { return reKeyValue.MatchString(p) }
 
 func ValidMAC(m string) bool     { return reMAC.MatchString(m) }
 func ValidExtNum(n string) bool  { return reExtNum.MatchString(n) }
@@ -157,6 +193,61 @@ func validMatch(m string) bool {
 		return true
 	}
 	return ValidHost(m)
+}
+
+// addresses are what identifies a line's incoming calls: its match list, or
+// its server address when that is blank.
+func addresses(t *Trunk) []string {
+	if len(t.Match) == 0 {
+		return []string{t.Host}
+	}
+	return t.Match
+}
+
+// sharesAddress reports whether two lines can be told apart by address: the
+// same host name, the same IP, or ranges that intersect.
+func sharesAddress(a, b *Trunk) bool {
+	for _, x := range addresses(a) {
+		for _, y := range addresses(b) {
+			if sameAddress(x, y) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// nameAddress is the first address of a line that is a host name, not an IP
+// or a range; "" when there is none.
+func (t *Trunk) nameAddress() string {
+	for _, x := range addresses(t) {
+		if _, ok := asPrefix(x); !ok {
+			return x
+		}
+	}
+	return ""
+}
+
+// FoundByName says whether Asterisk must look up one of the line's addresses.
+func (t *Trunk) FoundByName() bool { return t.nameAddress() != "" }
+
+func asPrefix(s string) (netip.Prefix, bool) {
+	if p, err := netip.ParsePrefix(s); err == nil {
+		return p.Masked(), true
+	}
+	if a, err := netip.ParseAddr(s); err == nil {
+		return netip.PrefixFrom(a, a.BitLen()), true
+	}
+	return netip.Prefix{}, false
+}
+
+func sameAddress(x, y string) bool {
+	px, okx := asPrefix(x)
+	py, oky := asPrefix(y)
+	if okx && oky {
+		return px.Overlaps(py)
+	}
+	return !okx && !oky && strings.EqualFold(x, y)
 }
 
 // Validate checks the complete state for internal consistency and safety.
@@ -182,9 +273,19 @@ func (s *State) Validate() error {
 		numbers[num] = owner
 	}
 
+	if s.ParkCode() != "" {
+		for _, n := range ParkSpots() {
+			claim(n, "call park")
+		}
+	}
+
 	st := s.Settings
 	v.check(st.PBXHost == "" || ValidHost(st.PBXHost), "PBX host is not a valid host name or IP")
 	v.check(st.ExternalAddress == "" || ValidHost(st.ExternalAddress), "external address is not a valid host name or IP")
+	if st.DetectedAddress != "" {
+		_, err := netip.ParseAddr(st.DetectedAddress)
+		v.check(err == nil, "detected address is not an IP address")
+	}
 	v.check(st.SIPPort >= 1024 && st.SIPPort <= 65535, "SIP port must be 1024-65535")
 	v.check(st.RingSeconds >= 5 && st.RingSeconds <= 300, "ring time must be 5-300 seconds")
 	v.check(reLanguage.MatchString(st.Language), "language must look like en or en_US")
@@ -194,6 +295,15 @@ func (s *State) Validate() error {
 	for _, n := range st.LocalNets {
 		_, err := netip.ParsePrefix(n)
 		v.check(err == nil, "local network %q is not a CIDR", n)
+	}
+	v.check(len(st.ScanNetworks) <= 8, "search at most 8 networks")
+	v.check(len(st.TelnyxOAuthClients) <= 20, "too many saved Telnyx sign-in clients")
+	for k, c := range st.TelnyxOAuthClients {
+		v.check(len(k) <= 300 && len(c) <= 200, "a saved Telnyx sign-in client is too long")
+	}
+	for _, n := range st.ScanNetworks {
+		_, err := netip.ParsePrefix(n)
+		v.check(err == nil, "search network %q is not a CIDR", n)
 	}
 	if st.HAWebhookURL != "" {
 		u, err := url.Parse(st.HAWebhookURL)
@@ -242,6 +352,15 @@ func (s *State) Validate() error {
 	}
 	v.check(st.DefaultMOH == "" || ids[st.DefaultMOH] == "moh", "default hold music class not found")
 
+	for _, b := range s.Mailboxes {
+		addID("mailbox", b.ID)
+		v.check(reExtNum.MatchString(b.Number), "shared mailbox number %q must be 2-6 digits", b.Number)
+		v.check(!EmergencyNumber(b.Number), "shared mailbox number %s can't be used: 911 and 933 are kept for emergency calls", b.Number)
+		claim(b.Number, "shared mailbox "+b.Name)
+		v.check(reName.MatchString(b.Name), "shared mailbox %s name invalid (letters, numbers, space . _ ' & -)", b.Number)
+		v.check(rePIN.MatchString(b.PIN), "shared mailbox %s PIN must be 4-10 digits", b.Number)
+		v.check(b.Email == "" || reEmail.MatchString(b.Email), "shared mailbox %s e-mail invalid", b.Number)
+	}
 	for _, e := range s.Extensions {
 		addID("extension", e.ID)
 		v.check(reExtNum.MatchString(e.Number), "extension number %q must be 2-6 digits", e.Number)
@@ -257,18 +376,28 @@ func (s *State) Validate() error {
 		if e.Voicemail {
 			v.check(rePIN.MatchString(e.VMPin), "extension %s voicemail PIN must be 4-10 digits", e.Number)
 		}
+		if e.MailboxID != "" && ids[e.MailboxID] != "mailbox" {
+			who, label := e.Name+" ("+e.Number+")", e.Name
+			if e.Name == "" {
+				who, label = "Extension "+e.Number, "Extension "+e.Number
+			}
+			v.add("%s is set to use a shared mailbox that is missing or about to be removed. Pick a different mailbox for %s first.", who, label)
+		}
 		v.check(e.Email == "" || reEmail.MatchString(e.Email), "extension %s e-mail invalid", e.Number)
 		v.check(e.MOHClass == "" || ids[e.MOHClass] == "moh", "extension %s hold music not found", e.Number)
 		v.check(e.PickupGroup >= 0 && e.PickupGroup <= 63, "extension %s pickup group must be 0-63", e.Number)
+		v.check(e.Cell == "" || reE164.MatchString(e.Cell), "extension %s cell number doesn't look right", e.Number)
+		v.check(!e.TextsAgreed || e.Cell != "", "extension %s can't agree to texts without a cell number", e.Number)
+		validatePersonAlerts(v, e)
 		fm := e.FollowMe
-		v.check(len(fm.Numbers) <= 3, "extension %s follow-me takes up to 3 numbers", e.Number)
+		v.check(len(fm.Numbers) <= 3, "extension %s ring-my-cell takes up to 3 numbers", e.Number)
 		for _, n := range fm.Numbers {
-			v.check(reCID.MatchString(n), "extension %s follow-me number %q must be digits", e.Number, n)
+			v.check(reCID.MatchString(n), "extension %s ring-my-cell number %q must be digits", e.Number, n)
 		}
 		if len(fm.Numbers) > 0 {
-			v.check(fm.Mode == "after" || fm.Mode == "together", "extension %s follow-me mode invalid", e.Number)
-			v.check(fm.DeskSeconds >= 5 && fm.DeskSeconds <= 120, "extension %s follow-me desk ring time must be 5-120 seconds", e.Number)
-			v.check(fm.CellSeconds >= 10 && fm.CellSeconds <= 120, "extension %s follow-me cell ring time must be 10-120 seconds", e.Number)
+			v.check(fm.Mode == "after" || fm.Mode == "together", "extension %s ring-my-cell mode invalid", e.Number)
+			v.check(fm.DeskSeconds >= 5 && fm.DeskSeconds <= 120, "extension %s ring-my-cell desk ring time must be 5-120 seconds", e.Number)
+			v.check(fm.CellSeconds >= 10 && fm.CellSeconds <= 120, "extension %s ring-my-cell cell ring time must be 10-120 seconds", e.Number)
 		}
 	}
 	extByID := map[string]bool{}
@@ -307,7 +436,7 @@ func (s *State) Validate() error {
 	}
 	v.check(len(s.ScreenLog) <= 200, "screening log too long")
 	for _, e := range s.ScreenLog {
-		v.check(reLogNo.MatchString(e.Number) && in(e.Verdict, Verdicts) && validFreeText(e.Name, 60) && (e.DID == "" || reCID.MatchString(e.DID)),
+		v.check(reLogNo.MatchString(e.Number) && reWord.MatchString(e.Verdict) && validFreeText(e.Name, 60) && (e.DID == "" || reCID.MatchString(e.DID)),
 			"screening log entry invalid")
 	}
 
@@ -336,7 +465,13 @@ func (s *State) Validate() error {
 
 	for _, t := range s.Trunks {
 		addID("trunk", t.ID)
-		v.check(reName.MatchString(t.Name), "trunk name %q invalid", t.Name)
+		if t.AssistantID != "" {
+			// An assistant's own line is named "<assistant> (AI)".
+			v.check(reName.MatchString(strings.TrimSuffix(t.Name, " (AI)")), "trunk name %q invalid", t.Name)
+			v.check(t.Kind == "ai" && t.CallHouse, "the line of an assistant must stay an AI line that can ring the house")
+		} else {
+			v.check(reName.MatchString(t.Name), "trunk name %q invalid", t.Name)
+		}
 		v.check(in(t.Kind, TrunkKinds), "trunk %s kind invalid", t.Name)
 		v.check(ValidHost(t.Host), "trunk %s host invalid", t.Name)
 		v.check(t.Port >= 1 && t.Port <= 65535, "trunk %s port invalid", t.Name)
@@ -346,6 +481,22 @@ func (s *State) Validate() error {
 		v.check(!t.Register || (t.Username != "" && t.Secret != ""), "trunk %s needs a username and secret to register", t.Name)
 		v.check(t.FromDomain == "" || ValidHost(t.FromDomain), "trunk %s from-domain invalid", t.Name)
 		v.check(t.CallerIDNum == "" || reCID.MatchString(t.CallerIDNum), "trunk %s caller ID invalid", t.Name)
+		v.check(!t.CallHouse || t.Kind == "ai", "trunk %s: only an AI line can ring the house", t.Name)
+		// Asterisk looks host names up itself, SipDeck doesn't, so a line found
+		// by name can't be compared. An AI line found by name gets no way in
+		// from outside (see gen), so it needs no check.
+		if t.CallHouse && t.Kind == "ai" && t.Enabled && !t.FoundByName() {
+			for _, o := range s.Trunks {
+				if o.ID == t.ID || !o.Enabled {
+					continue
+				}
+				if sharesAddress(&t, &o) {
+					v.add("%s shares an address with %s, so SipDeck can't tell their calls apart. Turn off \"Let it ring people and groups\", or give the AI line its own address.", t.Name, o.Name)
+				} else if n := o.nameAddress(); n != "" {
+					v.add("%s is found by name (%s), so SipDeck can't tell whether it shares an address with %s. Enter its IP addresses under \"Calls come from\", or let the AI line only hand back calls.", o.Name, n, t.Name)
+				}
+			}
+		}
 		v.check(len(t.Match) <= 16, "trunk %s has too many match entries", t.Name)
 		for _, m := range t.Match {
 			v.check(validMatch(m), "trunk %s match %q is not an IP, CIDR or host", t.Name, m)
@@ -368,6 +519,9 @@ func (s *State) Validate() error {
 	for _, t := range s.TimeRules {
 		addID("timerule", t.ID)
 	}
+	for _, a := range s.Assistants {
+		addID("assistant", a.ID)
+	}
 
 	checkDest := func(where string, d *Dest) {
 		if d == nil {
@@ -379,21 +533,42 @@ func (s *State) Validate() error {
 			return
 		}
 		want := map[string]string{"extension": "extension", "voicemail": "extension", "ringgroup": "ringgroup",
-			"trunk": "trunk", "playback": "media", "moh": "moh", "ivr": "ivr", "timerule": "timerule", "page": "page"}[d.Type]
+			"trunk": "trunk", "playback": "media", "moh": "moh", "ivr": "ivr", "timerule": "timerule", "page": "page", "assistant": "assistant"}[d.Type]
 		if want != "" {
 			noun := map[string]string{"ivr": "call menu", "timerule": "schedule", "ringgroup": "ring group", "playback": "recording",
 				"moh": "hold music class", "voicemail": "voicemail box", "page": "page group"}[d.Type]
 			if noun == "" {
 				noun = d.Type
 			}
-			v.check(ids[d.Target] == want, "%s goes to a %s that doesn't exist (was it deleted?)", where, noun)
+			ok := ids[d.Target] == want || (d.Type == "voicemail" && ids[d.Target] == "mailbox")
+			if d.Type == "voicemail" {
+				v.check(ok, "%s sends callers to a voicemail box that is missing or about to be removed. Pick another place for them first.", where)
+			} else if d.Type == "assistant" {
+				v.check(ok, "%s sends callers to an assistant that is missing or about to be removed. Pick another place for them first.", where)
+			} else {
+				v.check(ok, "%s goes to a %s that doesn't exist (was it deleted?)", where, noun)
+			}
 		} else {
 			v.check(d.Target == "", "%s destination target must be empty", where)
 		}
 		if d.Type == "trunk" {
+			if l := s.trunk(d.Target); l != nil {
+				v.check(l.AssistantID == "", "%s can't use the line of an assistant", where)
+			}
 			v.check(reDialNum.MatchString(d.Number), "%s needs a number to dial on the trunk", where)
 		} else {
 			v.check(d.Number == "", "%s destination number must be empty", where)
+		}
+	}
+
+	// checkOutside is checkDest for places outside callers can reach: they may
+	// not lead to an assistant that answers house phones only.
+	checkOutside := func(where string, d *Dest) {
+		checkDest(where, d)
+		if d != nil && d.Type == "assistant" {
+			if a := s.Assistant(d.Target); a != nil && a.PhonesOnly {
+				v.add("%s sends outside callers to %s (%s), which answers house phones only. Pick another place for them, or turn off \"Phones only\".", where, a.Name, a.Number)
+			}
 		}
 	}
 
@@ -421,6 +596,7 @@ func (s *State) Validate() error {
 			claim(m.Number, "menu "+m.Name)
 		}
 		v.check(m.Greeting == "" || ids[m.Greeting] == "media", "menu %s greeting not found", m.Name)
+		v.check(len(m.GreetingFrom) <= 4000, "menu %s greeting text is too long", m.Name)
 		v.check(m.Timeout >= 1 && m.Timeout <= 30, "menu %s wait time must be 1-30 seconds", m.Name)
 		v.check(m.Repeats >= 1 && m.Repeats <= 5, "menu %s repeats must be 1-5", m.Name)
 		v.check(len(m.Options) <= 12, "menu %s has too many options", m.Name)
@@ -431,11 +607,11 @@ func (s *State) Validate() error {
 			digits[o.Digit] = true
 			v.check(reLabel.MatchString(o.Label), "menu %s option %s label invalid (max 24 chars)", m.Name, o.Digit)
 			d := o.Dest
-			checkDest("menu "+m.Name+" key "+o.Digit, &d)
+			checkOutside("menu "+m.Name+" key "+o.Digit, &d)
 			v.check(d.Type != "wakeup", "menu %s cannot go to wake-up (internal only)", m.Name)
 		}
 		if m.Fallback != nil {
-			checkDest("menu "+m.Name+" fallback", m.Fallback)
+			checkOutside("menu "+m.Name+" fallback", m.Fallback)
 			v.check(m.Fallback.Type != "wakeup", "menu %s cannot go to wake-up (internal only)", m.Name)
 		}
 	}
@@ -454,8 +630,8 @@ func (s *State) Validate() error {
 		}
 		v.check(t.Override == "" || t.Override == "open" || t.Override == "closed", "schedule %s override invalid", t.Name)
 		open, closed := t.Open, t.Closed
-		checkDest("schedule "+t.Name+" open", &open)
-		checkDest("schedule "+t.Name+" closed", &closed)
+		checkOutside("schedule "+t.Name+" open", &open)
+		checkOutside("schedule "+t.Name+" closed", &closed)
 		v.check(open.Type != "wakeup" && closed.Type != "wakeup", "schedule %s cannot go to wake-up (internal only)", t.Name)
 	}
 	// Schedules decide instantly, so a loop made only of schedules would spin.
@@ -492,47 +668,134 @@ func (s *State) Validate() error {
 		}
 	}
 
-	for _, r := range s.OutboundRoutes {
-		addID("outbound", r.ID)
-		v.check(reName.MatchString(r.Name), "outbound route name %q invalid", r.Name)
-		v.check(len(r.Patterns) >= 1 && len(r.Patterns) <= 32, "outbound route %s needs 1-32 patterns", r.Name)
-		for _, p := range r.Patterns {
-			v.check(rePattern.MatchString(p) && strings.Count(p, "[") == strings.Count(p, "]"), "outbound route %s pattern %q invalid", r.Name, p)
+	for _, a := range s.Assistants {
+		who := "assistant " + a.Name
+		v.check(reExtNum.MatchString(a.Number), "assistant number %q must be 2-6 digits", a.Number)
+		if err := RefuseEmergencyNumber(a.Number); err != nil {
+			v.add("%s", err.Error())
 		}
-		v.check(r.Strip >= 0 && r.Strip <= 10, "outbound route %s strip must be 0-10", r.Name)
-		v.check(r.Prepend == "" || reKeyValue.MatchString(r.Prepend), "outbound route %s prepend must be digits/+", r.Name)
-		v.check(len(r.Trunks) >= 1 && len(r.Trunks) <= 8, "outbound route %s needs 1-8 trunks", r.Name)
-		for _, t := range r.Trunks {
-			v.check(ids[t] == "trunk", "outbound route %s trunk not found", r.Name)
+		claim(a.Number, who)
+		v.check(reName.MatchString(a.Name), "assistant %s name invalid (letters, numbers, space . _ ' & -)", a.Number)
+		v.check(in(a.Provider, AssistantProviders), "%s provider invalid", who)
+		v.check(reAgent.MatchString(a.Agent), "%s agent address must be 1-64 of A-Z a-z 0-9 . _ + -", who)
+		v.check(a.AgentID >= 0 && a.EndpointID >= 0, "%s ThunderPhone numbers invalid", who)
+		var line *Trunk
+		for i := range s.Trunks {
+			if s.Trunks[i].ID == a.TrunkID {
+				line = &s.Trunks[i]
+			}
+		}
+		if line == nil || line.AssistantID != a.ID {
+			v.add("assistant %s (%s) has no line. Remove it and add it again.", a.Name, a.Number)
+		}
+		v.check(len(a.Tools) <= len(AssistantTools), "%s has too many tools", who)
+		for _, t := range a.Tools {
+			v.check(in(t, AssistantTools), "%s has a tool SipDeck doesn't know (%q)", who, t)
+		}
+		v.check(a.ToolTokenHash == "" || reHexHash.MatchString(a.ToolTokenHash), "%s tool token is invalid. Make a new one.", who)
+		v.check(len(a.Integrations) <= len(AssistantTools), "%s has too many ThunderPhone tools", who)
+		for k, id := range a.Integrations {
+			v.check(in(k, AssistantTools) && reIntegrationID.MatchString(id), "%s has an invalid ThunderPhone tool entry", who)
+		}
+		v.check(len(a.Reach) <= 500, "%s can reach too many people and groups", who)
+		for _, id := range a.Reach { // an unknown id is ignored, so a deleted person never blocks a save
+			v.check(reReach.MatchString(id), "%s has an invalid entry in the list it can reach", who)
+		}
+		if a.Then != nil {
+			then := *a.Then
+			if a.PhonesOnly {
+				checkDest(who+" if it can't answer", &then)
+			} else {
+				checkOutside(who+" if it can't answer", &then)
+			}
+			v.check(then.Type != "wakeup", "%s can't hand over to wake-up (internal only)", who)
+		}
+		// Outside callers get this step during the 911 window, so a dispatcher's
+		// call-back must never be hung up on.
+		if !a.PhonesOnly {
+			v.check(a.Then != nil && a.Then.Type != "hangup", "%s (%s) needs somewhere to send callers when it can't answer, so a call-back after 911 reaches someone. Pick a person, group or voicemail.", a.Name, a.Number)
 		}
 	}
-	dids := map[string]bool{}
+	for _, a := range s.Assistants { // a chain of "if it can't answer" must end
+		seen := map[string]bool{a.ID: true}
+		for cur := &a; cur.Then != nil && cur.Then.Type == "assistant"; {
+			next := s.Assistant(cur.Then.Target)
+			if next == nil {
+				break
+			}
+			if seen[next.ID] {
+				v.add("assistant %s leads back to itself through \"If it can't answer\"", a.Name)
+				break
+			}
+			seen[next.ID] = true
+			cur = next
+		}
+	}
+	for _, t := range s.Trunks {
+		if t.AssistantID != "" {
+			a := s.Assistant(t.AssistantID)
+			v.check(a != nil && a.TrunkID == t.ID, "the line %s belongs to an assistant that is missing or about to be removed", t.Name)
+		}
+	}
+	if t := s.Tunnel; t != nil {
+		v.check(!t.Enabled || t.Token != "", "The tunnel needs its token from Cloudflare.")
+		v.check(t.Token == "" || reTunnelTok.MatchString(t.Token), "The tunnel token doesn't look right. Copy the whole token from Cloudflare, with no spaces.")
+		v.check(t.Hostname == "" || (len(t.Hostname) <= 253 && reDNSName.MatchString(t.Hostname)), "The hostname should be just a name like sipdeck.example.com, without https:// or a path.")
+		v.check(t.Check == "" || reCheck.MatchString(t.Check), "tunnel check value invalid")
+		if c := t.Cloudflare; c != nil {
+			v.check(reCFID.MatchString(c.AccountID) && reCFID.MatchString(c.ZoneID), "Cloudflare account details invalid")
+			v.check(c.APIToken != "" && len(c.APIToken) <= 512 && !strings.ContainsAny(c.APIToken, " \r\n"), "Cloudflare permission invalid")
+			v.check(reCFTunnel.MatchString(c.TunnelID), "Cloudflare tunnel id invalid")
+		}
+	}
+	s.validateTexting(v, ids)
+	v.check(s.ThunderPhone == nil || s.ThunderPhone.APIKey == "" || reAPIKey.MatchString(s.ThunderPhone.APIKey), "ThunderPhone API key has unexpected characters")
+	v.check(s.ThunderPhone == nil || s.ThunderPhone.WebhookSecret == "" || reAPIKey.MatchString(s.ThunderPhone.WebhookSecret), "ThunderPhone webhook secret has unexpected characters")
+
+	for _, r := range s.OutboundRoutes {
+		addID("outbound", r.ID)
+		v.check(reName.MatchString(r.Name), "outgoing call rule name %q invalid", r.Name)
+		v.check(len(r.Patterns) >= 1 && len(r.Patterns) <= 32, "outgoing call rule %s needs 1-32 patterns", r.Name)
+		for _, p := range r.Patterns {
+			v.check(rePattern.MatchString(p) && strings.Count(p, "[") == strings.Count(p, "]"), "outgoing call rule %s pattern %q invalid", r.Name, p)
+		}
+		v.check(r.Strip >= 0 && r.Strip <= 10, "outgoing call rule %s strip must be 0-10", r.Name)
+		v.check(r.Prepend == "" || reKeyValue.MatchString(r.Prepend), "outgoing call rule %s prepend must be digits/+", r.Name)
+		v.check(len(r.Trunks) >= 1 && len(r.Trunks) <= 8, "outgoing call rule %s needs 1-8 trunks", r.Name)
+		for _, t := range r.Trunks {
+			v.check(ids[t] == "trunk", "outgoing call rule %s trunk not found", r.Name)
+			if l := s.trunk(t); l != nil {
+				v.check(l.AssistantID == "", "outgoing call rule %s can't use the line of an assistant", r.Name)
+			}
+		}
+	}
+	dids := map[string]string{}
 	for _, r := range s.InboundRoutes {
 		addID("inbound", r.ID)
-		v.check(reName.MatchString(r.Name), "inbound route name %q invalid", r.Name)
-		v.check(r.DID == "any" || reCID.MatchString(r.DID), "inbound route %s DID must be digits or 'any'", r.Name)
-		v.check(!dids[r.DID], "inbound DID %s used twice", r.DID)
-		dids[r.DID] = true
+		v.check(reName.MatchString(r.Name), "incoming call rule name %q invalid", r.Name)
+		v.check(r.DID == "any" || reCID.MatchString(r.DID), "incoming call rule %s DID must be digits or 'any'", r.Name)
+		v.check(dids[r.DID] == "", "inbound DID %s used twice", r.DID)
+		dids[r.DID] = r.Name
 		d := r.Dest
-		checkDest("inbound route "+r.Name, &d)
-		v.check(d.Type != "wakeup", "inbound route %s cannot go to wake-up (internal only)", r.Name)
+		checkOutside("incoming call rule "+r.Name, &d)
+		v.check(d.Type != "wakeup", "incoming call rule %s cannot go to wake-up (internal only)", r.Name)
 	}
 
 	for _, f := range s.FeatureCodes {
 		addID("feature", f.ID)
-		v.check(reFeature.MatchString(f.Code), "feature code %q must be 1-8 of 0-9 * #", f.Code)
-		v.check(reName.MatchString(f.Name), "feature code name %q invalid", f.Name)
-		v.check(in(f.Action, FeatureActions), "feature code %s action invalid", f.Code)
+		v.check(reFeature.MatchString(f.Code), "star code %q must be 1-8 of 0-9 * #", f.Code)
+		v.check(reName.MatchString(f.Name), "star code name %q invalid", f.Name)
+		v.check(reWord.MatchString(f.Action), "star code %s action invalid", f.Code)
 		if f.Enabled {
-			claim(f.Code, "feature code "+f.Name)
+			claim(f.Code, "star code "+f.Name)
 		}
 		if f.Action == "intercom" {
 			v.check(reIntercom.MatchString(f.Code), "intercom code must be * then 1-4 digits (you dial it, then the extension)")
 		}
 		if f.Action == "dest" {
-			checkDest("feature code "+f.Code, f.Dest)
-		} else {
-			v.check(f.Dest == nil, "feature code %s must not have a destination", f.Code)
+			checkDest("star code "+f.Code, f.Dest)
+		} else if KnownFeature(f.Action) { // a newer version's code is kept as it is
+			v.check(f.Dest == nil, "star code %s must not have a destination", f.Code)
 		}
 	}
 	// A feature code must not be a prefix-collision with extensions either
@@ -609,6 +872,8 @@ func (s *State) Validate() error {
 			"wake": c.Wake, "snooze": c.Snooze, "goodbye": c.Goodbye} {
 			mediaRef("character "+c.Name+" "+name, id)
 		}
+		v.check(c.Music == "" || ids[c.Music] == "moh", "character %s music not found", c.Name)
+		v.check(c.MusicMinutes >= 0 && c.MusicMinutes <= 60, "character %s music minutes must be 0-60", c.Name)
 	}
 	for _, m := range w.Menus {
 		addID("menu", m.ID)
@@ -616,6 +881,7 @@ func (s *State) Validate() error {
 	for _, m := range w.Menus {
 		v.check(reName.MatchString(m.Name), "menu name %q invalid", m.Name)
 		mediaRef("menu "+m.Name+" greeting", m.Greeting)
+		v.check(len(m.GreetingFrom) <= 4000, "menu %s greeting text is too long", m.Name)
 		v.check(len(m.Options) <= 12, "menu %s has too many options", m.Name)
 		digits := map[string]bool{}
 		for _, o := range m.Options {
@@ -709,8 +975,20 @@ func (s *State) Validate() error {
 	v.check(m.MaxAttachMB >= 1 && m.MaxAttachMB <= 25, "largest attachment must be 1-25 MB")
 	v.check(!m.Enabled || (m.Host != "" && m.From != ""), "set the mail server and sender address to send e-mail")
 	validateMusic(v, s, ids)
+	if m := s.Move; m != nil {
+		v.check(m.From == "freepbx", "move source invalid")
+		v.check(len(m.Done) <= len(MoveSteps), "move progress invalid")
+		for k := range m.Done {
+			v.check(in(k, MoveSteps), "move step %q invalid", k)
+		}
+	}
 	return v.err()
 }
+
+var (
+	reHexHash       = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	reIntegrationID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}$`)
+)
 
 // ValidMAURI says whether u looks like a Music Assistant media URI.
 func ValidMAURI(u string) bool { return reMAURI.MatchString(u) }
@@ -751,7 +1029,9 @@ func checkKeys(v *verr, where string, keys []Key) {
 		v.check(in(k.Type, KeyTypes), "%s key %d type invalid", where, i+1)
 		v.check(reLabel.MatchString(k.Label), "%s key %d label invalid (max 24 chars)", where, i+1)
 		switch k.Type {
-		case "blf", "speeddial", "park", "dtmf", "page", "ha":
+		case "park": // the number comes from the star code; an old stored one must still be valid
+			v.check(k.Value == "" || reKeyValue.MatchString(k.Value), "%s key %d value must be digits * # +", where, i+1)
+		case "blf", "speeddial", "dtmf", "page", "ha":
 			v.check(k.Value != "" && reKeyValue.MatchString(k.Value), "%s key %d value must be digits * # +", where, i+1)
 		case "intercom":
 			v.check(reExtNum.MatchString(k.Value), "%s key %d intercom needs an extension number", where, i+1)
@@ -792,4 +1072,65 @@ func validEntities(s string) bool {
 		}
 	}
 	return true
+}
+
+// KnownFeature reports whether this version knows what a star code action
+// does. Codes with other actions come from a newer version: they are kept, but
+// never dialled or offered.
+func KnownFeature(action string) bool { return in(action, FeatureActions) }
+
+var reHANotify = regexp.MustCompile(`^notify\.[a-z0-9_]+$`)
+
+func validatePersonAlerts(v *verr, e Extension) {
+	a := e.Alerts
+	v.check(a.HANotify == "" || reHANotify.MatchString(a.HANotify), "extension %s Home Assistant notification must look like notify.mobile_app_phone", e.Number)
+	if a.QuietOn || a.QuietFrom != "" || a.QuietTo != "" {
+		v.check(reHHMM.MatchString(a.QuietFrom) && reHHMM.MatchString(a.QuietTo), "extension %s quiet hours must be times like 22:00", e.Number)
+	}
+	v.check(len(a.Rules) <= len(AlertKinds), "extension %s has too many alert rules", e.Number)
+	seen := map[string]bool{}
+	for _, r := range a.Rules {
+		v.check(in(r.Kind, AlertKinds), "extension %s alert %q isn't one SipDeck knows", e.Number, r.Kind)
+		v.check(!seen[r.Kind], "extension %s has two rules for the same alert", e.Number)
+		seen[r.Kind] = true
+		chans := map[string]bool{}
+		for _, c := range r.Via {
+			v.check(in(c, AlertChannels), "extension %s alert channel %q isn't one SipDeck knows", e.Number, c)
+			v.check(!chans[c], "extension %s lists the same alert channel twice", e.Number)
+			chans[c] = true
+			switch c {
+			case "email":
+				v.check(e.Email != "", "extension %s needs an e-mail address for e-mail alerts", e.Number)
+			case "ha":
+				v.check(a.HANotify != "", "extension %s needs a Home Assistant notification name for Home Assistant alerts", e.Number)
+			case "text":
+				v.check(e.Cell != "", "extension %s needs a cell number for text alerts", e.Number)
+			}
+		}
+	}
+}
+
+// DIDKey is the form of an incoming number that is the same for every way a
+// carrier may send it: no +, and no leading 1 on a US or Canada number.
+func DIDKey(did string) string {
+	d := strings.TrimPrefix(did, "+")
+	if len(d) == 11 && d[0] == '1' && d[1] >= '2' && d[1] <= '9' && d[4] >= '2' && d[4] <= '9' {
+		return d[1:]
+	}
+	return d
+}
+
+// DIDSpellingClash names another incoming rule whose number is the same as
+// r's under a different spelling (+1NXXNXXXXXX, 1NXXNXXXXXX, NXXNXXXXXX are
+// one number: the dialplan matches all three). It is checked when a rule is
+// created or changed, not on every save, so a state that already holds such a
+// pair still loads and saves.
+func (s *State) DIDSpellingClash(r InboundRoute) string {
+	k := DIDKey(r.DID)
+	for _, o := range s.InboundRoutes {
+		if o.ID != r.ID && DIDKey(o.DID) == k {
+			return o.Name
+		}
+	}
+	return ""
 }

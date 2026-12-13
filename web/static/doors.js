@@ -1,5 +1,5 @@
 // Video doorbells bridged to the phones (Reolink PoE and other RTSP/ONVIF doorbells).
-import { h, clear, api, toast, attempt, modal, confirmBox, pill, table, icon, tile, busy, fmtTime, fmtSecs, form } from './ui.js';
+import { h, clear, api, toast, attempt, modal, confirmBox, pill, table, icon, tile, busy, fmtTime, fmtSecs, form, drawer, rowMenu } from './ui.js';
 
 // attempt() shows the error toast and re-throws; buttons just stop there.
 const quiet = (pr) => pr.catch(() => null);
@@ -13,17 +13,18 @@ export async function doorsPage(c, { header, route }) {
     ...exts.map((e) => [`extension:${e.id}`, `Phone: ${e.name} (${e.number})`]),
   ];
   const targetName = (d) => (targets.find((t) => t[0] === `${d.ring.type}:${d.ring.target}`) || [0, 'nothing (was it deleted?)'])[1];
-  header(c, 'Doorbells', 'Press the doorbell and your phones ring as “Front Door”. Pick up to talk through it.',
-    h('button', { class: 'btn primary', onclick: () => edit() }, icon('plus'), 'Add doorbell'));
-  c.append(h('div', { class: 'grid mb' },
-    h('div', { class: 'card how' }, tile('doorbell', 'orange'), h('h3', {}, 'How it works'),
-      h('p', {}, 'SipDeck connects to the doorbell over RTSP (the same stream Home Assistant and NVRs use). When someone picks up, you hear the doorbell’s microphone, and your voice plays on its speaker through ONVIF two-way audio. No cloud.')),
-    h('div', { class: 'card how' }, tile('bolt', 'teal'), h('h3', {}, 'What makes it ring'),
-      h('p', {}, 'Pick the doorbell’s “visitor” sensor from Home Assistant (Reolink integration) and SipDeck rings within a second of the press. Or point any automation at the doorbell’s webhook address.')),
-    h('div', { class: 'card how' }, tile('lock', 'green'), h('h3', {}, 'Open the door'),
-      h('p', {}, 'Choose a lock, switch or script and a phone key (# by default). Press it during the call and you hear two rising beeps when the door opens.'))));
-
-  if (!settings.ha_token) c.append(h('div', { class: 'note warn mb' }, 'Add your Home Assistant address and access token (Home Assistant page) so SipDeck can see the doorbell button and open locks. Without it, use the webhook address.'));
+  const addBtn = () => h('button', { class: 'btn primary', type: 'button', onclick: () => edit() }, icon('plus'), 'Add doorbell');
+  header(c, 'Doorbells', 'Press the doorbell and your phones ring as “Front Door”. Pick up to talk through it.', doors.length ? addBtn() : null);
+  const how = drawer('How doorbells work', null, h('dl', { class: 'facts how-facts' },
+    h('dt', {}, 'Talking'), h('dd', {}, 'SipDeck connects straight to the doorbell (RTSP, with ONVIF for your voice). Nothing goes through a cloud.'),
+    h('dt', {}, 'Ringing'), h('dd', {}, 'Choose the doorbell’s “visitor” sensor from Home Assistant, or point any automation at its webhook address.'),
+    h('dt', {}, 'Opening the door'), h('dd', {}, 'Choose a lock and a phone key (# unless you change it). Press it during the call; two rising beeps mean it’s open.')));
+  const ha = settings.ha_token ? null : h('p', { class: 'muted' }, h('a', { href: '#/homeassistant' }, 'Connect Home Assistant'), ' so SipDeck can see the button being pressed and open locks.');
+  if (!doors.length) {
+    c.append(h('div', { class: 'card start' }, h('h2', {}, 'No doorbells yet'), h('p', {}, 'You need its IP address, and the username and password you use in the Reolink app.'), addBtn(), ha), how);
+    return;
+  }
+  if (ha) c.append(ha);
 
   c.append(table([
     { label: 'Doorbell', get: (d) => [h('b', {}, d.name), h('div', { class: 'muted mono' }, `${d.host} · dial ${d.number} to talk`)] },
@@ -32,16 +33,13 @@ export async function doorsPage(c, { header, route }) {
     { label: 'Last press', get: (d) => [d.last_ring ? fmtTime(d.last_ring) : h('span', { class: 'muted' }, 'Never'),
       d.last_error ? h('div', { class: 'note warn' }, d.last_error) : null] },
     { label: '', class: 'actions', get: (d) => [
-      h('button', { class: 'btn small', onclick: () => watch(d) }, 'Watch'), ' ',
-      h('button', { class: 'btn small', onclick: () => test(d) }, 'Test'), ' ',
-      h('button', { class: 'btn small', onclick: (e) => quiet(busy(e.currentTarget, () => attempt(() => api('POST', `/doorbells/${d.id}/ring`), 'Ringing the phones…'))) }, 'Ring now'), ' ',
-      h('button', { class: 'btn small', onclick: () => edit(d) }, 'Edit'), ' ',
-      h('button', { class: 'btn small danger', 'aria-label': `Delete ${d.name}`, onclick: async () => {
-        if (await confirmBox(`Delete ${d.name}?`) && await quiet(attempt(() => api('DELETE', '/doorbells/' + d.id), 'Deleted — press Apply changes').then(() => true))) route();
-      } }, 'Delete')] },
-  ], doors, 'No doorbells yet. Add one: you need its IP address and the username and password you use in the Reolink app.'));
-
-  if (doors.length) visitLog(c, doors);
+      h('button', { class: 'btn small', onclick: () => watch(d) }, 'Watch'),
+      h('button', { class: 'btn small', onclick: () => edit(d) }, 'Edit'),
+      rowMenu(d.name, [['Ring the phones now', () => quiet(attempt(() => api('POST', `/doorbells/${d.id}/ring`), 'Ringing the phones…'))], ['Test the connection', () => test(d)],
+        ['Delete', async () => { if (await confirmBox(`Delete ${d.name}?`) && await quiet(attempt(() => api('DELETE', '/doorbells/' + d.id), 'Deleted — press Apply changes').then(() => true))) route(); }, true]])] },
+  ], doors));
+  visitLog(c, doors);
+  c.append(how);
 
   async function edit(d) {
     const used = new Set([...exts.map((e) => e.number), ...groups.map((g) => g.number), ...pages.map((g) => g.number), ...doors.map((x) => x.number)]);
@@ -54,7 +52,7 @@ export async function doorsPage(c, { header, route }) {
     const locks = entities.filter((e) => /^(lock|switch|script|button|input_boolean)\./.test(e.id));
     const f = form([
       { key: 'name', label: 'Name (shown on the phones)', placeholder: 'Front Door', half: true },
-      { key: 'number', label: 'Dial to talk at the door', half: true, hint: 'An internal number, like an extension.' },
+      { key: 'number', label: 'Dial to talk at the door', half: true, hint: 'A short number nobody else uses, like 150.' },
       { key: 'host', label: 'Doorbell IP address', placeholder: '192.168.1.60', half: true, hint: 'Reserve it in your router so it doesn’t change.' },
       { key: 'rtsp_port', label: 'RTSP port', type: 'number', min: 1, max: 65535, half: true },
       { key: 'username', label: 'Username', half: true },

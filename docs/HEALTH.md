@@ -20,8 +20,37 @@ again when it's fixed.
 | Services | Music Assistant | no player connected, or only some | 3 minutes (warning) |
 
 Each row links to the page that fixes it. **This box** shows the SipDeck and
-Asterisk versions and uptime, load and memory. The Overview shows a banner
-whenever something needs a look.
+Asterisk versions and uptime, load and memory. The Overview lists
+problems under **For you to look at**.
+
+## When someone dials 911
+
+- **The house is told.** As soon as a phone here dials 911, SipDeck sends
+  *911 was dialed from Office*, with the time. A prefix your rules drop (9911,
+  say) counts too. It's sent even if the call can't go out. The alert says so
+  when that phone isn't allowed outside calls, or no outgoing rule with a line
+  that's turned on covers 911. It can't tell whether 911 answered.
+- **911 can call back.** For 2 hours, outside calls skip spam screening and the
+  block list. Those calls show as *After a 911 call* under Calls → Spam
+  screening. Another 911 call starts the 2 hours again.
+
+Dialing **933**, the 911 address check, does the same, but the alert says *911
+test from Office*. It's sent even if **Warnings too** is off.
+
+These alerts go to the places below, and not at all if **Send alerts** is off.
+The 2 hours apply either way. SipDeck only listens for the call, so it can't
+delay it.
+
+SipDeck can't notice a 911 call while it's stopped or not connected to Asterisk,
+and it ignores an outside caller who is transferred to 911. After updating
+from a version without this, SipDeck shows that changes are waiting. Apply them
+so a 911 call that no outgoing rule covers is noticed.
+
+While changes are waiting to be applied, the phones still follow the old
+settings, so SipDeck can't be sure whether a call went out. If it looks as if it
+didn't, the alert says *It may not have gone out, so check on them.* A 911 call
+dialed with a prefix can also be missed if its rule was changed or deleted and
+that isn't applied yet.
 
 ## Where alerts go
 

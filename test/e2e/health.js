@@ -2,7 +2,7 @@
 // install WITHOUT Asterisk running (the test waits for the "Asterisk isn't
 // answering" alert, about 2 minutes) and the fake SMTP server:
 //   go run ./test/fakesmtp -addr 127.0.0.1:2526 -dir /tmp/mails &
-//   SIPDECK_URL=https://127.0.0.1:8443 SIPDECK_SETUP_TOKEN_FILE=/var/lib/sipdeck/setup-token \
+//   SIPDECK_URL=https://127.0.0.1:8443 SIPDECK_DATA=/var/lib/sipdeck \
 //   SIPDECK_SMTP_PORT=2526 SIPDECK_SMTP_DIR=/tmp/mails node test/e2e/health.js
 // A fake Home Assistant (webhook, services, notify) runs inside the test.
 const { chromium, devices } = require('playwright');
@@ -10,8 +10,7 @@ const fs = require('fs');
 const http = require('http');
 const path = require('path');
 const URL = process.env.SIPDECK_URL || 'https://127.0.0.1:8443';
-const TOKEN = fs.readFileSync(process.env.SIPDECK_SETUP_TOKEN_FILE, 'utf8').trim();
-const DATA = path.dirname(process.env.SIPDECK_SETUP_TOKEN_FILE);
+const DATA = process.env.SIPDECK_DATA;
 const SMTP_PORT = Number(process.env.SIPDECK_SMTP_PORT || 2526);
 const SMTP_DIR = process.env.SIPDECK_SMTP_DIR;
 const HA_PORT = 18123;
@@ -48,10 +47,9 @@ const ha = http.createServer((req, res) => {
   p.on('dialog', (d) => { errs.push('unexpected dialog: ' + d.message()); d.dismiss(); });
   p.on('console', (m) => { if (m.type() === 'error' && !/service ?worker|SSL|502|503|status of 4\d\d|not connected to Asterisk/i.test(m.text())) errs.push(m.text()); });
   await p.goto(URL + '/');
-  await p.getByLabel('Setup token').fill(TOKEN);
-  await p.getByLabel('Admin username').fill('garrett');
+  await p.getByLabel('Username').fill('garrett');
   await p.getByLabel('Password').fill('correct horse battery');
-  await p.getByRole('button', { name: 'Create admin' }).click();
+  await p.getByRole('button', { name: 'Create account' }).click();
   await p.waitForSelector('.content');
   const api = (m, path, body) => p.evaluate(async ([m, path, body]) => {
     const s = await (await fetch('/api/session')).json();
@@ -136,9 +134,9 @@ const ha = http.createServer((req, res) => {
   check((st.mode & 0o777) === 0o600, 'alert history file is 0600');
   check(!fs.readFileSync(path.join(DATA, 'alerts.jsonl'), 'utf8').includes('ha-token-0123456789abcdef'), 'history has no token');
   await p.goto(URL + '/#/dashboard');
-  const note = p.locator('a.health-note');
+  const note = p.locator('.attn-health', { hasText: /Asterisk isn.t answering/ });
   await note.waitFor();
-  check(/1 problem: Asterisk isn.t answering/.test(await note.textContent()) && await note.getAttribute('href') === '#/health', 'Overview shows the problem and links to Health');
+  check(await note.getByRole('link').getAttribute('href') === '#/health', 'Overview shows the problem and links to Health');
 
   // Turning alerts off stops them (a test still works, but it says so if nothing's set up).
   const cur = (await api('GET', '/health')).body.alerts;

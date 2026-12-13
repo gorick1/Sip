@@ -39,7 +39,8 @@ type Bridge struct {
 	// Transcriber returns the speech-to-text engine, or nil when none is
 	// configured.
 	Transcriber func() TranscribeFunc
-	OnVisit     func(Visit) // called when a visit is over (and transcribed)
+	OnVisit     func(Visit)            // called when a visit is over (and transcribed)
+	OnPress     func(d store.Doorbell) // called when a press starts a ring (not for ignored repeats)
 	// PicBase is the provisioning server's address as phones reach it
 	// (http://host:port), for ring pictures; "" = no pictures.
 	PicBase func() string
@@ -131,6 +132,9 @@ func (b *Bridge) Ring(ctx context.Context, doorID, why string) error {
 	}
 	b.lastRing[doorID] = time.Now()
 	b.mu.Unlock()
+	if b.OnPress != nil {
+		go b.OnPress(d)
+	}
 
 	var visit string
 	if b.Visits != nil {

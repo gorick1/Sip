@@ -21,7 +21,7 @@ import (
 )
 
 // Telnyx SIP signalling ranges (editable per trunk in the UI).
-var telnyxMatch = []string{"192.76.120.0/24", "64.16.250.0/24", "185.246.41.0/24", "103.115.244.0/24"}
+var telnyxMatch = store.TelnyxMatch
 
 func (s *Server) routes() {
 	a := s.authed
@@ -38,6 +38,7 @@ func (s *Server) routes() {
 	s.speechRoutes()
 	s.intercomRoutes()
 	s.contactRoutes()
+	s.alertRoutes()
 	s.doorRoutes()
 	s.visitRoutes()
 	s.callRoutes()
@@ -45,12 +46,19 @@ func (s *Server) routes() {
 	s.mailRoutes()
 	s.securityRoutes()
 	s.auditRoutes()
+	s.phoneSetupRoutes()
 	s.totpRoutes()
 	s.healthRoutes()
 	s.tlsRoutes()
 	s.wizardRoutes()
 	s.updateRoutes()
 	s.musicRoutes()
+	s.assistantRoutes()
+	s.assistantToolRoutes()
+	s.tunnelRoutes()
+	s.textingRoutes()
+	s.telnyxRoutes()
+	s.freepbxRoutes()
 	s.mux.HandleFunc("GET /api/phones/screens", a(func(w http.ResponseWriter, r *http.Request, _ *auth.Session) {
 		out := map[string]string{}
 		s.Store.Read(func(st *store.State) {
@@ -75,6 +83,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("DELETE /api/media/{id}", a(s.handleMediaDelete))
 	s.mux.HandleFunc("GET /api/media/{id}/audio", a(s.handleMediaAudio))
 
+	s.mux.HandleFunc("GET /api/voicemail", a(s.handleVMInbox))
 	s.mux.HandleFunc("GET /api/voicemail/{ext}", a(s.handleVMList))
 	s.mux.HandleFunc("GET /api/voicemail/{ext}/{folder}/{msg}", a(s.handleVMAudio))
 	s.mux.HandleFunc("DELETE /api/voicemail/{ext}/{folder}/{msg}", a(s.handleVMDelete))
@@ -91,6 +100,9 @@ func (s *Server) routes() {
 		prepare: func(st *store.State, e *store.Extension, old *store.Extension) error {
 			e.Number = strings.TrimSpace(e.Number)
 			e.Name = strings.TrimSpace(e.Name)
+			if err := store.RefuseEmergencyNumber(e.Number); err != nil {
+				return err
+			}
 			if len(e.Codecs) == 0 {
 				e.Codecs = []string{"g722", "ulaw"}
 			}
@@ -104,6 +116,16 @@ func (s *Server) routes() {
 					e.Secret = store.RandomString(24)
 				}
 			}
+			if err := prepareTexts(e, old); err != nil {
+				return err
+			}
+			// Alerts have their own save; an edit here keeps them.
+			if old != nil {
+				e.Alerts = old.Alerts
+			} else {
+				e.Alerts = store.PersonAlerts{}
+			}
+			pruneAlerts(e)
 			if e.Voicemail && e.VMPin == "" {
 				e.VMPin = store.RandomDigits(6)
 			}
@@ -136,9 +158,27 @@ func (s *Server) routes() {
 			st.WakeupCalls = calls
 		},
 	})
+	crud[store.Mailbox](s, "mailboxes", func(st *store.State) *[]store.Mailbox { return &st.Mailboxes }, crudOpts[store.Mailbox]{
+		dirty: true,
+		prepare: func(st *store.State, m *store.Mailbox, old *store.Mailbox) error {
+			m.Number = strings.TrimSpace(m.Number)
+			m.Name = strings.TrimSpace(m.Name)
+			m.Email = strings.TrimSpace(m.Email)
+			m.PIN = strings.TrimSpace(m.PIN)
+			if m.PIN == "" {
+				m.PIN = store.RandomDigits(6)
+			}
+			return nil
+		},
+		removeLabel: func(m store.Mailbox) string { return "Can't remove " + m.Name + " (" + m.Number + "): " },
+	})
 	crud[store.RingGroup](s, "ringgroups", func(st *store.State) *[]store.RingGroup { return &st.RingGroups }, crudOpts[store.RingGroup]{
 		dirty: true,
 		prepare: func(st *store.State, g *store.RingGroup, old *store.RingGroup) error {
+			g.Number = strings.TrimSpace(g.Number)
+			if err := store.RefuseEmergencyNumber(g.Number); err != nil {
+				return err
+			}
 			if g.RingSeconds == 0 {
 				g.RingSeconds = 25
 			}
@@ -156,6 +196,12 @@ func (s *Server) routes() {
 				if old != nil {
 					t.Secret = old.Secret
 				}
+			}
+			// The Telnyx sign-in owns these; a form can't set or lose them.
+			t.TelnyxConnectionID, t.TelnyxNumberID, t.TelnyxNumber, t.TelnyxPrevConnectionID, t.TelnyxMoved = "", "", "", "", false
+			if old != nil {
+				t.TelnyxConnectionID, t.TelnyxNumberID, t.TelnyxNumber = old.TelnyxConnectionID, old.TelnyxNumberID, old.TelnyxNumber
+				t.TelnyxPrevConnectionID, t.TelnyxMoved = old.TelnyxPrevConnectionID, old.TelnyxMoved
 			}
 			if t.Transport == "" {
 				t.Transport = "udp"
@@ -188,6 +234,12 @@ func (s *Server) routes() {
 			}
 			return t
 		},
+		removeLabel: func(t store.Trunk) string {
+			if t.AssistantID != "" {
+				return "Can't remove " + t.Name + ": "
+			}
+			return ""
+		},
 		onDelete: func(st *store.State, id string) {
 			for i := range st.OutboundRoutes {
 				st.OutboundRoutes[i].Trunks = without(st.OutboundRoutes[i].Trunks, id)
@@ -195,7 +247,12 @@ func (s *Server) routes() {
 		},
 	})
 	crud[store.OutboundRoute](s, "outbound", func(st *store.State) *[]store.OutboundRoute { return &st.OutboundRoutes }, crudOpts[store.OutboundRoute]{dirty: true})
-	crud[store.InboundRoute](s, "inbound", func(st *store.State) *[]store.InboundRoute { return &st.InboundRoutes }, crudOpts[store.InboundRoute]{dirty: true})
+	crud[store.InboundRoute](s, "inbound", func(st *store.State) *[]store.InboundRoute { return &st.InboundRoutes }, crudOpts[store.InboundRoute]{dirty: true, prepare: func(st *store.State, item *store.InboundRoute, old *store.InboundRoute) error {
+		if other := st.DIDSpellingClash(*item); other != "" {
+			return &store.ValidationError{Msg: fmt.Sprintf("The number %s is the same as the one in “%s”. SipDeck treats +1…, 1… and plain 10-digit numbers as one number, so each number can have only one rule (“%s” and “%s”).", item.DID, other, item.Name, other)}
+		}
+		return nil
+	}})
 	crud[store.IVR](s, "ivrs", func(st *store.State) *[]store.IVR { return &st.IVRs }, crudOpts[store.IVR]{
 		dirty: true,
 		prepare: func(st *store.State, m *store.IVR, old *store.IVR) error {
@@ -224,6 +281,7 @@ func (s *Server) routes() {
 		},
 	})
 	s.mux.HandleFunc("GET /api/flow", a(s.handleFlow))
+	s.mux.HandleFunc("GET /api/flow/try", a(s.handleFlowTry))
 	crud[store.FeatureCode](s, "featurecodes", func(st *store.State) *[]store.FeatureCode { return &st.FeatureCodes }, crudOpts[store.FeatureCode]{
 		dirty: true,
 		prepare: func(st *store.State, f *store.FeatureCode, old *store.FeatureCode) error {
@@ -280,14 +338,24 @@ func (s *Server) routes() {
 			if p.Vendor == "" {
 				p.Vendor = "generic"
 			}
+			// The settings-file login belongs to the server: whatever the
+			// page sends (including the masked value) is ignored.
+			p.FileUser, p.FilePass, p.FileUsed, p.FileAuthOK, p.AdminPassword = "", "", false, false, ""
 			if old != nil {
 				p.LastProvisioned = old.LastProvisioned
+				p.FileUser, p.FilePass, p.FileUsed, p.FileAuthOK, p.AdminPassword = old.FileUser, old.FilePass, old.FileUsed, old.FileAuthOK, old.AdminPassword
 			}
 			cleanPhoneSettings(p.Settings, old)
 			return nil
 		},
 		present: func(p store.Phone) store.Phone {
 			p.Settings = maskSettings(p.Settings)
+			if p.FilePass != "" {
+				p.FilePass = Mask
+			}
+			if p.AdminPassword != "" {
+				p.AdminPassword = Mask
+			}
 			return p
 		},
 	})
@@ -444,6 +512,8 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request, _ *au
 		}
 		in.HAToken = strings.TrimSpace(in.HAToken)
 		in.HAURL = strings.TrimRight(strings.TrimSpace(in.HAURL), "/")
+		in.TelnyxOAuthClients = st.Settings.TelnyxOAuthClients // kept by the Telnyx sign-in, not by this form
+		in.DetectedAddress = st.Settings.DetectedAddress       // kept by SipDeck's own address check
 		st.Settings = in
 		return nil
 	})
@@ -544,11 +614,17 @@ func (s *Server) handleRevealSecret(w http.ResponseWriter, r *http.Request, sess
 // ---------------- discovery & phones ----------------
 
 func (s *Server) handleDiscoveryList(w http.ResponseWriter, r *http.Request, _ *auth.Session) {
-	var out []store.Discovered
+	type found struct {
+		store.Discovered
+		// Tied says ARP ties the address to the MAC, so the sighting can be
+		// trusted to be that phone.
+		Tied bool `json:"tied"`
+	}
+	var out []found
 	s.Store.Read(func(st *store.State) {
 		for _, d := range st.Discovered {
 			if !d.Ignored {
-				out = append(out, d)
+				out = append(out, found{Discovered: d, Tied: d.MAC != "" && discovery.LookupMAC(d.IP) == d.MAC})
 			}
 		}
 	})
@@ -558,20 +634,60 @@ func (s *Server) handleDiscoveryList(w http.ResponseWriter, r *http.Request, _ *
 
 func (s *Server) handleScan(w http.ResponseWriter, r *http.Request, _ *auth.Session) {
 	var req struct {
-		CIDR string `json:"cidr"`
+		CIDR  string   `json:"cidr"`
+		CIDRs []string `json:"cidrs"`
 	}
 	if !readJSON(w, r, &req) {
 		return
 	}
-	ctx, cancel := withTimeout(r, 30*time.Second)
-	defer cancel()
-	res, err := discovery.Scan(ctx, req.CIDR, 5060)
-	if err != nil {
-		s.fail(w, err)
+	// The networks to search: the list in the request, else its one network,
+	// else the ones remembered in settings.
+	nets := req.CIDRs
+	if len(nets) == 0 && strings.TrimSpace(req.CIDR) != "" {
+		nets = []string{req.CIDR}
+	}
+	remember := len(nets) > 0
+	if !remember {
+		s.Store.Read(func(st *store.State) { nets = append(nets, st.Settings.ScanNetworks...) })
+	}
+	var list []string
+	seen := map[string]bool{}
+	for _, n := range nets {
+		n = strings.TrimSpace(n)
+		if n == "" || seen[n] {
+			continue
+		}
+		seen[n] = true
+		if _, err := discovery.CheckTarget(n); err != nil {
+			s.fail(w, err)
+			return
+		}
+		list = append(list, n)
+	}
+	if len(list) == 0 {
+		s.fail(w, &store.ValidationError{Msg: "enter the network to search, like 192.168.1.0/24"})
 		return
 	}
-	for _, x := range res {
-		discovery.Record(s.Store, "scan", x.IP, x.MAC, x.UserAgent)
+	if len(list) > 8 {
+		s.fail(w, &store.ValidationError{Msg: "search at most 8 networks"})
+		return
+	}
+	ctx, cancel := withTimeout(r, 30*time.Second*time.Duration(len(list)))
+	defer cancel()
+	found := 0
+	for _, cidr := range list {
+		res, err := discovery.Scan(ctx, cidr, 5060)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		found += len(res)
+		for _, x := range res {
+			discovery.Record(s.Store, "scan", x.IP, x.MAC, x.UserAgent)
+		}
+	}
+	if remember {
+		s.Store.Update(false, func(st *store.State) error { st.Settings.ScanNetworks = list; return nil })
 	}
 	// Also pick up anything already registered to Asterisk.
 	if s.PBX.AMI.Connected() {
@@ -583,7 +699,15 @@ func (s *Server) handleScan(w http.ResponseWriter, r *http.Request, _ *auth.Sess
 			}
 		}
 	}
-	jsonOut(w, http.StatusOK, map[string]any{"found": len(res)})
+	jsonOut(w, http.StatusOK, map[string]any{"found": found, "networks": list})
+}
+
+// newExtension is a person or room as the wizard and adopting a phone make
+// them: a random secret and voicemail PIN, outside calls allowed, in pickup
+// group 1 so anyone can answer a ringing phone.
+func newExtension(number, name string) store.Extension {
+	return store.Extension{ID: store.NewID(), Number: number, Name: name, Secret: store.RandomString(24),
+		Codecs: []string{"g722", "ulaw"}, MaxContacts: 3, Outbound: true, PickupGroup: 1, Voicemail: true, VMPin: store.RandomDigits(6)}
 }
 
 func (s *Server) handleAdopt(w http.ResponseWriter, r *http.Request, _ *auth.Session) {
@@ -629,8 +753,7 @@ func (s *Server) handleAdopt(w http.ResponseWriter, r *http.Request, _ *auth.Ses
 			if name == "" {
 				name = safeName(vendor + " " + d.Model)
 			}
-			e := store.Extension{ID: store.NewID(), Number: num, Name: name, Secret: store.RandomString(24),
-				Codecs: []string{"g722", "ulaw"}, MaxContacts: 1, Voicemail: true, VMPin: store.RandomDigits(6)}
+			e := newExtension(num, name)
 			st.Extensions = append(st.Extensions, e)
 			extID = e.ID
 		}
@@ -676,8 +799,14 @@ func nextFreeNumber(st *store.State) string {
 	for _, g := range st.RingGroups {
 		used[g.Number] = true
 	}
+	for _, b := range st.Mailboxes {
+		used[b.Number] = true
+	}
+	for _, a := range st.Assistants {
+		used[a.Number] = true
+	}
 	for n := 100; n < 1000; n++ {
-		if !used[strconv.Itoa(n)] {
+		if !used[strconv.Itoa(n)] && !store.EmergencyNumber(strconv.Itoa(n)) {
 			return strconv.Itoa(n)
 		}
 	}
@@ -831,7 +960,7 @@ func (s *Server) handleResync(w http.ResponseWriter, r *http.Request, _ *auth.Se
 	ctx, cancel := withTimeout(r, 10*time.Second)
 	defer cancel()
 	if err := s.PBX.CheckSync(ctx, ext, vendor); err != nil {
-		jsonErr(w, http.StatusBadGateway, "phone did not accept re-sync (is it registered?)")
+		jsonErr(w, http.StatusBadGateway, "The phone didn't answer. Check that it's plugged in and connected.")
 		return
 	}
 	jsonOut(w, http.StatusOK, map[string]bool{"ok": true})
@@ -851,6 +980,9 @@ func (s *Server) handlePhoneConfig(w http.ResponseWriter, r *http.Request, _ *au
 					return
 				}
 				in.Ext.Secret = "********"
+				if in.Phone.FilePass != "" {
+					in.Phone.FilePass = "********"
+				}
 				if _, ok := in.Settings["admin_password"]; ok {
 					in.Settings["admin_password"] = "********"
 				}
@@ -1066,8 +1198,8 @@ var (
 func (s *Server) vmBox(ext string) (string, bool) {
 	ok := false
 	s.Store.Read(func(st *store.State) {
-		for _, e := range st.Extensions {
-			if e.Number == ext && e.Voicemail {
+		for _, b := range st.Boxes() {
+			if b.Number == ext {
 				ok = true
 			}
 		}
@@ -1094,6 +1226,64 @@ func (s *Server) handleVMList(w http.ResponseWriter, r *http.Request, _ *auth.Se
 		msgs = []voicemail.Message{}
 	}
 	jsonOut(w, http.StatusOK, msgs)
+}
+
+// inboxMessage is a voicemail with the names SipDeck knows for both ends.
+type inboxMessage struct {
+	voicemail.Message
+	BoxName string `json:"box_name"`
+	From    string `json:"from"`   // contact, person or caller ID name; may be empty
+	Number  string `json:"number"` // may be empty
+}
+
+var reVMCaller = regexp.MustCompile(`^"?(.*?)"?\s*<([^<>]*)>$`)
+
+// splitCaller takes apart Asterisk's `"Name" <number>`.
+func splitCaller(s string) (name, number string) {
+	s = strings.TrimSpace(s)
+	if m := reVMCaller.FindStringSubmatch(s); m != nil {
+		name, number = strings.TrimSpace(m[1]), strings.TrimSpace(m[2])
+	} else if strings.Trim(s, "+0123456789") == "" {
+		number = s
+	} else {
+		name = s
+	}
+	if name == number || strings.EqualFold(name, "unknown") {
+		name = ""
+	}
+	return name, number
+}
+
+// handleVMInbox lists everyone's messages together, newest first.
+func (s *Server) handleVMInbox(w http.ResponseWriter, r *http.Request, _ *auth.Session) {
+	boxes := map[string]string{}
+	s.Store.Read(func(st *store.State) {
+		for _, b := range st.Boxes() {
+			boxes[b.Number] = b.Name
+		}
+	})
+	n := s.namer()
+	out := []inboxMessage{}
+	for num, owner := range boxes {
+		for _, m := range voicemail.List(s.Cfg.VoicemailDir, num) {
+			if s.Transcriber != nil {
+				m.Transcript = s.Transcriber.Transcript(m.MsgID)
+			}
+			im := inboxMessage{Message: m, BoxName: owner}
+			im.From, im.Number = splitCaller(m.CallerID)
+			if known := n.name(im.Number); known != "" {
+				im.From = known
+			}
+			out = append(out, im)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].Time.Equal(out[j].Time) {
+			return out[i].Time.After(out[j].Time)
+		}
+		return out[i].Mailbox+out[i].Folder+out[i].ID < out[j].Mailbox+out[j].Folder+out[j].ID
+	})
+	jsonOut(w, http.StatusOK, out)
 }
 
 func (s *Server) vmPath(r *http.Request) (string, string, bool) {
@@ -1255,6 +1445,7 @@ func (s *Server) handleFlow(w http.ResponseWriter, r *http.Request, _ *auth.Sess
 		Name   string `json:"name"`
 		Number string `json:"number,omitempty"`
 		Extra  bool   `json:"extra,omitempty"` // voicemail for extensions, enabled for trunks
+		Box    string `json:"box,omitempty"`   // extensions: id of the shared mailbox their voicemail goes to
 	}
 	type ringGroup struct {
 		named
@@ -1273,10 +1464,34 @@ func (s *Server) handleFlow(w http.ResponseWriter, r *http.Request, _ *auth.Sess
 	s.Store.Read(func(st *store.State) {
 		var exts, trunks, media, moh []named
 		for _, e := range st.Extensions {
-			exts = append(exts, named{e.ID, e.Name, e.Number, e.Voicemail})
+			n := named{ID: e.ID, Name: e.Name, Number: e.Number, Extra: e.Voicemail}
+			if box := st.BoxFor(&e); box != "" && box != e.Number {
+				for _, m := range st.Mailboxes {
+					if m.Number == box {
+						n.Box = m.ID
+					}
+				}
+			}
+			exts = append(exts, n)
+		}
+		var boxes []named
+		for _, m := range st.Mailboxes {
+			boxes = append(boxes, named{ID: m.ID, Name: m.Name, Number: m.Number})
 		}
 		for _, t := range st.Trunks {
-			trunks = append(trunks, named{t.ID, t.Name, "", t.Enabled})
+			if t.AssistantID != "" { // an assistant's own line isn't a place to send calls
+				continue
+			}
+			trunks = append(trunks, named{ID: t.ID, Name: t.Name, Extra: t.Enabled})
+		}
+		type assistant struct {
+			named
+			PhonesOnly bool        `json:"phones_only,omitempty"`
+			Then       *store.Dest `json:"then,omitempty"`
+		}
+		var asst []assistant
+		for _, a := range st.Assistants {
+			asst = append(asst, assistant{named{ID: a.ID, Name: a.Name, Number: a.Number}, a.PhonesOnly, a.Then})
 		}
 		for _, m := range st.Media {
 			media = append(media, named{ID: m.ID, Name: m.Name})
@@ -1286,7 +1501,7 @@ func (s *Server) handleFlow(w http.ResponseWriter, r *http.Request, _ *auth.Sess
 		}
 		var rgs []ringGroup
 		for _, g := range st.RingGroups {
-			rgs = append(rgs, ringGroup{named{g.ID, g.Name, g.Number, false}, g.Members, g.RingSeconds, g.Failover})
+			rgs = append(rgs, ringGroup{named{ID: g.ID, Name: g.Name, Number: g.Number}, g.Members, g.RingSeconds, g.Failover})
 		}
 		var feats []feature
 		for _, f := range st.FeatureCodes {
@@ -1298,13 +1513,39 @@ func (s *Server) handleFlow(w http.ResponseWriter, r *http.Request, _ *auth.Sess
 		for i := range st.TimeRules {
 			open[st.TimeRules[i].ID] = st.TimeRules[i].OpenAt(now)
 		}
+		type line struct {
+			ID       string `json:"id"`
+			Name     string `json:"name"`
+			Kind     string `json:"kind"`
+			Enabled  bool   `json:"enabled"`
+			CallerID string `json:"caller_id"`
+		}
+		var lines []line
+		for _, t := range st.Trunks {
+			if t.AssistantID != "" {
+				continue
+			}
+			lines = append(lines, line{t.ID, t.Name, t.Kind, t.Enabled, t.CallerIDNum})
+		}
+		var inside []string // extensions that may not call out
+		for _, e := range st.Extensions {
+			if !e.Outbound {
+				inside = append(inside, e.ID)
+			}
+		}
+		out["lines"] = orEmpty(lines)
+		out["inside_only"] = orEmpty(inside)
+		out["outbound"] = orEmpty(st.OutboundRoutes)
+		out["emergency"] = st.Routable("911")
 		out["inbound"] = orEmpty(st.InboundRoutes)
 		out["ivrs"] = orEmpty(st.IVRs)
 		out["timerules"] = orEmpty(st.TimeRules)
 		out["ringgroups"] = orEmpty(rgs)
 		out["pagegroups"] = orEmpty(st.PageGroups)
 		out["extensions"] = orEmpty(exts)
+		out["mailboxes"] = orEmpty(boxes)
 		out["trunks"] = orEmpty(trunks)
+		out["assistants"] = orEmpty(asst)
 		out["media"] = orEmpty(media)
 		out["moh"] = orEmpty(moh)
 		out["features"] = orEmpty(feats)
@@ -1352,4 +1593,22 @@ func maskSettings(m map[string]string) map[string]string {
 	}
 	cp["admin_password"] = Mask
 	return cp
+}
+
+// handleFlowTry explains what a phone would do with a dialled number. It
+// never places a call.
+func (s *Server) handleFlowTry(w http.ResponseWriter, r *http.Request, _ *auth.Session) {
+	num := strings.Map(func(c rune) rune {
+		if strings.ContainsRune(" -().", c) {
+			return -1
+		}
+		return c
+	}, r.URL.Query().Get("number"))
+	if num == "" || len(num) > 32 || strings.Trim(num, "0123456789+*#") != "" {
+		jsonErr(w, http.StatusUnprocessableEntity, "Type a number the way you'd dial it, using digits, * or #")
+		return
+	}
+	var res store.DialResult
+	s.Store.Read(func(st *store.State) { res = st.WhatHappens(num, r.URL.Query().Get("from")) })
+	jsonOut(w, http.StatusOK, map[string]any{"number": num, "result": res})
 }

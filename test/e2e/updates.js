@@ -3,7 +3,7 @@
 //   go run ./cmd/sipdeck-release keygen -out /tmp/test.key   (prints PUB)
 //   go build -ldflags "-X main.version=1.0.0 -X github.com/gorick1/Sip/internal/update.KeyList=PUB" ./cmd/sipdeck
 //   SIPDECK_UPDATE_API=http://127.0.0.1:18124 SIPDECK_UPDATE_REPO=o/r SIPDECK_UPDATE_MODE=systemd ./sipdeck
-//   SIPDECK_URL=https://127.0.0.1:8443 SIPDECK_SETUP_TOKEN_FILE=… SIPDECK_RELEASE_KEY=/tmp/test.key node test/e2e/updates.js
+//   SIPDECK_URL=https://127.0.0.1:8443 SIPDECK_DATA=… SIPDECK_RELEASE_KEY=/tmp/test.key node test/e2e/updates.js
 const { chromium, devices } = require('playwright');
 const fs = require('fs');
 const path = require('path');
@@ -11,8 +11,7 @@ const http = require('http');
 const zlib = require('zlib');
 const crypto = require('crypto');
 const URL = process.env.SIPDECK_URL || 'https://127.0.0.1:8443';
-const TOKEN = fs.readFileSync(process.env.SIPDECK_SETUP_TOKEN_FILE, 'utf8').trim();
-const DATA = path.dirname(process.env.SIPDECK_SETUP_TOKEN_FILE);
+const DATA = process.env.SIPDECK_DATA;
 const SEED = Buffer.from(fs.readFileSync(process.env.SIPDECK_RELEASE_KEY, 'utf8').trim(), 'base64');
 const SHOTS = process.env.SIPDECK_SHOTS || ''; let fails = 0;
 const check = (ok, m) => { console.log((ok ? 'PASS ' : 'FAIL ') + m); if (!ok) fails++; };
@@ -71,10 +70,9 @@ const gh = http.createServer((req, res) => {
   p.on('dialog', (d) => { errs.push('unexpected dialog: ' + d.message()); d.dismiss(); });
   p.on('console', (m) => { if (m.type() === 'error' && !/service ?worker|SSL|502|503|Bad Gateway|status of 4\d\d|not connected to Asterisk/i.test(m.text())) errs.push(m.text()); });
   await p.goto(URL + '/');
-  await p.getByLabel('Setup token').fill(TOKEN);
-  await p.getByLabel('Admin username').fill('garrett');
+  await p.getByLabel('Username').fill('garrett');
   await p.getByLabel('Password').fill('correct horse battery');
-  await p.getByRole('button', { name: 'Create admin' }).click();
+  await p.getByRole('button', { name: 'Create account' }).click();
   await p.waitForSelector('.content');
   const api = (m, path, body) => p.evaluate(async ([m, path, body]) => {
     const s = await (await fetch('/api/session')).json();

@@ -1,4 +1,30 @@
-# Contacts, spam screening, follow-me and the iPhone app
+# People, contacts, spam screening, follow-me and the iPhone app
+
+## One page per person or room
+
+Press a key on the Overview, or **Open** in **People & rooms**. The page has that
+person's phone (buttons, ring, screen and picture), voicemail, **Ring my cell
+too** and recent calls.
+
+## Voicemail
+
+**Voicemail** lists everyone's messages, newest first, with a filter by person.
+Which messages you've played or dismissed is remembered in that browser only. A
+desk phone's message light stays on until the message is heard on a phone.
+
+### Shared mailboxes
+
+A shared mailbox is one box several people use, with its own number, PIN and
+e-mail address. Press **Add a shared mailbox** on **Voicemail**; it suggests the
+first free number from 300, and a blank PIN is made for you. Then open a person
+and pick the box under **Voicemail goes to** (it shows when voicemail is on and
+a shared box exists). Call flow and ring groups offer shared boxes wherever
+they offer voicemail. Messages already in someone's own box stay there, and the
+filter lists that box until it is empty. From a house phone, dial the box's
+number (or *97) to hear its messages. To send a caller to it, use blind
+transfer. A box that people or ring groups still use can't be deleted, and the
+message says who uses it.
+Going back to an older SipDeck needs some care: see [UPDATES.md](UPDATES.md).
 
 ## Contacts
 
@@ -58,9 +84,9 @@ Blocked callers hear your choice of a hang-up, a busy signal, or the
   family knows.
 - Screening fails open: if SipDeck is stopped, calls still ring.
 
-## Follow-me
+## Ring my cell too (follow-me)
 
-**Calls → Follow-me** rings your cell when the desk phone isn't answered.
+**Calling extras → Ring my cell too** rings your cell when the desk phone isn't answered.
 
 - Up to 3 numbers per extension, rung **after** the desk phone (for a number of
   seconds you choose) or **together** with it.
@@ -76,11 +102,11 @@ Blocked callers hear your choice of a hang-up, a busy signal, or the
   match one. You can type it any way (`+1 555 222 3333`, `(555) 222-3333`).
   SipDeck saves it in the form your routes dial, and refuses a number no route
   can reach. If you later change routes so a saved number no longer matches,
-  the Follow-me page warns you.
+  the page warns you.
 
 ## iPhone (and Android) as an extension
 
-On **Extensions**, press **iPhone app** on a row:
+On **People & rooms**, press **⋯** on a row, then **Set up iPhone app**:
 
 1. Check the address the app should connect to: your PBX's LAN address, or
    a VPN address (WireGuard or Tailscale) to use it away from home.

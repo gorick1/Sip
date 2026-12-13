@@ -181,7 +181,7 @@ export function installCard() {
         h('li', {}, 'Choose ', h('b', {}, 'Add to Home Screen'), '.'), h('li', {}, 'Open SipDeck from your home screen and sign in with Face ID.'))));
 }
 
-// A one-time hint at the bottom of the screen on iPhone Safari.
+// A hint on the Overview in iPhone Safari, until dismissed.
 export function installHint() {
   if (!isIOS() || isStandalone() || localStorage.getItem('sipdeck-install-hint') === 'no') return null;
   const el = h('div', { class: 'install-hint', role: 'note' }, h('img', { src: '/icons/icon-192.png', alt: '', class: 'app-ic sm' }),

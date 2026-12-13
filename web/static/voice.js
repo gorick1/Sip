@@ -33,7 +33,7 @@ export function voiceLabel(id, voices) {
 // ---------- shared audio player (one sound at a time) ----------
 const player = new Audio();
 let playingBtn = null;
-function resetBtn() { if (playingBtn) { playingBtn.replaceChildren(icon('play', 'fill')); playingBtn.setAttribute('aria-label', 'Play'); } playingBtn = null; }
+function resetBtn() { if (playingBtn) { playingBtn.replaceChildren(icon('play', 'fill')); playingBtn.setAttribute('aria-label', playingBtn.title || 'Play'); } playingBtn = null; }
 player.addEventListener('ended', resetBtn);
 player.addEventListener('pause', resetBtn);
 export function playButton(srcFn, label = 'Play') {
@@ -257,7 +257,7 @@ export async function voicePage(c, { header, onMediaChange }) {
       try { await api('PUT', '/speech', f.values()); forgetVoices(); toast('Saved'); test.click(); } catch (e) { toast(e.message, true); }
     });
     c.append(
-      h('div', { class: 'card' }, h('div', { class: 'hero' }, tile('wave', 'purple', true), h('div', {},
+      h('div', { class: 'card' }, h('div', { class: 'hero' }, tile('wave', true), h('div', {},
         h('h3', {}, 'Runs on your Home Assistant box'),
         h('div', { class: 'muted' }, 'In Home Assistant open Settings → Add-ons and install “Piper” and “Whisper”. Then enter that computer’s address here — Piper listens on port 10200 and Whisper on 10300. Nothing leaves your network unless you add a cloud key.')))),
       h('div', { class: 'card' }, f.el, h('div', { class: 'row mt' }, status, h('span', { class: 'spacer' }), test, save)));

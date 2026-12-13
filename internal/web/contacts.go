@@ -466,6 +466,9 @@ func (s *Server) handleFollowMeList(w http.ResponseWriter, r *http.Request, _ *a
 	s.Store.Read(func(st *store.State) {
 		for _, e := range st.Extensions {
 			row := followMeRow{ExtID: e.ID, Number: e.Number, Name: e.Name, Config: e.FollowMe, Unroutable: []string{}}
+			if row.Config.Numbers == nil {
+				row.Config.Numbers = []string{} // the page expects a list, never null
+			}
 			for _, n := range e.FollowMe.Numbers {
 				if !st.Routable(n) {
 					row.Unroutable = append(row.Unroutable, n)
@@ -524,7 +527,7 @@ func (s *Server) handleFollowMeSave(w http.ResponseWriter, r *http.Request, sess
 			for i, n := range req.Config.Numbers {
 				d := st.DialableForm(n)
 				if d == "" {
-					return &store.ValidationError{Msg: "No outbound route can dial " + n + ". Check the number, or add a pattern for it under Outbound routes."}
+					return &store.ValidationError{Msg: "Your phones can't call " + n + " yet. Check the number, or allow it in Where calls go, under Going out."}
 				}
 				req.Config.Numbers[i] = d
 			}
@@ -542,7 +545,7 @@ func (s *Server) handleFollowMeSave(w http.ResponseWriter, r *http.Request, sess
 	}
 	if req.On != nil {
 		if s.PBX == nil {
-			jsonErr(w, http.StatusServiceUnavailable, "Asterisk isn't connected, so follow-me can't be switched now")
+			jsonErr(w, http.StatusServiceUnavailable, "Asterisk isn't connected, so this can't be switched now")
 			return
 		}
 		if err := s.PBX.DBSet(r.Context(), "SIPDECK_FM", num, *req.On); err != nil {

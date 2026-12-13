@@ -34,6 +34,8 @@ type Record struct {
 	AnsweredBy  string    `json:"answered_by,omitempty"` // extension that picked up
 	App         string    `json:"app,omitempty"`         // last dialplan application
 	Transferred bool      `json:"transferred,omitempty"` // this leg followed a transfer
+	AIMissed    bool      `json:"ai_missed,omitempty"`   // an AI assistant was tried and the call went to its backup step
+	Path        []string  `json:"path,omitempty"`        // steps through SipDeck (number, schedule, menu, key...), see gen.step
 }
 
 // History is the on-disk call log: one JSONL file per month under Dir.
@@ -48,6 +50,7 @@ type History struct {
 	month  string // month file last written
 	now    func() time.Time
 	subs   []func(Record)
+	missed map[string]time.Time // channel id -> when an AI missed it, until its record arrives
 }
 
 const maxInMemory = 200000
@@ -270,6 +273,7 @@ type Stats struct {
 	Internal int `json:"internal"`
 	Missed   int `json:"missed"`
 	TalkSecs int `json:"talk_seconds"`
+	AIMissed int `json:"ai_missed"`
 }
 
 func (h *History) Stats(since time.Time) Stats {
@@ -295,6 +299,9 @@ func (h *History) Stats(since time.Time) Stats {
 			s.Internal++
 		}
 		s.TalkSecs += r.Talk
+		if r.AIMissed {
+			s.AIMissed++
+		}
 	}
 	return s
 }
@@ -367,6 +374,7 @@ func FromCdr(m ami.Message, now time.Time) (Record, bool) {
 		r.ID = strconv.FormatInt(now.UnixNano(), 36)
 	}
 	r.FromName = callerName(m["CallerID"])
+	r.Path = parsePath(m["SipDeckPath"])
 	srcEP, dstEP := chanEndpoint(ch), chanEndpoint(dch)
 	switch {
 	case strings.HasPrefix(ch, "Local/"):
@@ -418,6 +426,21 @@ func FromCdr(m ami.Message, now time.Time) (Record, bool) {
 	return r, true
 }
 
+// stepRe is one path step as the dialplan writes it: a word, then up to two
+// ":"-separated parts (SipDeck ids, a key, open/closed).
+var stepRe = regexp.MustCompile(`^[a-z]{2,10}(:[A-Za-z0-9_.*#+\-]{1,64}){0,2}$`)
+
+// parsePath reads the "/"-separated steps; anything malformed is dropped.
+func parsePath(s string) []string {
+	var out []string
+	for _, p := range strings.Split(s, "/") {
+		if stepRe.MatchString(p) && len(out) < 60 {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 func clip(s string, n int) string {
 	s = strings.Map(func(r rune) rune {
 		if r < 32 || r == 127 {
@@ -443,6 +466,10 @@ func callerName(cid string) string {
 
 // OnAMI records Cdr events.
 func (h *History) OnAMI(m ami.Message) {
+	if m["Event"] == "UserEvent" && m["UserEvent"] == "SipDeckAIMissed" {
+		h.noteMissed(m["Uniqueid"])
+		return
+	}
 	if m["Event"] != "Cdr" {
 		return
 	}
@@ -465,5 +492,48 @@ func (h *History) OnAMI(m ami.Message) {
 		r.To = r.AnsweredBy
 		r.Transferred = true
 	}
+	r.AIMissed = h.takeMissed(m["UniqueID"])
 	h.Add(r)
+}
+
+const (
+	maxMissed = 200
+	missedTTL = 10 * time.Minute
+)
+
+// noteMissed remembers that an AI assistant didn't answer the call on this
+// channel, until the call's record arrives. At most 200 entries, 10 minutes.
+func (h *History) noteMissed(id string) {
+	if id == "" {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	now := h.clock()
+	if h.missed == nil {
+		h.missed = map[string]time.Time{}
+	}
+	for k, t := range h.missed {
+		if now.Sub(t) > missedTTL {
+			delete(h.missed, k)
+		}
+	}
+	if len(h.missed) >= maxMissed {
+		var oldest string
+		for k, t := range h.missed {
+			if oldest == "" || t.Before(h.missed[oldest]) {
+				oldest = k
+			}
+		}
+		delete(h.missed, oldest)
+	}
+	h.missed[id] = now
+}
+
+func (h *History) takeMissed(id string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	t, ok := h.missed[id]
+	delete(h.missed, id)
+	return ok && h.clock().Sub(t) <= missedTTL
 }

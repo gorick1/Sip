@@ -112,6 +112,20 @@ func (s *Store) Update(markDirty bool, fn func(*State) error) error {
 	return nil
 }
 
+// AddOnChange runs f after every successful update, after any callback set
+// before. It takes the store lock, so it is safe once saves are happening.
+func (s *Store) AddOnChange(f func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	prev := s.OnChange
+	s.OnChange = func() {
+		if prev != nil {
+			prev()
+		}
+		f()
+	}
+}
+
 func (s *Store) write(st *State) error {
 	b, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
@@ -209,8 +223,9 @@ func Defaults() *State {
 		{Code: "*8", Name: "Call pickup", Action: "pickup"},
 		{Code: "*76", Name: "Toggle do not disturb", Action: "dnd"},
 		{Code: "*80", Name: "Intercom", Action: "intercom"},
-		{Code: "*21", Name: "Toggle follow-me", Action: "followme"},
+		{Code: "*21", Name: "Ring my cell on or off", Action: "followme"},
 		{Code: "*32", Name: "Block the last caller", Action: "block_last"},
+		{Code: "*70", Name: "Park a call", Action: "park"},
 	}
 	for i := range codes {
 		codes[i].ID = NewID()
@@ -288,9 +303,15 @@ func fillDefaults(st *State) {
 	if sp.Language == "" {
 		sp.Language = "en"
 	}
+	for i := range st.FeatureCodes { // renamed to match the page it belongs to
+		if f := &st.FeatureCodes[i]; f.Builtin && f.Action == "followme" && f.Name == "Toggle follow-me" {
+			f.Name = "Ring my cell on or off"
+		}
+	}
 	ensureBuiltin(st, FeatureCode{Code: "*80", Name: "Intercom", Action: "intercom"})
-	ensureBuiltin(st, FeatureCode{Code: "*21", Name: "Toggle follow-me", Action: "followme"})
+	ensureBuiltin(st, FeatureCode{Code: "*21", Name: "Ring my cell on or off", Action: "followme"})
 	ensureBuiltin(st, FeatureCode{Code: "*32", Name: "Block the last caller", Action: "block_last"})
+	ensureBuiltin(st, FeatureCode{Code: "*70", Name: "Park a call", Action: "park"})
 	sc := &st.Screening
 	if sc.Anonymous == "" {
 		sc.Anonymous = "allow"
@@ -347,9 +368,14 @@ func ensureBuiltin(st *State, f FeatureCode) {
 		}
 	}
 	f.ID, f.Builtin, f.Enabled = NewID(), true, true
-	for _, x := range st.FeatureCodes {
-		if x.Code == f.Code {
-			f.Enabled = false
+	if numberTaken(st, f.Code) {
+		f.Enabled = false
+	}
+	if f.Action == "park" { // the spots 71-79 must be free too
+		for _, n := range ParkSpots() {
+			if numberTaken(st, n) {
+				f.Enabled = false
+			}
 		}
 	}
 	st.FeatureCodes = append(st.FeatureCodes, f)

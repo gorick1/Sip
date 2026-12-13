@@ -48,7 +48,8 @@ FreePBX module compatibility.
   whose file content changed.
 * Asterisk files SipDeck owns:
   `sipdeck_pjsip.conf`, `sipdeck_extensions.conf`, `sipdeck_voicemail.conf`,
-  `sipdeck_musiconhold.conf`, `sipdeck_features.conf`.
+  `sipdeck_musiconhold.conf`, `sipdeck_features.conf`, and `res_parking.conf`
+  (the one file without the prefix: Asterisk reads only that name).
   The stock files get one `#include` line each (installer does it).
 
 ## 3. Data model (state.json)
@@ -80,7 +81,10 @@ malicious uploads, and config injection into Asterisk.
 
 1. **Authentication** — Argon2id (64 MiB, t=3) password hashes, constant-time
    comparison, per-IP and per-user login throttling with exponential back-off,
-   a first-run setup token printed to the log (no default password).
+   no default password. The first account can be created without a code only
+   from a home-network address and only while no account exists; from anywhere
+   else it needs the one-time code in `setup-token`. Until that first account
+   exists, anyone on the home network could claim it.
 2. **Sessions** — 256-bit random tokens, stored server side as SHA-256 hashes,
    `HttpOnly; Secure; SameSite=Strict; Path=/` cookies, idle (30 min) and
    absolute (12 h) expiry, rotated on login, revoked on logout/password change.
@@ -126,9 +130,17 @@ malicious uploads, and config injection into Asterisk.
 - **Lists** are tables on a computer. On a phone each row becomes a card whose
   first two cells ("100 Kitchen") share a title line; call lists become two-line
   rows like the iPhone's Recents (who and result, then where and when).
+- **Color means status.** Green, red and amber are only for states (ready, on a
+  call or broken, ringing or needs a look). Icons and categories use one quiet color.
+- **Sizes** come from variables in `app.css`: six text sizes (`--t-xs` to
+  `--t-2xl`) and three corners (`--r-s`, `--r-m`, `--r-l`). Extension numbers use `.ext`.
+- **The house panel** (`house.js`) is the one bold element; everything around it stays plain.
 - **Empty lists** show an icon and say what to do next ("Press Add to create the first one").
-- **Long forms** are split into titled sections (Settings: Network, Calls & voicemail, Home Assistant).
-- **Warnings that block everything** (Asterisk offline, changes waiting) go at the top of the Overview.
+- **Long forms** show the few everyday settings first; the rest sit in one closed
+  "Advanced" or "More settings" drawer. Never more than two levels.
+- **Plain names** in menus (People & rooms, Connections); search also finds the
+  technical ones (extensions, trunks).
+- **Warnings that block everything** (Asterisk offline, changes waiting) go first under “For you to look at” on the Overview.
 - **Navigation:** each page sets the tab title; a page that takes more than 0.2 s
   shows a slim bar at the top; a page that fails shows the reason and a Try again
   button; moving on before a slow page finishes never mixes two pages.

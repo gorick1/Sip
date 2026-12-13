@@ -14,7 +14,8 @@ type SettingDef struct {
 	Min     int            `json:"min,omitempty"`
 	Max     int            `json:"max,omitempty"`
 	Hint    string         `json:"hint,omitempty"`
-	Vendors []string       `json:"vendors"` // which brands understand it
+	Vendors []string       `json:"vendors"`           // which brands understand it
+	Default string         `json:"default,omitempty"` // what SipDeck sends when it isn't set; empty = the phone decides
 	Pattern *regexp.Regexp `json:"-"`
 }
 
@@ -53,13 +54,13 @@ var SettingDefs = []SettingDef{
 	{Key: "ring_volume", Label: "Ring volume", Group: "Sound", Kind: "number", Min: 0, Max: 15, Hint: "0–15", Vendors: []string{"yealink"},
 		Pattern: regexp.MustCompile(`^([0-9]|1[0-5])$`)},
 
-	{Key: "intercom_allow", Label: "Answer intercom & pages", Group: "Intercom", Kind: "select", Options: onOff, Vendors: allBrands,
-		Hint: "Phone answers on speaker when paged. On unless turned off.", Pattern: reBool},
-	{Key: "intercom_mute", Label: "Start intercom muted", Group: "Intercom", Kind: "select", Options: onOff, Vendors: []string{"yealink"},
+	{Key: "intercom_allow", Default: "1", Label: "Answer intercom & pages", Group: "Intercom", Kind: "select", Options: onOff, Vendors: allBrands,
+		Hint: "The phone answers on its speaker by itself.", Pattern: reBool},
+	{Key: "intercom_mute", Default: "0", Label: "Start intercom muted", Group: "Intercom", Kind: "select", Options: onOff, Vendors: []string{"yealink"},
 		Hint: "Callers can't hear the room until someone unmutes.", Pattern: reBool},
-	{Key: "intercom_barge", Label: "Intercom during a call", Group: "Intercom", Kind: "select", Options: onOff, Vendors: []string{"yealink"},
+	{Key: "intercom_barge", Default: "0", Label: "Intercom during a call", Group: "Intercom", Kind: "select", Options: onOff, Vendors: []string{"yealink"},
 		Hint: "Answer an intercom even while on another call.", Pattern: reBool},
-	{Key: "intercom_tone", Label: "Beep when intercom answers", Group: "Intercom", Kind: "select", Options: onOff, Vendors: []string{"yealink"}, Pattern: reBool},
+	{Key: "intercom_tone", Default: "1", Label: "Beep when intercom answers", Group: "Intercom", Kind: "select", Options: onOff, Vendors: []string{"yealink"}, Pattern: reBool},
 
 	{Key: "call_waiting", Label: "Call waiting", Group: "Calls", Kind: "select", Options: onOff, Vendors: allBrands, Pattern: reBool},
 	{Key: "auto_answer", Label: "Auto-answer every call", Group: "Calls", Kind: "select", Options: onOff, Vendors: []string{"yealink"}, Pattern: reBool},

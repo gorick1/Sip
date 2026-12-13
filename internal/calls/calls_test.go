@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -217,14 +218,110 @@ func TestLive(t *testing.T) {
 	if err := Hangup(ctx, f, "PJSIP/101-00000002"); err != nil || f.actions[0]["Action"] != "Hangup" {
 		t.Fatal(err, f.actions)
 	}
-	if err := Transfer(ctx, f, "PJSIP/trunk-abc-00000001", "10a"); err == nil {
+	if err := Transfer(ctx, f, "PJSIP/trunk-abc-00000001", "10a", "*70", false); err == nil {
 		t.Fatal("bad target accepted")
 	}
-	if err := Transfer(ctx, f, "PJSIP/trunk-abc-00000001", "102"); err != nil {
+	if err := Transfer(ctx, f, "PJSIP/trunk-abc-00000001", "102", "*70", false); err != nil {
 		t.Fatal(err)
 	}
 	last := f.actions[len(f.actions)-1]
 	if last["Action"] != "Redirect" || last["Exten"] != "102" || last["Context"] != "sipdeck-internal" {
 		t.Fatal(last)
+	}
+}
+
+// A caller sent to the park code from the web must come back to the phone that
+// had the call. Asterisk learns which from BLINDTRANSFER, as it does when a
+// phone transfers. A call not talking to a phone is refused and left alone.
+func TestTransferToPark(t *testing.T) {
+	ev := func(ch, bridge string) ami.Message {
+		return ami.Message{"Event": "CoreShowChannel", "Channel": ch, "Uniqueid": ch, "Linkedid": "1", "BridgeId": bridge}
+	}
+	caller := "PJSIP/trunk-abc-00000001"
+	for _, tc := range []struct {
+		name string
+		evs  []ami.Message
+		want string // "" = refused
+	}{
+		{"talking to a phone", []ami.Message{ev(caller, "x"), ev("PJSIP/202-00000003", "y"), ev("PJSIP/201-00000002", "x")}, "PJSIP/201-00000002"},
+		{"talking to two phones: the first", []ami.Message{ev(caller, "x"), ev("PJSIP/201-00000002", "x"), ev("PJSIP/202-00000003", "x")}, "PJSIP/201-00000002"},
+		{"talking to another line", []ami.Message{ev(caller, "x"), ev("PJSIP/trunk-def-00000002", "x")}, ""},
+		{"only ringing a phone", []ami.Message{ev(caller, ""), ev("PJSIP/201-00000002", "")}, ""},
+		{"in a menu", []ami.Message{ev(caller, "")}, ""},
+	} {
+		f := &fakeAMI{evs: tc.evs}
+		err := Transfer(context.Background(), f, caller, "*70", "*70", false)
+		if tc.want == "" {
+			if err == nil || err.Error() != "Only a call that's talking to a phone can be parked." || len(f.actions) != 0 {
+				t.Errorf("%s: want refused with nothing changed, got %v %v", tc.name, err, f.actions)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(tc.name, err)
+		}
+		got := ""
+		for _, a := range f.actions {
+			if a["Action"] == "Setvar" && a["Variable"] == "BLINDTRANSFER" && a["Channel"] == caller {
+				got = a["Value"]
+			}
+		}
+		if got != tc.want || f.actions[len(f.actions)-1]["Action"] != "Redirect" {
+			t.Errorf("%s: BLINDTRANSFER %q, want %q; %v", tc.name, got, tc.want, f.actions)
+		}
+	}
+	// Only a transfer to an outside number may call out; every other one
+	// clears the flag an earlier web transfer may have left, so whoever takes
+	// the caller can't send them out through the line. Only parking sets
+	// BLINDTRANSFER.
+	for _, tc := range []struct {
+		to       string
+		outside  bool
+		out, bln string // "-" = not set
+	}{
+		{"203", false, "", "-"},
+		{"*70", false, "", "PJSIP/201-00000002"},
+		{"12025550150", true, "1", "-"},
+	} {
+		f := &fakeAMI{evs: []ami.Message{ev(caller, "x"), ev("PJSIP/201-00000002", "x")}}
+		if err := Transfer(context.Background(), f, caller, tc.to, "*70", tc.outside); err != nil {
+			t.Fatal(err)
+		}
+		vars := map[string]string{"SIPDECK_OUTBOUND": "-", "BLINDTRANSFER": "-"}
+		for _, a := range f.actions {
+			if a["Action"] == "Setvar" {
+				vars[a["Variable"]] = a["Value"]
+			}
+		}
+		if vars["SIPDECK_OUTBOUND"] != tc.out || vars["BLINDTRANSFER"] != tc.bln || f.actions[len(f.actions)-1]["Action"] != "Redirect" {
+			t.Errorf("transfer to %s: %v", tc.to, f.actions)
+		}
+	}
+	// Elsewhere a call not talking to a phone still moves; park off moves too.
+	for _, park := range []string{"*70", ""} {
+		f := &fakeAMI{evs: []ami.Message{ev(caller, "")}}
+		to := "203"
+		if park == "" {
+			to = "*70"
+		}
+		if err := Transfer(context.Background(), f, caller, to, park, false); err != nil || f.actions[len(f.actions)-1]["Action"] != "Redirect" {
+			t.Errorf("transfer to %s (park code %q): %v %v", to, park, err, f.actions)
+		}
+	}
+}
+
+func TestFromCdrPath(t *testing.T) {
+	m := ami.Message{"Event": "Cdr", "Channel": "PJSIP/trunk-abc-00000001", "Disposition": "ANSWERED", "Duration": "9", "BillableSeconds": "9",
+		"UniqueID": "1.1", "LastApplication": "Hangup", "SipDeckPath": "/in:r1/tr:t1:open/ivr:m1/key:bad/key:2/moh:x/bad step/" + strings.Repeat("x", 300)}
+	r, ok := FromCdr(m, time.Now())
+	if !ok {
+		t.Fatal("record dropped")
+	}
+	want := []string{"in:r1", "tr:t1:open", "ivr:m1", "key:bad", "key:2", "moh:x"}
+	if strings.Join(r.Path, "|") != strings.Join(want, "|") {
+		t.Fatalf("path = %v, want %v", r.Path, want)
+	}
+	if r2, _ := FromCdr(ami.Message{"Event": "Cdr", "Channel": "PJSIP/100-1", "UniqueID": "2"}, time.Now()); r2.Path != nil {
+		t.Fatalf("no path field should give no path, got %v", r2.Path)
 	}
 }

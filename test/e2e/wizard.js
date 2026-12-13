@@ -1,12 +1,11 @@
 // Browser test for guided setup. Run it against a FRESH test install
 // (Asterisk not needed):
-//   SIPDECK_URL=https://127.0.0.1:8443 SIPDECK_SETUP_TOKEN_FILE=/var/lib/sipdeck/setup-token SIPDECK_PROV=http://127.0.0.1:8088 node test/e2e/wizard.js
+//   SIPDECK_URL=https://127.0.0.1:8443 SIPDECK_DATA=/var/lib/sipdeck SIPDECK_PROV=http://127.0.0.1:8088 node test/e2e/wizard.js
 const { chromium, devices } = require('playwright');
 const fs = require('fs');
 const path = require('path');
 const URL = process.env.SIPDECK_URL || 'https://127.0.0.1:8443';
 const PROV = process.env.SIPDECK_PROV || 'http://127.0.0.1:8088';
-const TOKEN = fs.readFileSync(process.env.SIPDECK_SETUP_TOKEN_FILE, 'utf8').trim();
 const SHOTS = process.env.SIPDECK_SHOTS || ''; let fails = 0;
 const check = (ok, m) => { console.log((ok ? 'PASS ' : 'FAIL ') + m); if (!ok) fails++; };
 
@@ -27,10 +26,9 @@ const check = (ok, m) => { console.log((ok ? 'PASS ' : 'FAIL ') + m); if (!ok) f
 
   // Creating the admin account lands on the wizard.
   await p.goto(URL + '/');
-  await p.getByLabel('Setup token').fill(TOKEN);
-  await p.getByLabel('Admin username').fill('garrett');
+  await p.getByLabel('Username').fill('garrett');
   await p.getByLabel('Password').fill('correct horse battery');
-  await p.getByRole('button', { name: 'Create admin' }).click();
+  await p.getByRole('button', { name: 'Create account' }).click();
   await p.getByRole('heading', { name: 'Let’s get your phones ringing' }).waitFor();
   check(p.url().endsWith('#/welcome'), 'address is #/welcome');
   await shot('0-welcome');
@@ -45,65 +43,69 @@ const check = (ok, m) => { console.log((ok ? 'PASS ' : 'FAIL ') + m); if (!ok) f
   const w0 = (await api('GET', '/wizard')).body;
   check(Array.isArray(w0.addresses) && w0.next_number === '100' && w0.trunks === 0, 'wizard state: addresses, next number 100, no trunks');
 
-  // 1. Address.
+  // It comes back at the next sign-in until it's finished.
+  await p.evaluate(async () => { const x = await (await fetch('/api/session')).json(); await fetch('/api/logout', { method: 'POST', headers: { 'X-CSRF-Token': x.csrf } }); });
+  await p.goto(URL + '/#/'); await p.reload();
+  await p.getByLabel('Username').fill('garrett');
+  await p.getByLabel('Password').fill('correct horse battery');
+  await p.getByRole('button', { name: 'Sign in' }).click();
+  await p.getByRole('heading', { name: 'Let’s get your phones ringing' }).waitFor();
+  check(!await p.locator('.side').isVisible(), 'setup reopens at sign-in, without the menus');
+
+  // 1. People. The address is filled in without asking.
   await p.locator('#wiz-start').click();
-  await p.getByRole('heading', { name: 'Where do phones find SipDeck?' }).waitFor();
-  check(await p.locator('.wiz-steps li.now').innerText() === 'Address', 'stepper shows Address');
-  await p.locator('#wiz-other').fill('192.168.50.7');
-  await shot('1-address');
+  await p.getByRole('heading', { name: 'Who should have a phone?' }).waitFor();
+  check(await p.locator('.wiz-steps li.now').innerText() === 'People', 'first step is People');
+  if (w0.suggested) check((await api('GET', '/settings')).body.pbx_host === w0.suggested, 'address worked out: ' + w0.suggested);
   await p.getByRole('button', { name: 'Continue' }).click();
-
-  // 2. Trust.
-  await p.getByRole('heading', { name: 'Make the connection secure' }).waitFor();
-  check((await api('GET', '/settings')).body.pbx_host === '192.168.50.7', 'PBX address saved');
-  check(await p.locator('.tls-qr img').isVisible(), 'iPhone QR shown for the new address');
-  await shot('2-trust');
-  await p.getByRole('button', { name: 'Done' }).click();
-
-  // 3. People.
-  await p.getByRole('heading', { name: 'Who’s in the house?' }).waitFor();
-  await p.getByRole('button', { name: 'Continue' }).click();
-  await p.getByText('Add at least one name, or press Skip').waitFor();
+  await p.getByText('Add at least one person or room').waitFor();
   check(true, 'needs at least one name');
   const rows = p.locator('#wiz-people .person-row');
-  await rows.nth(0).getByLabel('Name').fill('Alex');
-  await rows.nth(0).getByLabel('E-mail for voicemail').fill('alex@example.com');
+  await rows.nth(0).getByLabel('Person or room').fill('Alex');
   await p.locator('#wiz-add-person').click();
-  await rows.nth(1).getByLabel('Name').fill('Kitchen');
-  check(await rows.nth(1).getByLabel('Extension').inputValue() === '101', 'second row suggests 101');
-  await shot('3-people');
+  await rows.nth(1).getByLabel('Person or room').fill('Kitchen');
+  check(await rows.nth(1).getByLabel('Number to dial').inputValue() === '101', 'second row suggests 101');
+  await shot('1-people');
   await p.getByRole('button', { name: 'Continue' }).click();
 
-  // 4. Phones: a Yealink asks the provisioning server and shows up.
+  // 2. Phones: a Yealink asks the provisioning server and shows up.
   await p.getByRole('heading', { name: 'Find your desk phones' }).waitFor();
   const ex = (await api('GET', '/extensions')).body;
-  check(ex.length === 2 && ex[0].number === '100' && ex[0].voicemail && ex[0].email === 'alex@example.com' && ex[1].name === 'Kitchen', 'extensions 100 Alex (voicemail, e-mail) and 101 Kitchen');
+  check(ex.length === 2 && ex[0].number === '100' && ex[0].voicemail && ex[0].outbound && ex[1].name === 'Kitchen', '100 Alex and 101 Kitchen, with voicemail and outside calls');
+  check(ex.every((e) => e.pickup_group === 1), 'people added here can pick up each other’s phones');
+  await p.locator('#wiz-addr-change').click();
+  await p.locator('#wiz-other').fill('192.168.50.7');
+  await p.locator('.wiz-addr').getByRole('button', { name: 'Save' }).click();
+  await p.locator('#wiz-addr', { hasText: '192.168.50.7' }).waitFor();
+  check((await api('GET', '/settings')).body.pbx_host === '192.168.50.7', 'address can be changed here');
   await fetch(PROV + '/805ec0aabbcc.cfg', { headers: { 'User-Agent': 'Yealink SIP-T48S 66.86.0.15 80:5e:c0:aa:bb:cc' } });
-  await p.getByRole('button', { name: 'Back' }).click();
-  await p.getByRole('heading', { name: 'Who’s in the house?' }).waitFor();
-  check(await p.getByText('Already set up: 100 Alex · 101 Kitchen').isVisible(), 'going back lists who is set up');
-  await p.getByRole('button', { name: 'Skip', exact: true }).click();
+  // Closing the browser here comes back to this step.
+  await p.reload();
   await p.getByRole('heading', { name: 'Find your desk phones' }).waitFor();
+  check(true, 'a reload resumes at the same step');
   const row = p.locator('#wiz-found .found-row').first();
   check(/Yealink/.test(await row.innerText()), 'discovered Yealink listed');
-  await row.locator('select').selectOption({ label: '101 Kitchen' });
-  await shot('4-phones');
-  await row.getByRole('button', { name: 'Adopt' }).click();
-  await p.getByText('No phones found yet.').waitFor();
+  await row.locator('select').selectOption({ label: 'Kitchen' });
+  await shot('2-phones');
+  await row.getByRole('button', { name: 'Add' }).click();
+  await p.locator('#wiz-count', { hasText: '1 phone added' }).waitFor();
   const ph = (await api('GET', '/phones')).body;
-  check(ph.length === 1 && ph[0].mac === '805ec0aabbcc' && ph[0].extension_id === ex[1].id, 'phone adopted onto 101 Kitchen');
-  check(await p.locator('summary', { hasText: 'Phones not showing up?' }).isVisible(), 'help for phones that don’t show up');
+  check(ph.length === 1 && ph[0].mac === '805ec0aabbcc' && ph[0].extension_id === ex[1].id, 'phone added for Kitchen');
+  check(await p.locator('summary', { hasText: 'Phone not showing up?' }).isVisible(), 'help for phones that don’t show up');
   await p.getByRole('button', { name: 'Continue' }).click();
 
-  // 5. Outside line.
+  // 3. Phone number: one connection, both directions explained.
   await p.getByRole('heading', { name: 'Connect your phone number' }).waitFor();
-  check(await p.getByText(/emergency address/).isVisible(), '911 address reminder shown');
-  await p.getByLabel('User name').fill('telnyxuser');
-  await p.getByLabel('Password').fill('telnyx-secret-1');
+  await p.locator('#wiz-co-telnyx').check();
+  check(await p.getByText('When someone calls you').isVisible() && await p.getByText('When you call out').isVisible(), 'explains calls in and out');
+  check(await p.getByText(/set your home address/).isVisible(), '911 address reminder shown');
+  await p.locator('summary', { hasText: 'Type the settings in myself' }).click();
+  await p.getByLabel('Telnyx user name').fill('telnyxuser');
+  await p.getByLabel('Telnyx password').fill('telnyx-secret-1');
   await p.getByLabel('Your phone number').fill('+15551234567');
-  await shot('5-line');
-  await p.getByRole('button', { name: 'Connect' }).click();
-  await p.getByRole('heading', { name: 'All set' }).waitFor();
+  await shot('3-line');
+  await p.locator('#wiz-connect').click();
+  await p.getByRole('heading', { name: 'Ready to turn it on' }).waitFor();
   const [tr, out, rg, inb] = await Promise.all(['/trunks', '/outbound', '/ringgroups', '/inbound'].map(async (x) => (await api('GET', x)).body));
   check(tr.length === 1 && tr[0].kind === 'telnyx' && tr[0].host === 'sip.telnyx.com' && tr[0].register && tr[0].caller_id_num === '15551234567', 'Telnyx trunk made');
   check(out.length === 2 && out.some((o) => o.patterns.includes('911')) && out.some((o) => o.patterns.includes('NXXNXXXXXX')), 'outbound routes for 911 and US & Canada');
@@ -112,12 +114,16 @@ const check = (ok, m) => { console.log((ok ? 'PASS ' : 'FAIL ') + m); if (!ok) f
   check((await api('POST', '/wizard/line', { username: 'u', secret: 's', ring: [ex[0].id] })).status === 422, 'second incoming route refused');
   check(!JSON.stringify((await api('GET', '/wizard')).body).includes('telnyx-secret-1'), 'wizard state has no secrets');
 
-  // 6. Finish (Asterisk isn't running here, so apply reports it).
-  check(/Desk phones:\s*1/.test(await p.locator('.wiz-summary').innerText()), 'summary counts the phone');
-  await shot('6-finish');
+  // 4. Turn it on (Asterisk isn't running here, so apply reports it).
+  check(/1 desk phone/.test(await p.locator('.wiz-summary').innerText()), 'summary counts the phone');
+  await shot('4-finish');
   await p.locator('#wiz-apply').click();
-  await p.locator('#wiz-result .note').waitFor();
-  check(true, 'apply result shown: ' + (await p.locator('#wiz-result').innerText()).slice(0, 80));
+  await p.locator('#wiz-result').waitFor();
+  check(await p.locator('#wiz-result').getByText('Where calls go').isVisible(), 'ends with where to find things');
+  await shot('5-ready');
+  await p.locator('#wiz-done').click();
+  await p.locator('.deck').waitFor();
+  check((await api('GET', '/session')).body.onboarding === false, 'setup won’t open by itself again');
 
   // Activity log.
   const audit = JSON.stringify((await api('GET', '/audit')).body);
@@ -135,7 +141,7 @@ const check = (ok, m) => { console.log((ok ? 'PASS ' : 'FAIL ') + m); if (!ok) f
   const mp = await m.newPage();
   await mp.goto(URL + '/#/welcome');
   await mp.locator('#wiz-start').click();
-  await mp.getByRole('heading', { name: 'Where do phones find SipDeck?' }).waitFor();
+  await mp.getByRole('heading', { name: 'Who should have a phone?' }).waitFor();
   const over = await mp.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   check(over <= 1, 'no sideways scroll on a phone (' + over + 'px)');
   if (SHOTS) await mp.screenshot({ path: path.join(SHOTS, 'wizard-phone.png') });

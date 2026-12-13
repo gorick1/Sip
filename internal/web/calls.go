@@ -257,6 +257,10 @@ func (s *Server) liveErr(w http.ResponseWriter, err error) {
 		jsonErr(w, http.StatusNotFound, err.Error())
 		return
 	}
+	if errors.Is(err, calls.ErrNotParkable) {
+		jsonErr(w, http.StatusConflict, err.Error())
+		return
+	}
 	if strings.HasPrefix(err.Error(), "invalid channel") || strings.HasPrefix(err.Error(), "enter ") {
 		jsonErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -289,9 +293,13 @@ func (s *Server) handleLiveTransfer(w http.ResponseWriter, r *http.Request, sess
 	if !readJSON(w, r, &in) {
 		return
 	}
+	var park string
+	to := strings.TrimSpace(in.To)
+	outside := false
+	s.Store.Read(func(st *store.State) { park, outside = st.ParkCode(), st.WhatHappens(to, "").Kind == "outside" })
 	ctx, cancel := withTimeout(r, 5*time.Second)
 	defer cancel()
-	if err := calls.Transfer(ctx, s.PBX.AMI, in.Channel, strings.TrimSpace(in.To)); err != nil {
+	if err := calls.Transfer(ctx, s.PBX.AMI, in.Channel, to, park, outside); err != nil {
 		s.liveErr(w, err)
 		return
 	}

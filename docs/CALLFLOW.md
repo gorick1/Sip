@@ -1,7 +1,26 @@
 # Call flow: menus, submenus and schedules
 
-**Calls → Call flow** shows where every call goes, as a map you can pan and
-zoom:
+**Where calls go** has three tabs: **Coming in** (people calling you), **Going
+out** (you calling them) and **Star codes**.
+
+## Going out
+
+You don't enter a number to call out. Someone picks up a phone and dials;
+SipDeck looks at what was dialed and sends it out on a phone line (a trunk).
+Each rule reads *Someone dials → Goes out on → They see*. **What happens if I
+dial…** checks any number without placing a call, and **Who can call out?**
+picks the phones allowed to.
+
+## Coming in
+
+A simple setup reads as a sentence: *Calls ring the whole house, then hang up*,
+with **Change who rings** and **Add voicemail**. **Show this as a map** switches
+to the map. Once you use a menu, a schedule or more than three numbers, you
+always get the map.
+
+The map can be panned and zoomed. To send every call to the same place, choose
+**Every incoming call**; you only enter a number if you have more than one and
+want them to ring differently.
 
 ```
  +1 555 123 4567 (Main line)
@@ -44,6 +63,12 @@ Tap any node to open its details:
   mode. If no other changes are waiting, they take effect right away.
   Otherwise press **Apply changes**.
 - **Ring group**: who it rings and where calls go if nobody answers.
+- **AI assistant**: the number it answers on, who it can put callers through
+  to, and where calls go if it can't answer. An assistant set to *Phones only*
+  refuses outside callers sent straight to it, but a person in the house can
+  still do an attended transfer of an outside caller to it. An assistant that
+  takes anyone must always have a place to send callers (a person, group or
+  voicemail), so a call-back after 911 reaches someone.
 
 Use the **+** button to add a phone number, a call menu or a schedule. A menu
 or schedule that nothing points at yet is listed under *Not connected*.
