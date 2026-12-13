@@ -349,7 +349,7 @@ function destField(label, key, opts = {}) {
   return { key, label, type: 'custom', render: (v) => {
     v = v || { type: opts.allowNone ? '' : 'extension', target: '', number: '' };
     const types = [['extension', 'Ring a person or room'], ['ringgroup', 'Ring group'], ['ivr', 'Call menu'], ['timerule', 'Schedule (open hours)'], ['voicemail', 'Voicemail box'], ['page', 'Page group (speakers)'], ['assistant', 'AI assistant'], ['trunk', 'Phone line, AI agent or Home Assistant'],
-      ['playback', 'Play a recording'], ['moh', 'Hold music'], ['hangup', 'Hang up']];
+      ['playback', 'Play a recording'], ['moh', 'Hold music'], ['feature', 'Dial a star code'], ['hangup', 'Hang up']];
     if (opts.wakeup) types.splice(9, 0, ['wakeup', 'Wake-up call menu']);
     const typeSel = h('select', {}, opts.allowNone ? h('option', { value: '' }, 'None') : null, types.map(([a, b]) => h('option', { value: a }, b)));
     typeSel.value = v.type || '';
@@ -359,7 +359,8 @@ function destField(label, key, opts = {}) {
       const t = typeSel.value;
       const o = { extension: extOpts(), voicemail: [...L.mailboxes.map((m) => [m.id, `${m.number} · ${m.name}`]), ...L.extensions.filter((e) => e.voicemail).map((e) => [e.id, `${e.number} · ${e.name}`])],
         ringgroup: L.ringgroups.map((g) => [g.id, `${g.number} · ${g.name}`]), trunk: trunkOpts(), playback: mediaOpts('*')(), moh: mohOpts(),
-        assistant: L.assistants.map((a) => [a.id, `${a.number} · ${a.name}`]), ivr: L.ivrs.map((m) => [m.id, m.name]), timerule: L.timerules.map((r) => [r.id, r.name]), page: L.pagegroups.map((g) => [g.id, `${g.number} · ${g.name}`]) }[t];
+        assistant: L.assistants.map((a) => [a.id, `${a.number} · ${a.name}`]), ivr: L.ivrs.map((m) => [m.id, m.name]), timerule: L.timerules.map((r) => [r.id, r.name]), page: L.pagegroups.map((g) => [g.id, `${g.number} · ${g.name}`]),
+        feature: L.featurecodes.filter((f) => f.action !== 'intercom' && f.id !== opts.self).map((f) => [f.id, `${f.code} · ${f.name}${f.enabled ? '' : ' (off)'}`]) }[t];
       clear(tgt);
       tgt.hidden = !o;
       if (o) o.forEach(([a, b]) => tgt.append(h('option', { value: a }, b)));
@@ -627,7 +628,7 @@ PAGES.extensions = async (c) => {
 PAGES.person = (c) => personPage(c, { L, lookups, route, editPerson, editPhone, keysField, keyText });
 
 PAGES.ringgroups = crudPage({
-  listClass: 'rows', title: 'Ring groups', path: 'ringgroups', needs: ['extensions', 'trunks', 'media', 'moh', 'ringgroups', 'ivrs', 'timerules', 'pagegroups', 'mailboxes'], editTitle: 'ring group',
+  listClass: 'rows', title: 'Ring groups', path: 'ringgroups', needs: ['extensions', 'trunks', 'media', 'moh', 'ringgroups', 'ivrs', 'timerules', 'pagegroups', 'mailboxes', 'featurecodes'], editTitle: 'ring group',
   lede: 'Ring several phones at once with one number.',
   defaults: () => ({ ring_seconds: 25, members: [] }),
   cols: [{ label: 'Name', class: 'r-title', get: (g) => h('b', {}, g.name) }, { label: 'Number', class: 'r-side', get: (g) => g.number },
@@ -741,7 +742,8 @@ function destLabel(d) {
     trunk: () => `${L.trunks.find((t) => t.id === d.target)?.name || 'Phone line'} → ${prettyNumber(d.number)}`, playback: () => 'Play ' + (L.media.find((m) => m.id === d.target)?.name || ''),
     moh: () => 'Hold music ' + (L.moh.find((m) => m.id === d.target)?.name || ''), wakeup: () => 'Wake-up menu', hangup: () => 'Hang up',
     assistant: () => 'AI assistant ' + (L.assistants.find((a) => a.id === d.target)?.name || ''),
-    ivr: () => 'Menu ' + (L.ivrs.find((m) => m.id === d.target)?.name || ''), page: () => 'Page ' + (L.pagegroups.find((g) => g.id === d.target)?.name || ''), timerule: () => 'Schedule ' + (L.timerules.find((r) => r.id === d.target)?.name || '') }[d.type];
+    ivr: () => 'Menu ' + (L.ivrs.find((m) => m.id === d.target)?.name || ''), page: () => 'Page ' + (L.pagegroups.find((g) => g.id === d.target)?.name || ''), timerule: () => 'Schedule ' + (L.timerules.find((r) => r.id === d.target)?.name || ''),
+    feature: () => { const f = L.featurecodes.find((x) => x.id === d.target); return f ? `Dial ${f.code} · ${f.name}` : 'Missing star code'; } }[d.type];
   return n ? n() : d.type;
 }
 
@@ -767,7 +769,7 @@ PAGES.featurecodes = async (c) => {
     cols: [{ label: 'Dial', class: 'r-side', get: (f) => h('span', { class: 'ext' }, f.code) }, { label: 'Name', class: 'r-title', get: (f) => [h('b', {}, f.name), f.enabled ? null : [' ', pill('Off')]] },
       { label: 'What it does', class: 'r-sub', get: (f) => (!f.builtin ? destLabel(f.dest) : STAR[f.action] ? STAR[f.action](f.code) : 'Added by a newer SipDeck. Not used by this one') }],
     fields: (o) => [{ key: 'code', label: 'Code', placeholder: '*200', half: true }, { key: 'name', label: 'Name', half: true }, { key: 'enabled', label: 'Enabled', type: 'checkbox' },
-      ...(o.builtin ? [] : [destField('When dialled', 'dest', { wakeup: true })])],
+      ...(o.builtin ? [] : [destField('When dialled', 'dest', { wakeup: true, self: o.id })])],
   })(c);
 };
 

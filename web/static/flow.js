@@ -20,6 +20,7 @@ export const DEST_TYPES = [
   ['trunk', 'Another line, AI agent or Home Assistant', 'cloud'],
   ['playback', 'Play a recording', 'play'],
   ['moh', 'Hold music', 'music'],
+  ['feature', 'Dial a star code', 'hash'],
   ['hangup', 'Hang up', 'hangup'],
 ];
 const META = Object.fromEntries(DEST_TYPES.map(([t, label, ic]) => [t, { label, ic }]));
@@ -90,6 +91,7 @@ export async function flowPage(c, ctx) {
       trunk: F.trunks.filter((t) => t.extra).map((t) => [t.id, t.name]),
       playback: F.media.map((m) => [m.id, m.name]),
       moh: F.moh.map((m) => [m.id, m.name]),
+      feature: (F.starcodes || []).map((f) => [f.id, `${f.number} · ${f.name}${f.extra ? '' : ' (off)'}`]),
     }[t]);
     const draw = () => {
       clear(list);
@@ -284,7 +286,7 @@ export async function flowPage(c, ctx) {
   function shortName(d) {
     if (!d) return '';
     const n = { extension: () => ext(d.target)?.name, voicemail: () => 'Voicemail', ringgroup: () => byId('ringgroups', d.target)?.name, ivr: () => byId('ivrs', d.target)?.name,
-      timerule: () => byId('timerules', d.target)?.name, page: () => byId('pagegroups', d.target)?.name, assistant: () => byId('assistants', d.target)?.name, trunk: () => byId('trunks', d.target)?.name, playback: () => 'Recording', moh: () => 'Hold music', hangup: () => 'Hang up' }[d.type];
+      timerule: () => byId('timerules', d.target)?.name, page: () => byId('pagegroups', d.target)?.name, assistant: () => byId('assistants', d.target)?.name, trunk: () => byId('trunks', d.target)?.name, feature: () => byId('starcodes', d.target)?.name, playback: () => 'Recording', moh: () => 'Hold music', hangup: () => 'Hang up' }[d.type];
     return ((n && n()) || META[d.type]?.label || '').slice(0, 24);
   }
   function destText(d) {
@@ -300,6 +302,7 @@ export async function flowPage(c, ctx) {
       case 'trunk': return `${byId('trunks', d.target)?.name || 'Phone line'} → ${prettyNumber(d.number)}`;
       case 'playback': return `Play “${byId('media', d.target)?.name || 'missing'}”`;
       case 'moh': return `Hold music: ${byId('moh', d.target)?.name || 'missing'}`;
+      case 'feature': { const f = byId('starcodes', d.target); return f ? `Dial ${f.number} · ${f.name}` : 'Missing star code'; }
       default: return META[d.type]?.label || d.type;
     }
   }
@@ -387,6 +390,11 @@ export async function flowPage(c, ctx) {
       case 'playback': { const md = byId('media', d.target); return Object.assign(n, { title: md ? md.name : 'Missing recording', sub: 'Plays, then hangs up', missing: !md }); }
       case 'moh': return Object.assign(n, { title: byId('moh', d.target)?.name || 'Hold music', sub: 'Hold music' });
       case 'wakeup': return Object.assign(n, { title: 'Wake-up menu', sub: 'Schedule a call' });
+      case 'feature': {
+        const f = byId('starcodes', d.target);
+        if (!f) return Object.assign(n, { title: 'Missing star code', missing: true });
+        return Object.assign(n, { ic: f.kind === 'wakeup' ? 'alarm' : 'hash', title: f.name, sub: `Dials ${f.number}${f.extra ? '' : ' · off'}`, status: f.extra ? undefined : 'warn' });
+      }
       case 'page': { const g = byId('pagegroups', d.target); return Object.assign(n, { title: g ? g.name : 'Missing page group', sub: g ? `Pages ${g.members.length} phone${g.members.length === 1 ? '' : 's'} · speakers` : '', missing: !g }); }
       default: return Object.assign(n, { type: 'hangup', title: 'Hang up', sub: 'Call ends' });
     }

@@ -1489,6 +1489,7 @@ func (s *Server) handleFlow(w http.ResponseWriter, r *http.Request, _ *auth.Sess
 		Number string `json:"number,omitempty"`
 		Extra  bool   `json:"extra,omitempty"` // voicemail for extensions, enabled for trunks
 		Box    string `json:"box,omitempty"`   // extensions: id of the shared mailbox their voicemail goes to
+		Kind   string `json:"kind,omitempty"`  // star codes: what the code does
 	}
 	type ringGroup struct {
 		named
@@ -1547,9 +1548,13 @@ func (s *Server) handleFlow(w http.ResponseWriter, r *http.Request, _ *auth.Sess
 			rgs = append(rgs, ringGroup{named{ID: g.ID, Name: g.Name, Number: g.Number}, g.Members, g.RingSeconds, g.Failover})
 		}
 		var feats []feature
+		var codes []named // every star code a call can be sent to
 		for _, f := range st.FeatureCodes {
 			if f.Enabled && f.Action == "dest" && f.Dest != nil {
 				feats = append(feats, feature{f.ID, f.Code, f.Name, *f.Dest})
+			}
+			if f.Action != "intercom" && store.KnownFeature(f.Action) {
+				codes = append(codes, named{ID: f.ID, Name: f.Name, Number: f.Code, Extra: f.Enabled, Kind: f.Action})
 			}
 		}
 		open := map[string]bool{}
@@ -1592,6 +1597,7 @@ func (s *Server) handleFlow(w http.ResponseWriter, r *http.Request, _ *auth.Sess
 		out["media"] = orEmpty(media)
 		out["moh"] = orEmpty(moh)
 		out["features"] = orEmpty(feats)
+		out["starcodes"] = orEmpty(codes)
 		out["open_now"] = open
 		out["server_time"] = now.Format("Mon 15:04")
 		out["ring_seconds"] = st.Settings.RingSeconds

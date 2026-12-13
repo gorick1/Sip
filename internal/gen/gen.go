@@ -880,6 +880,14 @@ func (r *renderer) dest(d store.Dest, agi string) []string {
 		return []string{"Answer()", "AGI(" + agi + "/wakeup,${SIPDECK_EXT})"}
 	case "hangup":
 		return []string{"Hangup()"}
+	case "feature":
+		// The same as dialling the code from a phone in the house.
+		for _, f := range r.st.FeatureCodes {
+			if f.ID == d.Target && f.Enabled && f.Action != "intercom" && store.KnownFeature(f.Action) {
+				return []string{fmt.Sprintf("Goto(sipdeck-features,%s,1)", strict(f.Code))}
+			}
+		}
+		return []string{"Congestion(5)"}
 	case "ivr":
 		if r.ivrs[d.Target] == nil {
 			return []string{"Congestion(5)"}

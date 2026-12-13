@@ -92,7 +92,7 @@ var (
 	Transports     = []string{"udp", "tcp", "tls"}
 	Vendors        = []string{"yealink", "grandstream", "poly", "generic"}
 	KeyTypes       = []string{"none", "line", "blf", "speeddial", "park", "dtmf", "voicemail", "dnd", "intercom", "page", "ha"}
-	DestTypes      = []string{"extension", "ringgroup", "voicemail", "trunk", "playback", "wakeup", "hangup", "moh", "ivr", "timerule", "page", "assistant"}
+	DestTypes      = []string{"extension", "ringgroup", "voicemail", "trunk", "playback", "wakeup", "hangup", "moh", "ivr", "timerule", "page", "assistant", "feature"}
 	FeatureActions = []string{"vm_own", "vm_any", "wakeup", "echo", "pickup", "dnd", "intercom", "followme", "block_last", "park", "dest"}
 	MediaCats      = []string{"moh", "prompt", "wakeup", "greeting", "ringtone"}
 	MenuActions    = []string{"character", "menu", "review", "cancel_all", "hangup"}
@@ -263,6 +263,11 @@ func (s *State) Validate() error {
 			v.add("duplicate id %s", id)
 		}
 		ids[id] = kind
+	}
+	// Star codes are registered first: menus and other places can send
+	// callers to one, and those are checked before the codes themselves.
+	for _, f := range s.FeatureCodes {
+		addID("feature", f.ID)
 	}
 	numbers := map[string]string{} // dialable numbers/codes -> owner name, for collisions
 	claim := func(num, owner string) {
@@ -533,10 +538,10 @@ func (s *State) Validate() error {
 			return
 		}
 		want := map[string]string{"extension": "extension", "voicemail": "extension", "ringgroup": "ringgroup",
-			"trunk": "trunk", "playback": "media", "moh": "moh", "ivr": "ivr", "timerule": "timerule", "page": "page", "assistant": "assistant"}[d.Type]
+			"trunk": "trunk", "playback": "media", "moh": "moh", "ivr": "ivr", "timerule": "timerule", "page": "page", "assistant": "assistant", "feature": "feature"}[d.Type]
 		if want != "" {
 			noun := map[string]string{"ivr": "call menu", "timerule": "schedule", "ringgroup": "ring group", "playback": "recording",
-				"moh": "hold music class", "voicemail": "voicemail box", "page": "page group"}[d.Type]
+				"moh": "hold music class", "voicemail": "voicemail box", "page": "page group", "feature": "star code"}[d.Type]
 			if noun == "" {
 				noun = d.Type
 			}
@@ -550,6 +555,13 @@ func (s *State) Validate() error {
 			}
 		} else {
 			v.check(d.Target == "", "%s destination target must be empty", where)
+		}
+		if d.Type == "feature" {
+			for _, f := range s.FeatureCodes {
+				if f.ID == d.Target && f.Action == "intercom" {
+					v.add("%s can't use the intercom code: it needs an extension dialled after it", where)
+				}
+			}
 		}
 		if d.Type == "trunk" {
 			if l := s.trunk(d.Target); l != nil {
@@ -782,7 +794,6 @@ func (s *State) Validate() error {
 	}
 
 	for _, f := range s.FeatureCodes {
-		addID("feature", f.ID)
 		v.check(reFeature.MatchString(f.Code), "star code %q must be 1-8 of 0-9 * #", f.Code)
 		v.check(reName.MatchString(f.Name), "star code name %q invalid", f.Name)
 		v.check(reWord.MatchString(f.Action), "star code %s action invalid", f.Code)
@@ -794,6 +805,7 @@ func (s *State) Validate() error {
 		}
 		if f.Action == "dest" {
 			checkDest("star code "+f.Code, f.Dest)
+			v.check(f.Dest == nil || f.Dest.Type != "feature" || f.Dest.Target != f.ID, "star code %s can't send callers to itself", f.Code)
 		} else if KnownFeature(f.Action) { // a newer version's code is kept as it is
 			v.check(f.Dest == nil, "star code %s must not have a destination", f.Code)
 		}
