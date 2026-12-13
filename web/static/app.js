@@ -25,7 +25,7 @@ import { healthPage } from './health.js';
 import { activityPage } from './activity.js';
 import { assistantsSection, thunderPhoneCard } from './assistants.js';
 import { tunnelCard, textingCard } from './connections.js';
-import { wakeMenusMap, wakeMenuFields, writeAllPrompts, MENU_ACTIONS } from './wakemap.js';
+import { wakePathMap, writeAllPrompts } from './wakemap.js';
 
 const app = document.getElementById('app');
 let session = null;
@@ -991,8 +991,8 @@ PAGES.messages = (c) => messagesPage(c, { header, route });
 PAGES.wakeup = async (c) => {
   await lookups('extensions', 'media', 'characters', 'menus', 'moh');
   const tab = sessionStorage.getItem('wakeTab') || 'calls';
-  header(c, 'Wake-up calls', 'Guests dial the wake-up code (default *62), pick a character, and key in a time. SipDeck calls back at that time with the character’s recording.');
-  c.append(h('div', { class: 'tabs' }, [['calls', 'Scheduled calls'], ['characters', 'Characters'], ['menus', 'Menus'], ['settings', 'Settings & prompts']].map(([k, l]) =>
+  header(c, 'Wake-up calls', 'Guests dial the wake-up code (default *62) and follow the call path you lay out: set a time, pick who calls back, ring or speaker. SipDeck calls back at that time.');
+  c.append(h('div', { class: 'tabs' }, [['calls', 'Scheduled calls'], ['characters', 'Characters'], ['menus', 'Call path'], ['settings', 'Settings & prompts']].map(([k, l]) =>
     h('button', { class: k === tab ? 'active' : '', onclick: () => { sessionStorage.setItem('wakeTab', k); route(); } }, l))));
   const inner = h('div'); c.append(inner);
   const charOpts = () => L.characters.map((x) => [x.id, x.name]);
@@ -1049,21 +1049,12 @@ PAGES.wakeup = async (c) => {
       },
     })(inner);
   } else if (tab === 'menus') {
-    const ctx = { L, route, mediaSelect, charOpts };
-    if (localStorage.getItem('wakeView') !== 'list') { await wakeMenusMap(inner, ctx); return; }
-    await crudPage({ title: 'Menus', path: 'menus', needs: [], editTitle: 'menu',
-      lede: 'Menus let callers choose a character, hear their scheduled calls, or cancel them. Pick the starting menu under Settings & prompts.',
-      defaults: { options: [{ digit: '1', action: 'character', target: '' }] },
-      cols: [{ label: 'Name', get: (m) => h('b', {}, m.name) }, { label: 'Keys', get: (m) => m.options.map((o) => `${o.digit}: ${o.action === 'character' ? (L.characters.find((x) => x.id === o.target)?.name || '?') : o.action === 'menu' ? '→ ' + (L.menus.find((x) => x.id === o.target)?.name || '?') : (MENU_ACTIONS.find((x) => x[0] === o.action)?.[1] || o.action)}`).join(' · ') }],
-      fields: (o) => wakeMenuFields(o, ctx),
-      below: (cc) => cc.append(h('div', { class: 'row mt' }, h('button', { class: 'btn', type: 'button', onclick: () => { localStorage.removeItem('wakeView'); route(); } }, icon('tree'), 'Show as a map'))),
-    })(inner);
+    await wakePathMap(inner, { L, route, mediaSelect });
   } else {
     const w = await api('GET', '/wakeup/settings');
     const pr = w.prompts;
     const f = form([
       { key: 'enabled', label: 'Wake-up service enabled', type: 'checkbox' },
-      { key: 'root_menu', label: 'Starting menu', type: 'select', blank: 'None — go straight to entering a time', options: () => L.menus.map((m) => [m.id, m.name]) },
       { key: 'snooze_minutes', label: 'Snooze (minutes)', type: 'number', min: 1, max: 60, half: true }, { key: 'ring_seconds', label: 'Ring for (seconds)', type: 'number', min: 10, max: 120, half: true },
       { key: 'max_attempts', label: 'Attempts if unanswered', type: 'number', min: 1, max: 10, half: true }, { key: 'retry_minutes', label: 'Minutes between attempts', type: 'number', min: 1, max: 60, half: true },
       { key: 'caller_id_name', label: 'Caller ID name shown on the phone' },
@@ -1080,12 +1071,12 @@ PAGES.wakeup = async (c) => {
     const writeAll = h('button', { class: 'btn small', type: 'button', onclick: async () => {
       const next = await writeAllPrompts({ ...pr, ...pf.values() }, { voicePicker });
       if (!next) return;
-      await attempt(() => api('PUT', '/wakeup/settings', { ...f.values(), prompts: next }), 'Prompts recorded and saved');
+      await attempt(() => api('PUT', '/wakeup/settings', { ...w, ...f.values(), prompts: next }), 'Prompts recorded and saved');
       L.media = (await api('GET', '/media')) || L.media;
       route();
     } }, icon('sparkle'), 'Write them all in one voice');
-    inner.append(h('div', { class: 'card' }, f.el), h('div', { class: 'row between mt' }, h('h2', {}, 'General prompts'), writeAll), h('div', { class: 'card' }, pf.el),
-      h('div', { class: 'row mt' }, h('button', { class: 'btn primary', onclick: () => attempt(() => api('PUT', '/wakeup/settings', { ...f.values(), prompts: pf.values() }), 'Saved') }, 'Save')));
+    inner.append(h('div', { class: 'card' }, f.el), h('div', { class: 'row between mt' }, h('h2', {}, 'General prompts'), writeAll), h('p', { class: 'muted' }, 'Steps on the call path that have no recording of their own use these.'), h('div', { class: 'card' }, pf.el),
+      h('div', { class: 'row mt' }, h('button', { class: 'btn primary', onclick: () => attempt(() => api('PUT', '/wakeup/settings', { ...w, ...f.values(), prompts: pf.values() }), 'Saved') }, 'Save')));
   }
 };
 

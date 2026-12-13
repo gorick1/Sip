@@ -90,6 +90,8 @@ func (s *Server) routes() {
 
 	s.mux.HandleFunc("GET /api/wakeup/settings", a(s.handleWakeupGet))
 	s.mux.HandleFunc("PUT /api/wakeup/settings", a(s.handleWakeupPut))
+	s.mux.HandleFunc("GET /api/wakeup/flow", a(s.handleWakeFlowGet))
+	s.mux.HandleFunc("PUT /api/wakeup/flow", a(s.handleWakeFlowPut))
 	s.mux.HandleFunc("GET /api/wakeupcalls", a(s.handleWakeupCalls))
 	s.mux.HandleFunc("POST /api/wakeupcalls", a(s.handleWakeupCreate))
 	s.mux.HandleFunc("POST /api/wakeupcalls/{id}/now", a(s.handleWakeupNow))
@@ -1330,6 +1332,7 @@ type wakeupSettings struct {
 	RetryMinutes  int           `json:"retry_minutes"`
 	RingSeconds   int           `json:"ring_seconds"`
 	CallerIDName  string        `json:"caller_id_name"`
+	Intercom      bool          `json:"intercom"`
 	RootMenu      string        `json:"root_menu"`
 	Prompts       store.Prompts `json:"prompts"`
 }
@@ -1338,7 +1341,7 @@ func (s *Server) handleWakeupGet(w http.ResponseWriter, r *http.Request, _ *auth
 	var out wakeupSettings
 	s.Store.Read(func(st *store.State) {
 		x := st.Wakeup
-		out = wakeupSettings{x.Enabled, x.SnoozeMinutes, x.MaxAttempts, x.RetryMinutes, x.RingSeconds, x.CallerIDName, x.RootMenu, x.Prompts}
+		out = wakeupSettings{x.Enabled, x.SnoozeMinutes, x.MaxAttempts, x.RetryMinutes, x.RingSeconds, x.CallerIDName, x.Intercom, x.RootMenu, x.Prompts}
 	})
 	jsonOut(w, http.StatusOK, out)
 }
@@ -1352,6 +1355,7 @@ func (s *Server) handleWakeupPut(w http.ResponseWriter, r *http.Request, _ *auth
 		x := &st.Wakeup
 		x.Enabled, x.SnoozeMinutes, x.MaxAttempts, x.RetryMinutes = in.Enabled, in.SnoozeMinutes, in.MaxAttempts, in.RetryMinutes
 		x.RingSeconds, x.CallerIDName, x.RootMenu, x.Prompts = in.RingSeconds, in.CallerIDName, in.RootMenu, in.Prompts
+		x.Intercom = in.Intercom
 		return nil
 	})
 	if err != nil {
@@ -1359,6 +1363,45 @@ func (s *Server) handleWakeupPut(w http.ResponseWriter, r *http.Request, _ *auth
 		return
 	}
 	jsonOut(w, http.StatusOK, in)
+}
+
+// wakeFlow is the wake-up call path as the map edits it. Saved is false
+// while it's still the old menus laid out as steps.
+type wakeFlow struct {
+	Start string           `json:"start"`
+	Steps []store.WakeStep `json:"steps"`
+	Saved bool             `json:"saved"`
+}
+
+func (s *Server) handleWakeFlowGet(w http.ResponseWriter, r *http.Request, _ *auth.Session) {
+	var out wakeFlow
+	s.Store.Read(func(st *store.State) {
+		out.Start, out.Steps = st.Wakeup.WakeFlow()
+		out.Saved = len(st.Wakeup.Steps) > 0
+	})
+	jsonOut(w, http.StatusOK, out)
+}
+
+// handleWakeFlowPut saves the whole path at once, so the map can change
+// several steps (add one and point a key at it) in one go.
+func (s *Server) handleWakeFlowPut(w http.ResponseWriter, r *http.Request, _ *auth.Session) {
+	var in wakeFlow
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if len(in.Steps) == 0 {
+		jsonErr(w, http.StatusUnprocessableEntity, "the wake-up path needs at least one step")
+		return
+	}
+	err := s.Store.Update(false, func(st *store.State) error {
+		st.Wakeup.Start, st.Wakeup.Steps = in.Start, in.Steps
+		return nil
+	})
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.handleWakeFlowGet(w, r, nil)
 }
 
 func (s *Server) handleWakeupCalls(w http.ResponseWriter, r *http.Request, _ *auth.Session) {

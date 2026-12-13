@@ -900,10 +900,56 @@ func (s *State) Validate() error {
 		}
 	}
 	v.check(w.RootMenu == "" || ids[w.RootMenu] == "menu", "wake-up root menu not found")
+	// The wake-up call path.
+	v.check(len(w.Steps) <= 60, "at most 60 wake-up steps")
+	for _, st := range w.Steps {
+		addID("wake-up step", st.ID)
+	}
+	stepRef := func(where, id string) {
+		v.check(id == "" || ids[id] == "wake-up step", "%s goes to a step that doesn't exist", where)
+	}
+	v.check((w.Start == "") == (len(w.Steps) == 0), "the wake-up path needs a first step")
+	stepRef("the wake-up code", w.Start)
+	for _, st := range w.Steps {
+		where := "wake-up step " + st.Name
+		v.check(in(st.Kind, StepKinds), "%s has an unknown kind", where)
+		v.check(validFreeText(st.Name, 60) && !strings.ContainsAny(st.Name, "\n\r"), "%s name invalid", where)
+		mediaRef(where, st.Prompt)
+		v.check(len(st.GreetingFrom) <= 4000, "%s greeting text is too long", where)
+		stepRef(where, st.Next)
+		v.check(st.Next != st.ID, "%s goes to itself", where)
+		if !HasKeys(st.Kind) {
+			v.check(len(st.Options) == 0, "%s has no keys", where)
+			continue
+		}
+		v.check(len(st.Options) <= 12, "%s has too many keys", where)
+		digits := map[string]bool{}
+		for _, o := range st.Options {
+			v.check(reDigit.MatchString(o.Digit), "%s key invalid", where)
+			v.check(!digits[o.Digit], "%s uses key %s twice", where, o.Digit)
+			digits[o.Digit] = true
+			stepRef(where+" key "+o.Digit, o.Next)
+			switch st.Kind {
+			case StepSound:
+				v.check((o.Character == "") != (o.Music == ""), "%s key %s needs a character or music", where, o.Digit)
+				v.check(o.Character == "" || ids[o.Character] == "character", "%s key %s character not found", where, o.Digit)
+				v.check(o.Music == "" || ids[o.Music] == "moh", "%s key %s music not found", where, o.Digit)
+				v.check(o.Delivery == "", "%s key %s can't set ring or speaker", where, o.Digit)
+			case StepDelivery:
+				v.check(o.Delivery == "ring" || o.Delivery == "speaker", "%s key %s must be ring or speaker", where, o.Digit)
+				v.check(o.Character == "" && o.Music == "", "%s key %s can't choose a sound", where, o.Digit)
+			default:
+				v.check(o.Next != "", "%s key %s needs a step to go to", where, o.Digit)
+				v.check(o.Character == "" && o.Music == "" && o.Delivery == "", "%s key %s only goes to a step", where, o.Digit)
+			}
+		}
+	}
 	for _, c := range s.WakeupCalls {
 		addID("wakeupcall", c.ID)
 		v.check(extByID[c.ExtensionID], "wake-up call extension not found")
 		v.check(c.CharacterID == "" || ids[c.CharacterID] == "character", "wake-up call character not found")
+		v.check(c.Music == "" || ids[c.Music] == "moh", "wake-up call music not found")
+		v.check(c.Delivery == "" || c.Delivery == "ring" || c.Delivery == "speaker", "wake-up call delivery invalid")
 		v.check(in(c.Repeat, Repeats), "wake-up call repeat invalid")
 		v.check(in(c.Status, CallStatuses), "wake-up call status invalid")
 		v.check(!c.At.IsZero(), "wake-up call needs a time")

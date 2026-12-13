@@ -510,8 +510,12 @@ type Wakeup struct {
 	Intercom   bool        `json:"intercom,omitempty"`
 	RootMenu   string      `json:"root_menu"` // menu id
 	Prompts    Prompts     `json:"prompts"`
-	Menus      []Menu      `json:"menus"`
+	Menus      []Menu      `json:"menus"` // before steps; kept so older versions can read it
 	Characters []Character `json:"characters"`
+	// Start and Steps are the wake-up call path (see wakeflow.go). Until
+	// they're saved, the old menus are shown laid out as steps.
+	Start string     `json:"start,omitempty"`
+	Steps []WakeStep `json:"steps,omitempty"`
 }
 
 // Prompts are optional uploaded recordings; empty means a built-in Asterisk sound.
@@ -603,8 +607,10 @@ type WakeupCall struct {
 	ID          string    `json:"id"`
 	ExtensionID string    `json:"extension_id"`
 	CharacterID string    `json:"character_id"`
-	Time        string    `json:"time"` // requested HH:MM (local time)
-	At          time.Time `json:"at"`   // next fire time
+	Music       string    `json:"music,omitempty"`    // hold-music class played instead of a character
+	Delivery    string    `json:"delivery,omitempty"` // ring|speaker; blank = the wake-up setting
+	Time        string    `json:"time"`               // requested HH:MM (local time)
+	At          time.Time `json:"at"`                 // next fire time
 	Snoozes     int       `json:"snoozes"`
 	Repeat      string    `json:"repeat"` // once|daily|weekdays
 	Status      string    `json:"status"` // scheduled|calling|done|missed|cancelled

@@ -181,7 +181,7 @@ func (s *Service) tick(ctx context.Context) {
 		s.mu.Lock()
 		s.inflight[c.ID] = now.Add(time.Duration(w.RingSeconds+20) * time.Second)
 		s.mu.Unlock()
-		if err := s.PBX.OriginateAGI(ctx, num, "deliver,"+c.ID, w.CallerIDName, w.RingSeconds, w.Intercom); err != nil {
+		if err := s.PBX.OriginateAGI(ctx, num, "deliver,"+c.ID, w.CallerIDName, w.RingSeconds, onSpeaker(c, w)); err != nil {
 			s.Log.Warn("wakeup originate failed", "ext", num, "err", err)
 		}
 	}
@@ -317,145 +317,204 @@ func (s *Service) phoneMenu(ctx context.Context, a *agi.Session, extNum string) 
 	if err := a.Answer(); err != nil {
 		return err
 	}
-	menus := map[string]store.Menu{}
-	for _, m := range w.Menus {
-		menus[m.ID] = m
+	start, steps := w.WakeFlow()
+	return s.walk(ctx, a, w, extID, start, steps)
+}
+
+// draft is what a caller has chosen so far on the way through the steps.
+type draft struct {
+	hh, mm   int
+	haveTime bool
+	repeat   string
+	char     string
+	music    string
+	delivery string
+	saved    string // call id once Confirm has saved it
+}
+
+// walk plays the wake-up call path step by step.
+func (s *Service) walk(ctx context.Context, a *agi.Session, w store.Wakeup, extID, start string, steps []store.WakeStep) error {
+	byID := map[string]store.WakeStep{}
+	for _, st := range steps {
+		byID[st.ID] = st
 	}
 	chars := map[string]store.Character{}
 	for _, c := range w.Characters {
 		chars[c.ID] = c.Lines()
 	}
-
-	// No menu configured: schedule straight away with the first character.
-	if w.RootMenu == "" {
-		var ch store.Character
-		if len(w.Characters) > 0 {
-			ch = w.Characters[0].Lines()
+	d := draft{repeat: "once"}
+	bye := func() { a.Stream(s.file(w.Prompts.Goodbye, sndGoodbye), "") }
+	cur := start
+	for hops := 0; cur != "" && hops < 100 && ctx.Err() == nil; hops++ {
+		st, ok := byID[cur]
+		if !ok {
+			break
 		}
-		return s.scheduleFlow(a, w, extID, ch)
-	}
-
-	menu := menus[w.RootMenu]
-	for steps := 0; steps < 20 && ctx.Err() == nil; steps++ {
-		var opt *store.MenuOption
-		for try := 0; try < 3 && opt == nil; try++ {
-			d, err := a.GetData(s.file(menu.Greeting, sndBeep), 6*time.Second, 1)
+		next := st.Next
+		switch st.Kind {
+		case store.StepPlay:
+			if st.Prompt != "" {
+				if _, err := a.Stream(s.file(st.Prompt, ""), ""); err != nil {
+					return err
+				}
+			}
+		case store.StepMenu, store.StepSound, store.StepDelivery:
+			o, err := s.askKey(a, w, st)
 			if err != nil {
 				return err
 			}
-			for i := range menu.Options {
-				if menu.Options[i].Digit == d {
-					opt = &menu.Options[i]
+			if o == nil {
+				bye()
+				return nil
+			}
+			if o.Next != "" {
+				next = o.Next
+			}
+			if o.Character != "" || o.Music != "" {
+				d.char, d.music = o.Character, o.Music
+				if c, ok := chars[o.Character]; ok && c.Intro != "" {
+					if _, err := a.Stream(s.file(c.Intro, ""), ""); err != nil {
+						return err
+					}
 				}
 			}
-			if opt == nil {
-				if _, err := a.Stream(s.file(w.Prompts.Invalid, sndInvalid), ""); err != nil {
+			if o.Delivery != "" {
+				d.delivery = o.Delivery
+			}
+			s.updateSaved(&d)
+		case store.StepTime:
+			ask := st.Prompt
+			if ask == "" {
+				ask = chars[d.char].AskTime
+			}
+			if ask == "" {
+				ask = w.Prompts.EnterTime
+			}
+			ok := false
+			for try := 0; try < 3 && !ok; try++ {
+				got, err := a.GetData(s.file(ask, sndBeep), 8*time.Second, 4)
+				if err != nil {
 					return err
 				}
-			}
-		}
-		if opt == nil {
-			a.Stream(s.file(w.Prompts.Goodbye, sndGoodbye), "")
-			return nil
-		}
-		switch opt.Action {
-		case "character":
-			ch := chars[opt.Target]
-			if ch.Intro != "" {
-				if _, err := a.Stream(s.file(ch.Intro, ""), ""); err != nil {
-					return err
+				if d.hh, d.mm, ok = parseHHMM(got); !ok {
+					if _, err := a.Stream(s.file(w.Prompts.Invalid, sndTryAgain), ""); err != nil {
+						return err
+					}
 				}
 			}
-			return s.scheduleFlow(a, w, extID, ch)
-		case "menu":
-			menu = menus[opt.Target]
-		case "review":
-			if err := s.review(a, w, extID); err != nil {
+			if !ok {
+				bye()
+				return nil
+			}
+			d.haveTime = true
+		case store.StepAMPM:
+			if d.haveTime && d.hh >= 1 && d.hh <= 12 {
+				got, err := a.GetData(s.file(st.Prompt, s.file(w.Prompts.AMPM, sndBeep)), 6*time.Second, 1)
+				if err != nil {
+					return err
+				}
+				switch {
+				case got == "1" && d.hh == 12:
+					d.hh = 0
+				case got == "2" && d.hh != 12:
+					d.hh += 12
+				}
+			}
+		case store.StepRepeat:
+			got, err := a.GetData(s.file(st.Prompt, s.file(w.Prompts.Repeat, sndBeep)), 6*time.Second, 1)
+			if err != nil {
 				return err
 			}
-		case "cancel_all":
+			d.repeat = map[string]string{"2": "daily", "3": "weekdays"}[got]
+			if d.repeat == "" {
+				d.repeat = "once"
+			}
+		case store.StepConfirm:
+			if !d.haveTime {
+				break // nothing to save yet: no time was entered on the way here
+			}
+			call, err := s.Schedule(extID, d.char, d.hh, d.mm, d.repeat, "phone")
+			if err != nil {
+				a.Stream(s.file(w.Prompts.Invalid, sndInvalid), "")
+				return nil
+			}
+			d.saved = call.ID
+			s.updateSaved(&d)
+			conf := st.Prompt
+			if conf == "" {
+				conf = chars[d.char].Confirm
+			}
+			if conf == "" {
+				conf = w.Prompts.Confirmed
+			}
+			if _, err := a.Stream(s.file(conf, sndThanks), ""); err != nil {
+				return err
+			}
+			if err := a.SayTime(call.At, s.TZ.String()); err != nil {
+				return err
+			}
+		case store.StepReview:
+			if err := s.review(a, w, extID, st.Prompt); err != nil {
+				return err
+			}
+		case store.StepCancel:
 			s.cancelAll(extID)
-			if _, err := a.Stream(s.file(w.Prompts.Cancelled, sndCancelled), ""); err != nil {
+			p := st.Prompt
+			if p == "" {
+				p = w.Prompts.Cancelled
+			}
+			if _, err := a.Stream(s.file(p, sndCancelled), ""); err != nil {
 				return err
 			}
-		case "hangup":
-			a.Stream(s.file(w.Prompts.Goodbye, sndGoodbye), "")
+		case store.StepGoodbye:
+			p := st.Prompt
+			if p == "" {
+				p = chars[d.char].Goodbye
+			}
+			if p == "" {
+				p = w.Prompts.Goodbye
+			}
+			a.Stream(s.file(p, sndGoodbye), "")
 			return nil
 		}
+		cur = next
 	}
 	return nil
 }
 
-func (s *Service) scheduleFlow(a *agi.Session, w store.Wakeup, extID string, ch store.Character) error {
-	ask := ch.AskTime
-	if ask == "" {
-		ask = w.Prompts.EnterTime
-	}
-	var hh, mm int
-	ok := false
-	for try := 0; try < 3 && !ok; try++ {
-		d, err := a.GetData(s.file(ask, sndBeep), 8*time.Second, 4)
+// askKey plays a step's recording and waits for one of its keys; a wrong
+// key or none plays "invalid" and asks again, three tries in all.
+func (s *Service) askKey(a *agi.Session, w store.Wakeup, st store.WakeStep) (*store.StepOption, error) {
+	for try := 0; try < 3; try++ {
+		got, err := a.GetData(s.file(st.Prompt, sndBeep), 6*time.Second, 1)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		hh, mm, ok = parseHHMM(d)
-		if !ok {
-			if _, err := a.Stream(s.file(w.Prompts.Invalid, sndTryAgain), ""); err != nil {
-				return err
+		for i := range st.Options {
+			if st.Options[i].Digit == got {
+				return &st.Options[i], nil
 			}
 		}
+		if _, err := a.Stream(s.file(w.Prompts.Invalid, sndInvalid), ""); err != nil {
+			return nil, err
+		}
 	}
-	if !ok {
-		a.Stream(s.file(w.Prompts.Goodbye, sndGoodbye), "")
+	return nil, nil
+}
+
+// updateSaved puts choices made after Confirm onto the call it saved.
+func (s *Service) updateSaved(d *draft) {
+	if d.saved == "" {
+		return
+	}
+	s.Store.Update(false, func(st *store.State) error {
+		for i := range st.WakeupCalls {
+			if c := &st.WakeupCalls[i]; c.ID == d.saved {
+				c.CharacterID, c.Music, c.Delivery = d.char, d.music, d.delivery
+			}
+		}
 		return nil
-	}
-	// AM/PM question only when a prompt for it exists; otherwise 24-hour.
-	if w.Prompts.AMPM != "" && hh >= 1 && hh <= 12 {
-		d, err := a.GetData(s.file(w.Prompts.AMPM, ""), 6*time.Second, 1)
-		if err != nil {
-			return err
-		}
-		switch {
-		case d == "1" && hh == 12:
-			hh = 0
-		case d == "2" && hh != 12:
-			hh += 12
-		}
-	}
-	repeat := "once"
-	if w.Prompts.Repeat != "" {
-		d, err := a.GetData(s.file(w.Prompts.Repeat, ""), 6*time.Second, 1)
-		if err != nil {
-			return err
-		}
-		switch d {
-		case "2":
-			repeat = "daily"
-		case "3":
-			repeat = "weekdays"
-		}
-	}
-	call, err := s.Schedule(extID, ch.ID, hh, mm, repeat, "phone")
-	if err != nil {
-		a.Stream(s.file(w.Prompts.Invalid, sndInvalid), "")
-		return nil
-	}
-	conf := ch.Confirm
-	if conf == "" {
-		conf = w.Prompts.Confirmed
-	}
-	if _, err := a.Stream(s.file(conf, sndThanks), ""); err != nil {
-		return err
-	}
-	if err := a.SayTime(call.At, s.TZ.String()); err != nil {
-		return err
-	}
-	g := ch.Goodbye
-	if g == "" {
-		g = w.Prompts.Goodbye
-	}
-	a.Stream(s.file(g, sndGoodbye), "")
-	return nil
+	})
 }
 
 func parseHHMM(d string) (int, int, bool) {
@@ -473,7 +532,10 @@ func parseHHMM(d string) (int, int, bool) {
 	return hh, mm, true
 }
 
-func (s *Service) review(a *agi.Session, w store.Wakeup, extID string) error {
+func (s *Service) review(a *agi.Session, w store.Wakeup, extID, noneSet string) error {
+	if noneSet == "" {
+		noneSet = w.Prompts.NoneSet
+	}
 	var calls []store.WakeupCall
 	s.Store.Read(func(st *store.State) {
 		for _, c := range st.WakeupCalls {
@@ -483,7 +545,7 @@ func (s *Service) review(a *agi.Session, w store.Wakeup, extID string) error {
 		}
 	})
 	if len(calls) == 0 {
-		_, err := a.Stream(s.file(w.Prompts.NoneSet, sndCancelled), "")
+		_, err := a.Stream(s.file(noneSet, sndCancelled), "")
 		return err
 	}
 	if _, err := a.Stream(sndYouHave, ""); err != nil {
@@ -542,18 +604,25 @@ func (s *Service) deliver(ctx context.Context, a *agi.Session, id string) error 
 	// Hanging up: on an intercom call it means you got up to press the
 	// button; on a ringing call it counts as a snooze.
 	hungUp := func(err error) error {
-		if w.Intercom {
+		if onSpeaker(call, w) {
 			s.finish(id, "done", "hung up")
 			return err
 		}
 		return s.snoozeOnHangup(id, w, err)
 	}
-	music := ch.Music != "" && s.musicExists(ch.Music)
+	// Music chosen on the call ("music instead") replaces the character.
+	musicClass, minutes := ch.Music, ch.MusicFor()
+	if call.Music != "" {
+		ch, musicClass, minutes = store.Character{}, call.Music, 5
+	}
+	music := musicClass != "" && s.musicExists(musicClass)
 	for loop := 0; loop < 3 && ctx.Err() == nil; loop++ {
 		d := ""
 		var err error
 		if ch.Wake != "" {
 			d, err = a.Stream(s.file(ch.Wake, ""), "12")
+		} else if call.Music != "" && music {
+			// music only: no recording first
 		} else if d, err = a.Stream(sndTimeIs, "12"); err == nil && d == "" {
 			err = a.SayTime(time.Now(), s.TZ.String())
 		}
@@ -563,7 +632,7 @@ func (s *Service) deliver(ctx context.Context, a *agi.Session, id string) error 
 		if music && d == "" {
 			// The music is the end of the call: a key answers it, and if it
 			// runs out with no key pressed, that's a snooze.
-			if d, err = s.playMusic(ctx, a, ch); err != nil {
+			if d, err = s.playMusic(ctx, a, musicClass, minutes); err != nil {
 				return hungUp(err)
 			}
 			if d == "" {
@@ -606,6 +675,15 @@ func (s *Service) deliver(ctx context.Context, a *agi.Session, id string) error 
 	return nil
 }
 
+// onSpeaker says whether a call comes on by itself: what the caller chose,
+// else the wake-up setting.
+func onSpeaker(c store.WakeupCall, w store.Wakeup) bool {
+	if c.Delivery != "" {
+		return c.Delivery == "speaker"
+	}
+	return w.Intercom
+}
+
 // musicExists says whether a hold-music class is still there.
 func (s *Service) musicExists(id string) bool {
 	ok := false
@@ -621,12 +699,12 @@ func (s *Service) musicExists(id string) bool {
 
 // playMusic plays a character's hold music until 1 or 2 is pressed or its
 // time runs out, and returns the key ("" when it ran out).
-func (s *Service) playMusic(ctx context.Context, a *agi.Session, ch store.Character) (string, error) {
-	if err := a.Music("sipdeck-" + ch.Music); err != nil {
+func (s *Service) playMusic(ctx context.Context, a *agi.Session, class string, minutes int) (string, error) {
+	if err := a.Music("sipdeck-" + class); err != nil {
 		return "", err
 	}
 	defer a.Music("")
-	end := time.Now().Add(time.Duration(ch.MusicFor()) * time.Minute)
+	end := time.Now().Add(time.Duration(minutes) * time.Minute)
 	for ctx.Err() == nil && time.Now().Before(end) {
 		wait := min(30*time.Second, time.Until(end))
 		d, err := a.WaitDigit(wait)

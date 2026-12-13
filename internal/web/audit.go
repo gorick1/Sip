@@ -60,6 +60,7 @@ var actions = map[string]string{
 	"POST /api/assistants/{id}/tools-to-thunderphone": "Added AI tools in ThunderPhone",
 	"POST /api/assistants/{id}/sync":                  "Updated AI assistant's transfer list in ThunderPhone",
 	"PUT /api/wakeup/settings":                        "Changed wake-up settings",
+	"PUT /api/wakeup/flow":                            "Changed the wake-up call path",
 	"PUT /api/screening":                              "Changed spam screening",
 	"POST /api/screening/block":                       "Blocked a caller",
 	"DELETE /api/screenlog":                           "Cleared the screening log",

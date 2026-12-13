@@ -143,3 +143,78 @@ func TestSimpleCharacterLines(t *testing.T) {
 		t.Fatal("music should default to 5 minutes")
 	}
 }
+
+// A caller walks the standard path: main menu 1, 0730, PM, the first
+// character, speaker. The call is saved at Confirm and the later choices
+// land on it.
+func TestWalkStandardPath(t *testing.T) {
+	s, _ := wakeSetup(t, false)
+	var w store.Wakeup
+	s.Store.Read(func(x *store.State) { w = x.Wakeup })
+	start, steps := w.WakeFlow()
+	if err := s.Store.Update(false, func(x *store.State) error { x.Wakeup.Start, x.Wakeup.Steps = start, steps; return nil }); err != nil {
+		t.Fatalf("the standard path doesn't save: %v", err)
+	}
+	keys := []string{"1", "0730", "2", "1", "2"}
+	ln, _ := net.Listen("tcp", "127.0.0.1:0")
+	addr := ln.Addr().String()
+	ln.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go agi.Serve(ctx, addr, slog.New(slog.DiscardHandler), func(ctx context.Context, a *agi.Session) error {
+		err := s.walk(ctx, a, w, mustExt(s), start, steps)
+		done <- err
+		return err
+	})
+	var c net.Conn
+	var err error
+	for i := 0; i < 50; i++ {
+		if c, err = net.Dial("tcp", addr); err == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.Write([]byte("agi_network: yes\nagi_network_script: wakeup\n\n"))
+	r := bufio.NewReader(c)
+	var said []string
+	for {
+		c.SetReadDeadline(time.Now().Add(5 * time.Second))
+		line, err := r.ReadString('\n')
+		if err != nil {
+			break
+		}
+		said = append(said, strings.TrimSpace(line))
+		reply := "200 result=0"
+		if strings.HasPrefix(line, "GET DATA") && len(keys) > 0 {
+			reply, keys = "200 result="+keys[0], keys[1:]
+		}
+		c.Write([]byte(reply + "\n"))
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("walk: %v\n%s", err, strings.Join(said, "\n"))
+	}
+	var got []store.WakeupCall
+	s.Store.Read(func(x *store.State) {
+		for _, wc := range x.WakeupCalls {
+			if wc.Source == "phone" {
+				got = append(got, wc)
+			}
+		}
+	})
+	if len(got) != 1 || got[0].Time != "19:30" || got[0].CharacterID != w.Characters[0].ID || got[0].Delivery != "speaker" {
+		t.Fatalf("saved %+v\n%s", got, strings.Join(said, "\n"))
+	}
+	if !strings.Contains(strings.Join(said, "\n"), "SAY DATETIME") {
+		t.Error("the time wasn't read back at Confirm")
+	}
+}
+
+func mustExt(s *Service) (id string) {
+	s.Store.Read(func(x *store.State) { id = x.Extensions[0].ID })
+	return
+}
