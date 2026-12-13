@@ -3,7 +3,9 @@
 // sheet and an optional lit path. Each page builds the nodes; this draws them.
 //
 // A node: { uid, title, sub, ic, kids: [], edge, digit, root, ref, loose,
-// missing, status, live, key }. Pages keep their own meaning on top.
+// missing, status, live, key, join }. Pages keep their own meaning on top.
+// join is a node drawn one level below all the kids, with each kid's line
+// meeting in it: "choose one of these, then go on to this".
 import { h, clear, modal, icon } from './ui.js';
 
 // opts: roots, key (storage prefix), lit (Map uid -> step numbers),
@@ -19,11 +21,17 @@ export function createMap(opts) {
   const saveCollapsed = () => { if (!opts.forceOpen) localStorage.setItem(K + 'Collapsed', JSON.stringify([...collapsed])); };
   const isShut = (n) => n.kids.length && collapsed.has(n.key || n.uid);
   const visKids = (n) => (isShut(n) ? [] : n.kids);
+  const visJoin = (n) => (isShut(n) || !n.kids.length ? null : n.join || null);
   function measure(n) {
     const k = visKids(n);
     k.forEach(measure);
     n.w = k.length ? Math.max(NW, k.reduce((s, x) => s + x.w, 0) + GX * (k.length - 1)) : NW;
+    const j = visJoin(n);
+    if (j) { measure(j); n.w = Math.max(n.w, j.w); }
   }
+  // How far below its own row a node's subtree reaches, in levels.
+  const depth = (n) => Math.max(0, ...visKids(n).map((c2) => 1 + depth(c2)), visJoin(n) ? 1 + kidsDepth(n) + depth(visJoin(n)) : 0);
+  const kidsDepth = (n) => Math.max(1, ...visKids(n).map((c2) => 1 + depth(c2)));
   function place(n, x, y) {
     n.y = y; n.left = x;
     const k = visKids(n);
@@ -32,6 +40,8 @@ export function createMap(opts) {
     let cx = x + (n.w - kw) / 2;
     for (const c2 of k) { place(c2, cx, y + LV); cx += c2.w + GX; }
     n.x = (k[0].x + k[k.length - 1].x) / 2;
+    const j = visJoin(n);
+    if (j) place(j, x + (n.w - j.w) / 2, y + LV * (1 + kidsDepth(n)));
   }
 
   const SVGNS = 'http://www.w3.org/2000/svg';
@@ -60,7 +70,7 @@ export function createMap(opts) {
     let x = 0;
     for (const r of roots) { measure(r); place(r, x, 0); x += r.w + ROOTGAP; }
     const all = [];
-    const walk = (n) => { all.push(n); byUid.set(n.uid, n); visKids(n).forEach(walk); };
+    const walk = (n) => { all.push(n); byUid.set(n.uid, n); visKids(n).forEach(walk); if (visJoin(n)) walk(visJoin(n)); };
     roots.forEach(walk);
     const maxX = Math.max(...all.map((n) => n.x), 0) + NW, maxY = Math.max(...all.map((n) => n.y), 0) + NH + 40;
     svg.setAttribute('width', maxX + 40); svg.setAttribute('height', maxY);
@@ -69,6 +79,24 @@ export function createMap(opts) {
       stage.append(nodeEl(n));
       const k = visKids(n);
       if (n.kids.length) wires(n, k);
+      if (visJoin(n)) joinWires(n, k, visJoin(n));
+    }
+  }
+
+  // Each choice's line drops to a shared rail, and one line goes on down
+  // to the step after them.
+  function joinWires(n, k, j) {
+    const ry = j.y - 34;
+    const g = svgEl('g', {});
+    const xs = [...k.map((c2) => c2.x), j.x];
+    for (const c2 of k) g.append(svgEl('path', { d: `M${c2.x},${c2.y + NH - 2} V${ry}`, class: 'wire' + (c2.ref ? ' ref' : '') }));
+    g.append(svgEl('path', { d: `M${Math.min(...xs)},${ry} H${Math.max(...xs)}`, class: 'wire' }));
+    g.append(svgEl('path', { d: `M${j.x},${ry} V${j.y}`, class: 'wire' + (j.missing ? ' bad' : '') + (j.ref ? ' ref' : '') }));
+    svg.append(g);
+    if (j.edge) {
+      const lab = h('div', { class: 'wire-label' }, h('span', {}, j.edge));
+      lab.style.left = (j.x + 6) + 'px'; lab.style.top = (ry + 6) + 'px';
+      stage.append(lab);
     }
   }
 

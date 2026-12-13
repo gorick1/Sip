@@ -87,8 +87,10 @@ export async function wakePathMap(c, ctx) {
         return make({ opt: o, parent: st, ic: m ? 'music' : 'star', title: ch?.name || (m ? m.name : 'Missing'), sub: m ? 'Music only' : 'Calls back', missing: !ch && !m, digit: o.digit });
       });
       if (n.kids[0] && st.kind === 'delivery') n.kids.forEach((k) => { k.sub = k.opt.delivery === 'speaker' ? 'Comes on by itself' : 'You answer it'; });
-      n.kids.push(st.next ? stepNode(st.next, '', 'then') : end(''));
-      n.kids[n.kids.length - 1].edge = 'then';
+      // The step after the choices hangs below all of them.
+      n.join = st.next ? stepNode(st.next) : end();
+      n.join.edge = 'then';
+      if (!n.kids.length) { n.kids = [n.join]; n.join = null; }
     } else if (st.kind !== 'goodbye') {
       n.kids = [st.next ? stepNode(st.next) : end()];
     }
