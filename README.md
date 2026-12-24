@@ -48,6 +48,10 @@ See [`docs/DESIGN.md`](docs/DESIGN.md) for the full plan and security design.
 | **Move from FreePBX** | Upload a FreePBX backup (.tar.gz) and SipDeck lists what can come over: people and voicemail, ring groups, paging, star codes, incoming numbers, outgoing rules, phone lines and contacts. Tick what you want, resolve clashes, bring it over in one all-or-nothing step, then follow a six-step guide for your phone line, phones and number. The backup is read in memory and never kept. |
 | **Signed updates** | System → Updates checks GitHub for a newer release, verifies its ed25519 signature and hash, and installs it through a small root helper that self-tests the new program and rolls back by itself if it doesn't start. Upload a release file for boxes without internet, or go back to the previous version. See [docs/UPDATES.md](docs/UPDATES.md). |
 
+## Install
+
+**Step-by-step instructions, from choosing a computer to your first call: [docs/INSTALL.md](docs/INSTALL.md).** The short versions follow.
+
 ## Try it first with Docker (any Linux box, leaves FreePBX alone)
 
 ```sh
@@ -66,8 +70,11 @@ Run the test suites from `docs/TESTING.md` against it.
 
 ```bash
 git clone https://github.com/gorick1/Sip.git && cd Sip
-sudo ./deploy/install.sh
+sudo env PATH="$PATH" ./deploy/install.sh
 ```
+
+The installer builds SipDeck, so it needs Go 1.26+ from [go.dev](https://go.dev/dl/) first
+(Debian's own Go is too old). [docs/INSTALL.md](docs/INSTALL.md) has the commands.
 
 The installer installs Asterisk + ffmpeg, **backs up `/etc/asterisk`**, writes
 SipDeck’s minimal base configs, creates a loopback-only AMI user with a random
