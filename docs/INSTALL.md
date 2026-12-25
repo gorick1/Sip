@@ -110,7 +110,7 @@ You need Docker with the Compose plugin
 git clone https://github.com/gorick1/Sip.git && cd Sip
 ```
 
-Open `docker-compose.yml` and change `America/New_York` to your time zone
+Open `docker-compose.yml` and change `America/Denver` to your time zone
 (for example `Europe/London`), so wake-up calls and schedules use your clock.
 Then start it:
 
@@ -136,7 +136,7 @@ must manage Docker on a Linux computer on the same network as your phones.
 1. Create a project named `sipdeck` and paste in
    [`deploy/arcane/compose.yaml`](../deploy/arcane/compose.yaml).
 2. In the project's environment settings, set `TZ` to your time zone, for
-   example `TZ=America/Denver`.
+   example `TZ=Europe/London`.
 3. Press **Build & Deploy**. The first build takes a few minutes.
 4. Open `https://<address of that computer>:8443/`.
 

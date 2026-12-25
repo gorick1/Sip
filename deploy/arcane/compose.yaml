@@ -18,7 +18,7 @@ services:
     environment:
       # Your time zone, for wake-up calls and schedules. Set TZ in the project's
       # environment settings, for example TZ=Europe/London, or change it here.
-      TZ: ${TZ:-America/New_York}
+      TZ: ${TZ:-America/Denver}
     volumes:
       - sipdeck-data:/var/lib/sipdeck
       - sipdeck-asterisk:/etc/asterisk
