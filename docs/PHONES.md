@@ -107,7 +107,7 @@ Some phones can't be signed in to from here. Use **Set it up with a reset**: res
 
 If the phone is on a different network from SipDeck, allow the settings-file port shown on the card and ports 5060 and 5061 between them. To search more than one network, type each into **Network to search**, separated by commas.
 
-SipDeck finds phones on another network, but can't see their MAC address from there, so **Set up this phone** won't start. Put the phone on SipDeck's network, set it up, then move it back.
+For a phone on another network, SipDeck reads the MAC address from the certificate of the phone's own web page (Yealink and Grandstream phones have one; some older models don't) and always asks for that phone's password. If it can't read the MAC address, **Set up this phone** won't start: plug the phone into SipDeck's network with a cable, set it up, then move it back.
 
 ### Putting a phone back
 

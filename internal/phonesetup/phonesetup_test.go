@@ -490,4 +490,26 @@ func TestUntrustedAddressWithWrongMACNeverReachesPointAt(t *testing.T) {
 	if _, p, _ := r.drv.count(); p != 1 {
 		t.Fatalf("%d point-ats with the right MAC", p)
 	}
+	// So does a phone whose settings don't say, if its certificate does; one
+	// with another phone's certificate is left alone.
+	for cert, want := range map[string]int{testMAC: 1, "805ec0999999": 0} {
+		r := newRig(t, true)
+		r.m.ARP = func(string) string { return "" }
+		r.m.CertMAC = func(context.Context, string) string { return cert }
+		id, _ := r.m.Start(Request{DiscoveredID: discID, ExtensionID: r.ext.ID, Password: rightPW, NoLinePassword: true})
+		r.wait(id, func(j Job) bool { return j.State != "running" && j.Steps[2].State == "done" || j.State == "failed" })
+		if _, p, _ := r.drv.count(); p != want {
+			t.Fatalf("certificate %s: %d point-ats, want %d", cert, p, want)
+		}
+	}
+	// No password SipDeck already holds is sent on a certificate's word.
+	r = newRig(t, true)
+	r.setShared(sharedPW)
+	r.m.ARP = func(string) string { return "" }
+	r.m.CertMAC = func(context.Context, string) string { return testMAC }
+	id, _ = r.m.Start(Request{DiscoveredID: discID, ExtensionID: r.ext.ID})
+	r.wait(id, func(j Job) bool { return j.Need == "own-password" })
+	if n, _, _ := r.drv.count(); n != 0 {
+		t.Fatalf("%d sign-ins with a password SipDeck held", n)
+	}
 }

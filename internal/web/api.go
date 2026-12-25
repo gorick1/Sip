@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"os"
@@ -9,12 +10,14 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gorick1/Sip/internal/auth"
 	"github.com/gorick1/Sip/internal/calls"
 	"github.com/gorick1/Sip/internal/discovery"
 	"github.com/gorick1/Sip/internal/media"
+	"github.com/gorick1/Sip/internal/phones"
 	"github.com/gorick1/Sip/internal/provision"
 	"github.com/gorick1/Sip/internal/store"
 	"github.com/gorick1/Sip/internal/voicemail"
@@ -678,6 +681,7 @@ func (s *Server) handleScan(w http.ResponseWriter, r *http.Request, _ *auth.Sess
 	ctx, cancel := withTimeout(r, 30*time.Second*time.Duration(len(list)))
 	defer cancel()
 	found := 0
+	macs := map[string]string{}
 	for _, cidr := range list {
 		res, err := discovery.Scan(ctx, cidr)
 		if err != nil {
@@ -685,8 +689,9 @@ func (s *Server) handleScan(w http.ResponseWriter, r *http.Request, _ *auth.Sess
 			return
 		}
 		found += len(res)
-		for _, x := range res {
-			discovery.Record(s.Store, "scan", x.IP, x.MAC, x.UserAgent)
+		for i, mac := range phoneMACs(ctx, res) {
+			macs[res[i].IP] = mac
+			discovery.Record(s.Store, "scan", res[i].IP, mac, res[i].UserAgent)
 		}
 	}
 	if remember {
@@ -697,12 +702,34 @@ func (s *Server) handleScan(w http.ResponseWriter, r *http.Request, _ *auth.Sess
 		if cs, err := s.PBX.Contacts(ctx); err == nil {
 			for _, c := range cs {
 				if c.IP != "" {
-					discovery.Record(s.Store, "registration", c.IP, discovery.LookupMAC(c.IP), c.UserAgent)
+					mac, ok := macs[c.IP]
+					if !ok {
+						mac = phones.PhoneMAC(ctx, c.IP, discovery.LookupMAC(c.IP))
+						macs[c.IP] = mac
+					}
+					discovery.Record(s.Store, "registration", c.IP, mac, c.UserAgent)
 				}
 			}
 		}
 	}
 	jsonOut(w, http.StatusOK, map[string]any{"found": found, "networks": list})
+}
+
+// phoneMACs works out each found phone's MAC, a few phones at a time.
+func phoneMACs(ctx context.Context, res []discovery.Result) []string {
+	out := make([]string, len(res))
+	slots := make(chan struct{}, 16)
+	var wg sync.WaitGroup
+	for i, x := range res {
+		wg.Add(1)
+		slots <- struct{}{}
+		go func() {
+			defer func() { <-slots; wg.Done() }()
+			out[i] = phones.PhoneMAC(ctx, x.IP, x.MAC)
+		}()
+	}
+	wg.Wait()
+	return out
 }
 
 // newExtension is a person or room as the wizard and adopting a phone make

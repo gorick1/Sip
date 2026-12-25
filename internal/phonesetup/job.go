@@ -106,6 +106,8 @@ type Manager struct {
 	Detect func(ctx context.Context, ip string) (phones.Driver, phones.Info, error)
 	// ARP maps an address to a MAC; nil uses discovery.LookupMAC.
 	ARP func(ip string) string
+	// CertMAC reads the MAC in a phone's certificate; nil uses phones.CertMAC.
+	CertMAC func(ctx context.Context, ip string) string
 	// OnApply runs after a setup applied the configuration (to save a version).
 	OnApply func()
 	// FileURL is where a phone of that vendor should fetch its settings.
@@ -443,7 +445,7 @@ func (m *Manager) resolve(req Request) (target, error) {
 			err = &store.ValidationError{Msg: "pick whose phone this is"}
 		}
 		if err == nil && t.mac == "" {
-			err = &store.ValidationError{Msg: "SipDeck can't see this phone's MAC address, which usually means the phone is on a different network. Put the phone on SipDeck's network, press Look for phones and set it up there. It can go back to its own network afterwards."}
+			err = &store.ValidationError{Msg: "SipDeck can't see this phone's MAC address. Press Look for phones to try again. If it still can't, plug the phone into SipDeck's network with a cable and set it up there. It can go back to its own network afterwards."}
 		}
 		if err == nil && t.ip == "" && !req.Reset {
 			err = &store.ValidationError{Msg: "this phone's address isn't known yet"}
@@ -669,6 +671,13 @@ func (m *Manager) arp(ip string) string {
 	return discovery.LookupMAC(ip)
 }
 
+func (m *Manager) certMAC(ctx context.Context, ip string) string {
+	if m.CertMAC != nil {
+		return m.CertMAC(ctx, ip)
+	}
+	return phones.CertMAC(ctx, ip)
+}
+
 // trusted says whether the phone at t.ip is known to be this phone: ARP ties
 // the address to the MAC, and the MAC's vendor prefix is the driver's vendor.
 // Anything SipDeck already holds (the shared password, a phone's own saved
@@ -769,6 +778,9 @@ func (m *Manager) checkOwnMAC(ctx context.Context, drv phones.Driver, t target) 
 		if got, err := mr.PhoneMAC(ctx); err == nil && store.NormalizeMAC(got) == t.mac {
 			return nil
 		}
+	}
+	if m.certMAC(ctx, t.ip) == t.mac {
+		return nil
 	}
 	return failed("SipDeck can't confirm this is the phone it found at " + t.ip + ". Use Set it up with a reset instead.")
 }
