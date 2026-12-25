@@ -149,7 +149,7 @@ func (s *Server) checkTunnel(ctx context.Context, t store.Tunnel) checkAnswer {
 	if err != nil {
 		return checkAnswer{Message: "The hostname doesn't look right."}
 	}
-	client := &http.Client{Timeout: 10 * time.Second,
+	client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DialContext: dialPublic, DisableKeepAlives: true},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req)
 	if err != nil {

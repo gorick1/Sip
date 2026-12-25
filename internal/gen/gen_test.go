@@ -374,3 +374,14 @@ func TestAILineKeepsTheAnswersRoute(t *testing.T) {
 		}
 	}
 }
+
+// Two outside lines joined together hear nothing behind a home router unless
+// SipDeck sends each of them a packet first.
+func TestOutsideLinesOpenTheRouter(t *testing.T) {
+	for kind, want := range map[string]bool{"ai": true, "telnyx": true, "generic": true, "homeassistant": false} {
+		st := &store.State{Trunks: []store.Trunk{{ID: "aaaaaaaaaaaaaaaa", Name: "Line", Kind: kind, Host: "sip.example.com", Port: 5060, Transport: "udp", Enabled: true, Codecs: []string{"ulaw"}}}}
+		if got := strings.Contains((&renderer{st: st}).pjsip(), "\nrtp_keepalive=5\n"); got != want {
+			t.Errorf("%s line: keepalive %v, want %v", kind, got, want)
+		}
+	}
+}

@@ -299,6 +299,12 @@ func (r *renderer) pjsip() string {
 			rewrite = "no"
 		}
 		fmt.Fprintf(&b, "direct_media=no\nrtp_symmetric=yes\nforce_rport=yes\nrewrite_contact=%s\nsend_pai=yes\nsend_rpid=yes\ntrust_id_inbound=no\n", rewrite)
+		if t.Kind != "homeassistant" {
+			// A home router lets a call's sound in only after some went out. When
+			// two outside lines are joined, neither would ever hear the other:
+			// this sends a quiet packet half a second into every call.
+			b.WriteString("rtp_keepalive=5\n")
+		}
 		if t.Transport != "udp" {
 			fmt.Fprintf(&b, "transport=sipdeck-%s\n", v(t.Transport))
 		}

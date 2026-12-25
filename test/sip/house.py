@@ -219,6 +219,8 @@ class Request:
 class UA:
     """One phone (or, below, the phone company) on its own UDP port."""
 
+    outside = False  # beyond the home router, which lets sound in only after some went out
+
     def __init__(self, name, password, pbx, freq, port=0):
         self.name, self.password, self.pbx, self.freq = name, password, pbx, freq
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
@@ -390,6 +392,7 @@ class Call:
         self.rtp.bind((ua.ip, 0))
         self.far = None
         self.sound = []  # (time, ulaw) heard
+        self.opened = not ua.outside
         self.keys, self.keytimes, self.presses = [], set(), queue.Queue()
         self.freq = freq or ua.freq
         self.voice = tone(self.freq)
@@ -563,8 +566,11 @@ class Call:
                 if not select.select([self.rtp], [], [], max(0, left))[0]:
                     break
                 self.hear(self.rtp.recv(2048))
+                self.opened = True
             if not self.far or self.state != "up" or self.held:
                 continue  # a phone holding the call sends no voice
+            if not self.opened:
+                continue  # the house's router drops it: nothing has come out to us yet
             frames = [(0, self.voice[ts % 8000 // 160 * 160:][:160])]
             if not self.presses.empty():
                 # RFC 4733: one event, growing, its end sent three times.
@@ -723,8 +729,11 @@ class House:
             secret = w.do("POST", f"extensions/{e['id']}/reveal", {})["secret"]
             self.phone[n] = UA(n, secret, LAN_PBX, freq)
         self.carrier = Carrier("house-line", "line-" + rnd(16), LINE_PBX, 1100, 5060)
+        self.carrier.outside = True
         # The AI line: its own address, so SipDeck can tell it from the phone company.
         self.ai = UA("ai-line", "", AI_PBX, 1250, 5060) if AI_PBX else None
+        if self.ai:
+            self.ai.outside = True
         self.trunk = w.do("POST", "trunks", {"name": "Test line", "kind": "generic", "host": self.carrier.ip, "port": 5060, "username": self.carrier.name,
                           "secret": self.carrier.password, "register": True, "e164": True, "caller_id_num": self.MAIN, "enabled": True})
         self.group = w.do("POST", "ringgroups", {"number": "600", "name": "Everyone", "members": [self.ext["201"], self.ext["202"]], "ring_seconds": 20,
