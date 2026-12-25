@@ -358,3 +358,19 @@ func TestDuplicateSpellingsFirstWins(t *testing.T) {
 		t.Error("the first rule should be written and the later one skipped")
 	}
 }
+
+// An AI service names the server that answered in Record-Route, and
+// rewrite_contact would overwrite it, so the call ends after a few seconds.
+func TestAILineKeepsTheAnswersRoute(t *testing.T) {
+	for _, c := range []struct{ kind, host, want string }{
+		{"ai", "sip.thunderphone.com", "no"},
+		{"ai", "192.168.1.20", "yes"},
+		{"telnyx", "sip.telnyx.com", "yes"},
+	} {
+		st := &store.State{Trunks: []store.Trunk{{ID: "aaaaaaaaaaaaaaaa", Name: "Line", Kind: c.kind, Host: c.host, Port: 5061, Transport: "tls", Enabled: true, CallHouse: c.kind == "ai", Codecs: []string{"ulaw"}}}}
+		r := &renderer{st: st}
+		if got := r.pjsip(); !strings.Contains(got, "\nrewrite_contact="+c.want+"\n") {
+			t.Errorf("%s line to %s: want rewrite_contact=%s in\n%s", c.kind, c.host, c.want, got)
+		}
+	}
+}

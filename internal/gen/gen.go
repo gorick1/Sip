@@ -291,7 +291,14 @@ func (r *renderer) pjsip() string {
 		if fd != "" {
 			fmt.Fprintf(&b, "from_domain=%s\n", v(fd))
 		}
-		b.WriteString("direct_media=no\nrtp_symmetric=yes\nforce_rport=yes\nrewrite_contact=yes\nsend_pai=yes\nsend_rpid=yes\ntrust_id_inbound=no\n")
+		// rewrite_contact also overwrites the Record-Route of an answer. An AI
+		// service answers on one of several servers and names it there; sending
+		// the ACK anywhere else loses it, and the service hangs up in seconds.
+		rewrite := "yes"
+		if t.Kind == "ai" && t.FoundByName() {
+			rewrite = "no"
+		}
+		fmt.Fprintf(&b, "direct_media=no\nrtp_symmetric=yes\nforce_rport=yes\nrewrite_contact=%s\nsend_pai=yes\nsend_rpid=yes\ntrust_id_inbound=no\n", rewrite)
 		if t.Transport != "udp" {
 			fmt.Fprintf(&b, "transport=sipdeck-%s\n", v(t.Transport))
 		}
