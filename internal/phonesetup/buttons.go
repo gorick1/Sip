@@ -28,7 +28,7 @@ func ImportButtons(vendor string, buttons []phones.Button, actions []store.HAAct
 	at := map[int]store.Key{}
 	max := 0
 	for _, b := range sorted {
-		if b.Index < 1 || b.Type == "" || b.Type == "0" {
+		if b.Index < 1 || b.Index > 64 || b.Type == "" || b.Type == "0" {
 			continue
 		}
 		name := b.Label
@@ -78,7 +78,9 @@ func ImportButtons(vendor string, buttons []phones.Button, actions []store.HAAct
 
 var (
 	keyValue = regexp.MustCompile(`^[0-9*#+]{1,32}$`)
-	badLabel = regexp.MustCompile(`[^A-Za-z0-9 ._'&/-]`)
+	// An extension number, with or without the usual intercom code.
+	intercomValue = regexp.MustCompile(`^(?:\*80)?([0-9]{2,6})$`)
+	badLabel      = regexp.MustCompile(`[^A-Za-z0-9 ._'&/-]`)
 )
 
 // fitKey makes an imported key something SipDeck accepts: the label cleaned
@@ -90,7 +92,15 @@ func fitKey(k store.Key) (store.Key, bool) {
 		k.Label = strings.TrimSpace(k.Label[:24])
 	}
 	switch k.Type {
-	case "blf", "speeddial", "dtmf", "page", "ha", "intercom":
+	case "intercom":
+		// Other systems put the intercom code in front (*80203); SipDeck keeps
+		// the extension and adds its own code.
+		m := intercomValue.FindStringSubmatch(strings.TrimSpace(k.Value))
+		if m == nil {
+			return k, false
+		}
+		k.Value = m[1]
+	case "blf", "speeddial", "dtmf", "page", "ha":
 		if !keyValue.MatchString(k.Value) {
 			return k, false
 		}
