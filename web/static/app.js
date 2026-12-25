@@ -1,5 +1,5 @@
 import { h, clear, api, setCSRF, toast, attempt, modal, confirmBox, fmtTime, fmtSecs, pill, field, form, table, icon, tile, busy, onReauth, setPageIcon, provURL, drawer, rowMenu, prettyNumber } from './ui.js';
-import { accountsPage, reauthSheet, inviteScreen, installHint, installCard, isStandalone, initial } from './accounts.js';
+import { accountsPage, reauthSheet, inviteScreen, ssoButton, takeSSOResult, confirmedScreen, installHint, installCard, isStandalone, initial } from './accounts.js';
 import { ttsSheet, voicePage, voicePicker, playButton, voiceLabel } from './voice.js';
 import { flowPage } from './flow.js';
 import { phoneSettingsPage } from './phonesettings.js';
@@ -188,7 +188,7 @@ async function logout() {
 }
 
 // ---------------- auth screens ----------------
-function loginScreen(setup, needCode) {
+function loginScreen(setup, needCode, sso) {
   const err = h('div', { class: 'err', hidden: true });
   const showErr = (m) => { err.textContent = m; err.hidden = !m; };
   const signedIn = (r) => { session = r; setCSRF(r.csrf); start(); };
@@ -227,7 +227,10 @@ function loginScreen(setup, needCode) {
       if (r.totp_required) return codeScreen(r.ticket);
       signedIn(r);
     } catch (ex) { showErr(ex.message); }
-  } }, brandEl, h('h1', {}, 'Sign in'), h('div', { class: 'form' }, err, inputField('Username', user), inputField('Password', pw), btn))));
+  } }, brandEl, h('h1', {}, 'Sign in'), h('div', { class: 'form' }, err, inputField('Username', user), inputField('Password', pw), btn,
+    sso ? [h('p', { class: 'muted center' }, 'or'), ssoButton(sso, '/login/sso', undefined, showErr)] : null))));
+  const came = takeSSOResult(sso);
+  if (came) showErr(came.text);
   user.focus();
 
   // Second step: a code from the authenticator app, or a recovery code.
@@ -240,11 +243,11 @@ function loginScreen(setup, needCode) {
         const r = await busy(go, () => api('POST', '/login/totp', { ticket, code: code.value.trim() }, { allow401: true }));
         if (r.recovery_left !== undefined) toast(`Signed in with a recovery code. ${r.recovery_left} left — make new ones in Accounts if you’re running low.`);
         signedIn(r);
-      } catch (ex) { showErr(ex.message); if (/expired/.test(ex.message)) setTimeout(() => loginScreen(false), 1500); code.select(); }
+      } catch (ex) { showErr(ex.message); if (/expired/.test(ex.message)) setTimeout(() => loginScreen(false, false, sso), 1500); code.select(); }
     } }, brandEl, h('h1', {}, 'Enter your sign-in code'),
       h('div', { class: 'form' }, err, h('div', { class: 'field' }, h('label', { for: 'totp-code' }, 'Code from your authenticator app'), code,
         h('div', { class: 'hint' }, 'Lost your phone? Type one of your recovery codes instead.')), go,
-        h('button', { class: 'btn plain', type: 'button', onclick: () => loginScreen(false) }, 'Back')))));
+        h('button', { class: 'btn plain', type: 'button', onclick: () => loginScreen(false, false, sso) }, 'Back')))));
     setTimeout(() => code.focus(), 30);
   }
 }
@@ -253,13 +256,16 @@ async function boot() {
   const inv = location.hash.match(/^#\/invite\/([A-Za-z0-9_-]{20,100})$/);
   if (inv) return inviteScreen(app, inv[1], (r) => { session = r; start(); });
   const s = await api('GET', '/session', undefined, { allow401: true });
-  if (!s.authenticated) return loginScreen(s.setup_required, s.setup_code_required);
+  if (/^#\/confirmed\b/.test(location.hash)) return confirmedScreen(app, s.sso);
+  if (!s.authenticated) return loginScreen(s.setup_required, s.setup_code_required, s.sso);
   session = s; setCSRF(s.csrf); start();
 }
 onReauth(reauthSheet);
 if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/sw.js').catch(() => { /* untrusted certificate: no offline support */ });
 
 function start() {
+  const came = takeSSOResult(session.sso); // back from the login system
+  if (came) setTimeout(() => toast(came.text, came.bad));
   // Guided setup opens at sign-in until it's finished or put off.
   if (session.onboarding && /^(#\/?(dashboard)?)?$/.test(location.hash)) history.replaceState(null, '', '#/welcome');
   shell();

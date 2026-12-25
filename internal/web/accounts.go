@@ -69,7 +69,7 @@ func (s *Server) requireRecent(w http.ResponseWriter, sess *auth.Session) bool {
 	return false
 }
 
-var signInText = map[string]string{"password": "Signed in", "invite": "Set a password from a sign-in link and signed in", "setup": "Created the first admin and signed in", "totp": "Signed in (password + code)", "recovery": "Signed in with a recovery code"}
+var signInText = map[string]string{"password": "Signed in", "invite": "Set a password from a sign-in link and signed in", "setup": "Created the first admin and signed in", "totp": "Signed in (password + code)", "recovery": "Signed in with a recovery code", "sso": "Signed in with the login system"}
 
 // issueSession signs the browser in as u.
 func (s *Server) issueSession(w http.ResponseWriter, r *http.Request, u store.User, method string) map[string]any {
@@ -128,6 +128,9 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 	needsSetup := false
 	s.Store.Read(func(st *store.State) { needsSetup = len(st.Users) == 0 })
 	resp := map[string]any{"setup_required": needsSetup, "authenticated": false}
+	if n := s.ssoName(); n != "" && !needsSetup {
+		resp["sso"] = n
+	}
 	if needsSetup {
 		resp["setup_code_required"] = s.setupCodeNeeded(r)
 	}
@@ -303,7 +306,13 @@ func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request, sess *au
 		jsonErr(w, http.StatusUnauthorized, "session expired")
 		return
 	}
-	if u.PasswordHash == "" || !auth.VerifyPassword(u.PasswordHash, req.Current) {
+	if u.PasswordHash == "" {
+		// They sign in with the login system; a fresh sign-in stands in for
+		// the password they don't have.
+		if !s.requireRecent(w, sess) {
+			return
+		}
+	} else if !auth.VerifyPassword(u.PasswordHash, req.Current) {
 		s.limiter.Fail(keys...)
 		jsonErr(w, http.StatusForbidden, "current password is wrong")
 		return
@@ -369,9 +378,11 @@ func (s *Server) handleAccount(w http.ResponseWriter, r *http.Request, sess *aut
 		jsonErr(w, http.StatusUnauthorized, "session expired")
 		return
 	}
+	sso, _ := s.sso()
 	jsonOut(w, http.StatusOK, map[string]any{"id": u.ID, "username": u.Username, "name": u.Name,
 		"password_at": u.PasswordAt, "created_at": u.CreatedAt, "recent": sess.Recent(),
-		"totp": u.TOTPSecret != "", "recovery_left": len(u.Recovery)})
+		"totp": u.TOTPSecret != "", "recovery_left": len(u.Recovery), "password": u.PasswordHash != "",
+		"sso": sso.Name, "sso_connected": sso.Name != "" && u.SSOSubject != "" && u.SSOIssuer == sso.Issuer, "sso_as": u.SSOName})
 }
 
 func (s *Server) handleAccountUpdate(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
@@ -429,7 +440,8 @@ func (s *Server) handleUsers(w http.ResponseWriter, r *http.Request, sess *auth.
 			pending := u.InviteHash != "" && u.InviteExpires != nil && time.Now().Before(*u.InviteExpires)
 			out = append(out, map[string]any{"id": u.ID, "username": u.Username, "name": u.Name, "you": u.ID == sess.UserID,
 				"password": u.PasswordHash != "", "invite_pending": pending, "invite_expires": u.InviteExpires,
-				"last_login": u.LastLogin, "created_at": u.CreatedAt, "totp": u.TOTPSecret != ""})
+				"last_login": u.LastLogin, "created_at": u.CreatedAt, "totp": u.TOTPSecret != "",
+				"sso": st.SSO != nil && u.SSOSubject != "" && u.SSOIssuer == st.SSO.Issuer})
 		}
 	})
 	jsonOut(w, http.StatusOK, out)
@@ -561,7 +573,7 @@ func (s *Server) handleInviteCheck(w http.ResponseWriter, r *http.Request) {
 		s.badInvite(w, keys)
 		return
 	}
-	jsonOut(w, http.StatusOK, map[string]any{"username": u.Username, "name": u.Name, "has_password": u.PasswordHash != ""})
+	jsonOut(w, http.StatusOK, map[string]any{"username": u.Username, "name": u.Name, "has_password": u.PasswordHash != "", "sso": s.ssoName()})
 }
 
 func (s *Server) handleInvitePassword(w http.ResponseWriter, r *http.Request) {

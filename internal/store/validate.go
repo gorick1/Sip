@@ -1105,6 +1105,13 @@ var (
 )
 
 func validateAuth(v *verr, s *State, addID func(kind, id string)) {
+	if c := s.SSO; c != nil {
+		u, err := url.Parse(c.Issuer)
+		v.check(err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != "" && u.User == nil && len(c.Issuer) <= 500, "login system address invalid")
+		v.check(c.Name != "" && len(c.Name) <= 40 && reUA.MatchString(c.Name), "login system name must be 1–40 characters")
+		v.check(c.ClientID != "" && len(c.ClientID) <= 300 && len(c.ClientSecret) <= 1000 && !strings.ContainsAny(c.ClientID+c.ClientSecret, "\r\n\x00"), "login system client ID or secret invalid")
+	}
+	logins := map[string]bool{}
 	names := map[string]bool{}
 	for _, u := range s.Users {
 		addID("user", u.ID)
@@ -1114,7 +1121,13 @@ func validateAuth(v *verr, s *State, addID func(kind, id string)) {
 		v.check(len(u.Name) <= 60 && reUA.MatchString(u.Name), "name invalid")
 		v.check(u.PasswordHash == "" || strings.HasPrefix(u.PasswordHash, "$argon2id$"), "user %q has an invalid password hash", u.Username)
 		v.check(u.InviteHash == "" || (reHex64.MatchString(u.InviteHash) && u.InviteExpires != nil), "invite invalid")
-		v.check(u.PasswordHash != "" || u.InviteHash != "", "user %q needs a password or a pending invite", u.Username)
+		v.check(u.PasswordHash != "" || u.InviteHash != "" || u.SSOSubject != "", "user %q needs a password or a pending invite", u.Username)
+		v.check((u.SSOIssuer == "") == (u.SSOSubject == "") && len(u.SSOIssuer) <= 500 && len(u.SSOSubject) <= 255 && len(u.SSOName) <= 100, "user %q has an invalid login", u.Username)
+		if u.SSOSubject != "" {
+			k := u.SSOIssuer + "\x00" + u.SSOSubject
+			v.check(!logins[k], "two accounts are connected to the same login")
+			logins[k] = true
+		}
 	}
 }
 

@@ -77,6 +77,9 @@ var actions = map[string]string{
 	"PUT /api/security/sip/settings":                  "Changed SIP blocking settings",
 	"POST /api/security/sip/blocks":                   "Blocked an address",
 	"DELETE /api/security/sip/blocks":                 "Unblocked an address",
+	"PUT /api/sso":                                    "Changed the login system",
+	"DELETE /api/sso":                                 "Turned off the login system",
+	"DELETE /api/account/sso":                         "Disconnected their login",
 	"POST /api/totp/start":                            "Started setting up two-step sign-in",
 	"POST /api/totp/enable":                           "Turned on two-step sign-in",
 	"POST /api/totp/disable":                          "Turned off two-step sign-in",
@@ -134,7 +137,10 @@ var actions = map[string]string{
 
 // quiet routes change nothing worth logging.
 // Texts are logged by the texting gate, which also logs the refusals.
-var quietRoutes = map[string]bool{"POST /api/tts/preview": true, "POST /api/health/check": true,
+var quietRoutes = map[string]bool{"POST /api/tts/preview": true,
+	// Coming back from the login system is what gets logged.
+	"POST /api/account/sso": true, "POST /api/reauth/sso": true, "POST /api/sso/test": true,
+	"POST /api/health/check": true,
 	"POST /api/messages/new": true, "POST /api/messages/{conv}/reply": true,
 	// The Telnyx routes write their own, more exact, log lines.
 	"POST /api/telnyx/signin": true, "POST /api/telnyx/key": true, "POST /api/telnyx/signout": true,
@@ -172,6 +178,7 @@ var kindOf = map[string]string{
 	"POST /api/extensions/{id}/reveal": "security", "POST /api/provisioning/rotate": "security", "POST /api/provisioning/reveal": "security", "POST /api/phone-admin/forget": "security", "PUT /api/security/sip/settings": "security",
 	"POST /api/security/sip/blocks": "security", "DELETE /api/security/sip/blocks": "security", "POST /api/users": "security",
 	"DELETE /api/users/{id}": "security", "POST /api/users/{id}/invite": "security", "POST /api/totp/enable": "security",
+	"PUT /api/sso": "security", "DELETE /api/sso": "security", "DELETE /api/account/sso": "security",
 	"POST /api/totp/disable": "security", "POST /api/totp/recovery": "security", "POST /api/users/{id}/totp/reset": "security",
 }
 

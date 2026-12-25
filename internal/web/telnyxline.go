@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"net/netip"
-	"net/url"
 	"strings"
 	"time"
 
@@ -67,27 +66,7 @@ func isLoopbackHost(h string) bool {
 // telnyxRedirect builds the address Telnyx sends the person back to, from
 // the request they made. It's https, or http on this computer only.
 func (s *Server) telnyxRedirect(r *http.Request) (string, bool) {
-	scheme := "https"
-	if s.Cfg.DisableTLS {
-		scheme = "http"
-		// Only a proxy we were told to trust says what the browser used.
-		if s.Cfg.TrustedProxy {
-			if x := strings.ToLower(strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0])); x != "" {
-				scheme = x
-			}
-		}
-	}
-	if scheme != "https" && scheme != "http" {
-		return "", false
-	}
-	u, err := url.Parse(scheme + "://" + r.Host)
-	if err != nil || u.Host != r.Host || u.Hostname() == "" || u.User != nil || u.Path != "" {
-		return "", false
-	}
-	if scheme == "http" && !isLoopbackHost(u.Hostname()) {
-		return "", false
-	}
-	return scheme + "://" + r.Host + "/api/telnyx/callback", true
+	return s.callbackURL(r, "/api/telnyx/callback")
 }
 
 func (s *Server) handleTelnyxSignin(w http.ResponseWriter, r *http.Request, sess *auth.Session) {

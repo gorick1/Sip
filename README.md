@@ -136,7 +136,8 @@ and upload your hold music.
 ## Accounts and the iPhone app
 
 Accounts supports several people with passwords, one-time invite links and a
-list of signed-in devices. SipDeck also installs on the iPhone Home Screen as a
+list of signed-in devices. People can also sign in with your own login system
+(Pocket ID, Authentik or anything else that speaks OpenID Connect). SipDeck also installs on the iPhone Home Screen as a
 full-screen app with a phone layout, using its LAN address. You don't need a
 domain. See [docs/ACCOUNTS.md](docs/ACCOUNTS.md).
 

@@ -11,6 +11,7 @@ type State struct {
 	Version         int                  `json:"version"`
 	Settings        Settings             `json:"settings"`
 	Users           []User               `json:"users"`
+	SSO             *SSO                 `json:"sso,omitempty"`
 	Extensions      []Extension          `json:"extensions"`
 	RingGroups      []RingGroup          `json:"ring_groups"`
 	Phones          []Phone              `json:"phones"`
@@ -99,7 +100,7 @@ type User struct {
 	ID           string     `json:"id"`
 	Username     string     `json:"username"`
 	Name         string     `json:"name,omitempty"`
-	PasswordHash string     `json:"password_hash,omitempty"` // empty only while an invite is pending
+	PasswordHash string     `json:"password_hash,omitempty"` // empty while an invite is pending, or when they only use the login system
 	CreatedAt    time.Time  `json:"created_at"`
 	PasswordAt   time.Time  `json:"password_at"`
 	LastLogin    *time.Time `json:"last_login,omitempty"`
@@ -116,6 +117,19 @@ type User struct {
 	// Onboarding is true for the first account until guided setup is finished
 	// or dismissed, so closing the browser halfway doesn't lose the thread.
 	Onboarding bool `json:"onboarding,omitempty"`
+	// The login in the owner's login system this account is connected to:
+	// matched by issuer and subject only. SSOName is just for showing.
+	SSOIssuer  string `json:"sso_issuer,omitempty"`
+	SSOSubject string `json:"sso_subject,omitempty"`
+	SSOName    string `json:"sso_name,omitempty"`
+}
+
+// SSO is the owner's own login system (OpenID Connect: Pocket ID, Authentik…).
+type SSO struct {
+	Name         string `json:"name"`   // what the sign-in button says
+	Issuer       string `json:"issuer"` // its address, exactly as it writes it
+	ClientID     string `json:"client_id"`
+	ClientSecret string `json:"client_secret,omitempty"` // empty for a public client
 }
 
 type Extension struct {

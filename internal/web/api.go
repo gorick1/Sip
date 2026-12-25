@@ -48,6 +48,7 @@ func (s *Server) routes() {
 	s.auditRoutes()
 	s.phoneSetupRoutes()
 	s.totpRoutes()
+	s.ssoRoutes()
 	s.healthRoutes()
 	s.tlsRoutes()
 	s.wizardRoutes()

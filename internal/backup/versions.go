@@ -50,6 +50,7 @@ func ValidVersionID(id string) bool { return reVersionID.MatchString(id) }
 func keepCurrent(dst, src *store.State) {
 	dst.Version = src.Version
 	dst.Users = src.Users
+	dst.SSO = src.SSO
 	dst.Discovered = src.Discovered
 	dst.ScreenLog = src.ScreenLog
 	dst.WakeupCalls = src.WakeupCalls

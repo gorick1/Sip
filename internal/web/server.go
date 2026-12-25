@@ -109,6 +109,7 @@ type Server struct {
 	sessions    *auth.Sessions
 	limiter     *auth.Limiter
 	totpTickets ticketStore
+	ssoFlows    ssoFlows
 	uploadSem   chan struct{}
 	mux         *http.ServeMux
 

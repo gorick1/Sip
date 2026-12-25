@@ -383,6 +383,7 @@ func (s *Server) handleRestoreConfirm(w http.ResponseWriter, r *http.Request, se
 		backup.KeepToolTokens(next, st, false) // a token revoked now stays revoked
 		if !in.Accounts {
 			next.Users = st.Users
+			next.SSO = st.SSO // accounts may depend on it
 		}
 		next.AppliedAt = st.AppliedAt
 		next.EmergencyUntil = st.EmergencyUntil // 911 may still call back

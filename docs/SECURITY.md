@@ -108,6 +108,8 @@ Details:
   your password and can turn it on again. A sign-in link from another admin
   (**Reset link**) also skips the code, because that admin could turn it off
   anyway.
+- Signing in with [your own login system](ACCOUNTS.md#sign-in-with-pocket-id)
+  doesn't ask for this code, because that system does its own check.
 - Each person turns it on for their own account. It's recommended for
   everyone, especially if the admin page can be reached from outside your
   home.

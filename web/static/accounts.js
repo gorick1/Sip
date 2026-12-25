@@ -3,7 +3,50 @@
 // you" sheet, the invite screen and the Home Screen install hints.
 import { h, clear, api, toast, attempt, modal, confirmBox, fmtTime, pill, form, icon, busy, setCSRF } from './ui.js';
 
-const METHOD = { password: 'Password', invite: 'Invite link', setup: 'First setup', totp: 'Password + code', recovery: 'Recovery code' };
+const METHOD = { password: 'Password', invite: 'Invite link', setup: 'First setup', totp: 'Password + code', recovery: 'Recovery code', sso: 'Login system' };
+
+// ---------------- your own login system (Pocket ID…) ----------------
+
+// What the server says when the browser comes back from the login system.
+const SSO_RESULT = {
+  connected: (n) => `${n} is connected. You can sign in with it from now on.`,
+  denied: (n) => `The sign-in with ${n} was cancelled or refused.`,
+  unknown: (n) => `That ${n} login isn’t connected to a SipDeck account. Sign in with your password, then connect it under Accounts.`,
+  taken: (n) => `That ${n} login is already connected to another SipDeck account.`,
+  expired: () => 'That sign-in took too long or was started in another browser. Try again.',
+  failed: (n) => `Signing in with ${n} didn’t work. The Activity log has the reason.`,
+  other: (n) => `That was someone else’s ${n} login.`,
+  stale: (n) => `${n} didn’t ask you to sign in again. Use your password, or sign out of SipDeck and back in.`,
+  ok: () => 'Confirmed.',
+};
+
+// takeSSOResult reads ?sso=… from the address and removes it.
+export function takeSSOResult(name) {
+  const m = location.hash.match(/[?&]sso=([a-z]+)/);
+  if (!m) return null;
+  history.replaceState(null, '', location.hash.replace(/[?&]sso=[a-z]+/, ''));
+  const text = SSO_RESULT[m[1]];
+  return text ? { text: text(name || 'your login system'), bad: m[1] !== 'connected' && m[1] !== 'ok' } : null;
+}
+
+// ssoButton starts a sign-in and leaves for the login system's page.
+export function ssoButton(name, path, body, showErr, cls = 'btn wide') {
+  const btn = h('button', { class: cls, type: 'button', onclick: () => busy(btn, async () => {
+    showErr('');
+    try { location.assign((await api('POST', path, body, { allow401: true })).url); } catch (e) { showErr(e.message); }
+  }) }, icon('person'), `Sign in with ${name}`);
+  return btn;
+}
+
+// The small window "Confirm it’s you" opens ends here.
+export function confirmedScreen(app, name) {
+  const r = takeSSOResult(name);
+  app.replaceChildren(h('div', { class: 'login' }, h('div', { class: 'card' },
+    h('h1', {}, r && !r.bad ? 'Confirmed' : 'Not confirmed'),
+    h('p', { class: r && !r.bad ? 'muted center' : 'err' }, r && !r.bad ? 'You can close this window and go back to SipDeck.' : r?.text || SSO_RESULT.expired()),
+    h('button', { class: 'btn wide', type: 'button', onclick: () => window.close() }, 'Close this window'))));
+  if (r && !r.bad) window.close();
+}
 
 // "Safari on iPhone" from a user-agent string (for the devices list).
 export function describeAgent(ua = '') {
@@ -20,10 +63,32 @@ const avatar = (s, big) => h('span', { class: 'avatar' + (big ? ' xl' : '') }, i
 
 export async function reauthSheet() {
   const pw = h('input', { type: 'password', autocomplete: 'current-password', placeholder: 'Your password', 'aria-label': 'Password' });
-  return !!(await modal('Confirm it’s you', h('div', { class: 'form' },
-    h('p', { class: 'muted' }, 'Adding or removing people needs your password again.'), pw), {
-    saveLabel: 'Confirm', onSave: async () => { await api('POST', '/reauth', { password: pw.value }); return true; },
-  }));
+  const acct = await api('GET', '/account');
+  const err = h('div', { class: 'err', hidden: true });
+  let ctrl; let timer;
+  // The login system opens in a small window, so nothing typed here is lost.
+  const viaSSO = acct.sso_connected ? h('button', { class: 'btn wide', type: 'button', onclick: async () => {
+    clearInterval(timer);
+    err.hidden = true;
+    const win = window.open('about:blank', '_blank', 'popup,width=480,height=720');
+    try {
+      if (!win) throw new Error('Your browser blocked the window. Allow pop-ups for SipDeck and try again.');
+      win.location = (await api('POST', '/reauth/sso', {})).url;
+      const until = Date.now() + 10 * 60000;
+      timer = setInterval(async () => {
+        if (Date.now() > until) return clearInterval(timer);
+        try { if ((await api('GET', '/account')).recent) { clearInterval(timer); ctrl.close(true); } } catch { clearInterval(timer); }
+      }, 1500);
+    } catch (e) { win?.close(); err.textContent = e.message; err.hidden = false; }
+  } }, icon('person'), `Confirm with ${acct.sso}`) : null;
+  const usePw = acct.password || !viaSSO;
+  const r = await modal('Confirm it’s you', h('div', { class: 'form' },
+    h('p', { class: 'muted' }, 'This change needs to know it’s really you.'), err, viaSSO, usePw ? pw : null), {
+    saveLabel: 'Confirm', init: (c) => { ctrl = c; if (!usePw) c.save.hidden = true; },
+    onSave: async () => { await api('POST', '/reauth', { password: pw.value }); return true; },
+  });
+  clearInterval(timer);
+  return !!r;
 }
 
 // ---------------- the page ----------------
@@ -42,8 +107,19 @@ export async function accountsPage(c, { header, route }) {
   // --- password ---
   c.append(h('h2', {}, 'Security'));
   c.append(h('div', { class: 'group' }, h('div', { class: 'group-row' }, h('span', { class: 'ic-cell' }, icon('lock')),
-    h('div', { class: 'gt' }, h('div', { class: 't' }, 'Password'), h('div', { class: 'muted small-text' }, 'Changed ' + fmtTime(acct.password_at))),
-    h('button', { class: 'btn small', onclick: () => passwordSheet(route) }, 'Change'))));
+    h('div', { class: 'gt' }, h('div', { class: 't' }, 'Password'), h('div', { class: 'muted small-text' }, acct.password ? 'Changed ' + fmtTime(acct.password_at) : `Not set. You sign in with ${acct.sso || 'your login system'}.`)),
+    h('button', { class: 'btn small', onclick: () => passwordSheet(route, !acct.password) }, acct.password ? 'Change' : 'Set'))));
+
+  // --- the login system ---
+  if (acct.sso) {
+    c.append(h('div', { class: 'group', id: 'sso-group' }, h('div', { class: 'group-row' }, h('span', { class: 'ic-cell' }, icon('person')),
+      h('div', { class: 'gt' }, h('div', { class: 't' }, acct.sso, ' ', acct.sso_connected ? pill('Connected', 'ok') : pill('Not connected')),
+        h('div', { class: 'muted small-text' }, acct.sso_connected ? `You can sign in${acct.sso_as ? ' as ' + acct.sso_as : ''}.${acct.password ? ' Your password works too.' : ''}` : `Connect your ${acct.sso} login once, then use it to sign in.`)),
+      acct.sso_connected ? h('button', { class: 'btn small danger', onclick: async () => {
+        if (!await confirmBox(`Disconnect ${acct.sso}? You’ll sign in with your password.`, 'Disconnect')) return;
+        await attempt(() => api('DELETE', '/account/sso'), 'Disconnected'); route();
+      } }, 'Disconnect') : h('button', { class: 'btn small primary', onclick: async () => { location.assign((await attempt(() => api('POST', '/account/sso', {}))).url); } }, 'Connect'))));
+  }
 
   // --- two-step sign-in ---
   c.append(h('div', { class: 'group', id: 'totp-group' }, h('div', { class: 'group-row' }, h('span', { class: 'ic-cell' }, icon('shield')),
@@ -78,7 +154,7 @@ export async function accountsPage(c, { header, route }) {
     ppl.append(h('div', { class: 'group-row' }, avatar(u.name || u.username),
       h('div', { class: 'gt' }, h('div', { class: 't' }, u.name || u.username, u.you ? h('span', { class: 'muted' }, ' (you)') : null),
         h('div', { class: 'muted small-text' }, '@' + u.username + ' · ' + (u.last_login ? 'last signed in ' + fmtTime(u.last_login) : 'never signed in')),
-        u.invite_pending || u.totp ? h('div', { class: 'chips mt-xs' }, u.invite_pending ? pill('Invite pending', 'warn') : null, u.totp ? pill('Two-step', 'ok') : null) : null),
+        u.invite_pending || u.totp || u.sso ? h('div', { class: 'chips mt-xs' }, u.invite_pending ? pill('Invite pending', 'warn') : null, u.totp ? pill('Two-step', 'ok') : null, u.sso ? pill(acct.sso, 'ok') : null) : null),
       u.totp && !u.you ? h('button', { class: 'btn small', title: 'For a lost phone: they sign in with just their password and can set it up again', onclick: async () => {
         if (!await confirmBox(`Turn off two-step sign-in for ${u.name || u.username}? Use this if they lost their phone and their recovery codes.`, 'Turn off')) return;
         await attempt(() => api('POST', `/users/${u.id}/totp/reset`, {}), 'Two-step sign-in turned off'); route();
@@ -136,10 +212,10 @@ async function newRecovery(route) {
   if (r) { await showRecovery(r.recovery_codes, false); route(); }
 }
 
-async function passwordSheet(route) {
-  const f = form([{ key: 'current', label: 'Current password', type: 'secret' }, { key: 'new', label: 'New password (12+ characters)', type: 'secret' }]);
-  const r = await modal('Change password', f.el, { onSave: () => api('POST', '/password', f.values()) });
-  if (r) { setCSRF(r.csrf); toast('Password changed; your other devices were signed out'); route(); }
+async function passwordSheet(route, first) {
+  const f = form([...(first ? [] : [{ key: 'current', label: 'Current password', type: 'secret' }]), { key: 'new', label: 'New password (12+ characters)', type: 'secret' }]);
+  const r = await modal(first ? 'Set a password' : 'Change password', f.el, { onSave: () => api('POST', '/password', f.values()) });
+  if (r) { setCSRF(r.csrf); toast(`Password ${first ? 'set' : 'changed'}; your other devices were signed out`); route(); }
 }
 
 async function addPerson(route) {
@@ -215,6 +291,7 @@ export async function inviteScreen(app, token, onSignedIn) {
       try { done(await api('POST', '/invite/password', { token, password: pw.value }, { allow401: true })); } catch (ex) { err.textContent = ex.message; err.hidden = false; }
     });
   } }, user, pw, save));
+  if (info.sso) parts.push(h('p', { class: 'muted center' }, 'or'), ssoButton(info.sso, '/invite/sso', { token }, (m) => { err.textContent = m; err.hidden = !m; }));
   card.append(...parts);
 }
 

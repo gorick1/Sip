@@ -1,6 +1,7 @@
 # Accounts and the iPhone app
 
-Everyone signs in with a username and password. On the **Accounts** page you can:
+Everyone signs in with a username and password, or with your own login system
+such as [Pocket ID](#sign-in-with-pocket-id). On the **Accounts** page you can:
 
 - add the other people in your house, using one-time invite links;
 - change your name and password;
@@ -18,9 +19,50 @@ any cloud service.
    it to them.
 3. They open the link, choose a password, and they're signed in.
 
+If you've set up Pocket ID, they can press **Sign in with Pocket ID** on that
+page instead of choosing a password.
+
 The link works once and expires after 3 days. If they lose it, tap
 **Reset link** next to their name to get a new one. This also signs them out
 everywhere, which makes it the fix for a forgotten password too.
+
+## Sign in with Pocket ID
+
+SipDeck can use your own login system instead of a password: Pocket ID,
+Authentik, Keycloak or anything else that speaks OpenID Connect.
+
+**Set it up once:**
+
+1. Sign in to SipDeck at the address you normally use, starting with
+   `https://`. Open **Security → Sign in with your own login system** and copy
+   the callback address.
+2. In Pocket ID, add an OIDC client with that callback address. Copy its client
+   ID and client secret.
+3. Back in SipDeck, enter Pocket ID's address, the client ID and the secret.
+   Press **Test**, then **Save**.
+
+**Then each person connects their own login:** Accounts → Pocket ID →
+**Connect**. From then on the sign-in page has a **Sign in with Pocket ID**
+button.
+
+Good to know:
+
+- **Only connected logins get in.** Someone with a Pocket ID login but no
+  connected SipDeck account is turned away. SipDeck never adds people by itself
+  and never matches them by name or e-mail address.
+- **Your password keeps working**, so you can still get in when Pocket ID is
+  down. Someone who joined without a password can set one under Accounts.
+- **Two-step sign-in** isn't asked for as well. Pocket ID's own passkey takes
+  its place.
+- **More than one address?** The callback has to match the address in your
+  browser. If you open SipDeck by both an IP address and a name, add a callback
+  address for each.
+- SipDeck itself must be able to reach the login system, and the login system
+  needs a normal, trusted `https://` certificate.
+- **Turning it off** is refused while somebody has no password, because they
+  couldn't sign in any more.
+- A **Reset link** doesn't disconnect a login. To do that, the person presses
+  **Disconnect** under Accounts.
 
 ## Put SipDeck on your iPhone
 
@@ -51,6 +93,9 @@ You only do this once; renewals and address changes keep working. See
 - **Confirm it's you.** Adding, resetting or removing people needs a sign-in
   or password confirmation from the last 10 minutes, so a stolen session
   cookie isn't enough.
+- **Login system sign-ins** use PKCE, work once, expire after 10 minutes and
+  only count in the browser that started them. SipDeck checks the signature,
+  sender, audience and times of every answer.
 - **Invite links** work once and expire after 3 days. Only a hash of each link
   is stored. Using a link signs out that person's old sessions.
 - **Changing your password** signs out your other devices.

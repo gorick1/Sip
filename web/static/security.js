@@ -8,8 +8,10 @@ const until = (b) => b.until ? fmtTime(b.until) : 'Until removed';
 export async function securityPage(c, { header }) {
   header(c, 'Security', 'Stop browser warnings, and keep strangers off your phone system.');
   const tlsBox = h('div', { id: 'tls-card' });
+  const ssoBox = h('div', { id: 'sso-card' });
   const box = h('div', { id: 'sip-guard' });
-  c.append(tlsBox, box);
+  c.append(tlsBox, ssoBox, box);
+  quiet(api('GET', '/sso')).then((v) => v && drawSSO(ssoBox, v));
   quiet(api('GET', '/tls')).then((t) => t && drawTLS(tlsBox, t));
   const open = new Set();
   const draw = (v) => {
@@ -60,6 +62,49 @@ export async function securityPage(c, { header }) {
     }) }, 'Save'))));
   };
   draw(await api('GET', '/security/sip'));
+}
+
+// The owner's own login system (Pocket ID, Authentik…).
+function drawSSO(box, v) {
+  clear(box);
+  const s = v.settings;
+  const name = s.name || 'Pocket ID';
+  box.append(h('h2', {}, 'Sign in with your own login system'));
+  if (v.problem) { box.append(h('div', { class: 'card' }, h('p', { class: 'muted' }, v.problem))); return; }
+  box.append(h('p', { class: 'guard-line' }, v.on ? `People can sign in with ${name} once they connect it under Accounts. ${v.connected === 1 ? '1 account is' : v.connected + ' accounts are'} connected. Passwords keep working.`
+    : 'Use Pocket ID, Authentik or another OpenID Connect login instead of typing a password.'));
+  const cb = h('input', { type: 'text', value: v.callback, readonly: true, 'aria-label': 'Callback address' });
+  const copy = h('button', { class: 'btn', type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(v.callback); toast('Copied'); } catch { cb.select(); } } }, 'Copy');
+  const f = form([
+    { key: 'name', label: 'Name on the sign-in button', placeholder: 'Pocket ID', half: true },
+    { key: 'issuer', label: 'Address', placeholder: 'https://id.example.com', half: true },
+    { key: 'client_id', label: 'Client ID', half: true },
+    { key: 'client_secret', label: 'Client secret', type: 'secret', half: true, hint: 'Leave empty only if you made a public client.' },
+  ], { ...s, name });
+  const save = (e) => busy(e.currentTarget, async () => {
+    const r = await quiet(attempt(() => api('PUT', '/sso', f.values())));
+    if (!r) return;
+    toast(r.note || 'Saved. Now connect your own login under Accounts.');
+    drawSSO(box, r);
+  });
+  const test = (e) => busy(e.currentTarget, async () => {
+    const r = await quiet(attempt(() => api('POST', '/sso/test', f.values())));
+    if (r) toast(r.note || 'It works: the address, client ID and secret are right.');
+  });
+  const d = drawer(v.on ? 'Login system settings' : 'Set it up', v.on ? s.issuer : 'Takes about two minutes',
+    h('ol', { class: 'steps' }, h('li', {}, 'In your login system, add an app (Pocket ID: OIDC Clients → Add) with this callback address:'),
+      h('li', {}, 'Copy the client ID and secret it gives you into the boxes below.')),
+    h('div', { class: 'secret mt' }, cb, copy),
+    h('p', { class: 'muted small-text' }, 'It has to match the address you open SipDeck with. If you use more than one, add a callback for each.'),
+    f.el, h('div', { class: 'row mt' }, h('button', { class: 'btn primary', type: 'button', onclick: save }, 'Save'), h('button', { class: 'btn', type: 'button', onclick: test }, 'Test'),
+      v.on ? h('a', { class: 'btn', href: '#/accounts' }, 'Connect my login') : null,
+      v.on ? h('button', { class: 'btn danger', type: 'button', onclick: async () => {
+        if (!await confirmBox(`Turn off ${name}? Everyone signs in with their password again.`, 'Turn off')) return;
+        const r = await quiet(attempt(() => api('DELETE', '/sso'), 'Turned off'));
+        if (r) drawSSO(box, r);
+      } }, 'Turn off') : null));
+  d.id = 'sso-settings';
+  box.append(d);
 }
 
 // Trusted HTTPS: SipDeck's own certificate authority, trusted once per device.
