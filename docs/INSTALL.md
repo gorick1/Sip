@@ -110,7 +110,7 @@ You need Docker with the Compose plugin
 git clone https://github.com/gorick1/Sip.git && cd Sip
 ```
 
-Open `docker-compose.yml` and change `TZ: America/New_York` to your time zone
+Open `docker-compose.yml` and change `America/New_York` to your time zone
 (for example `Europe/London`), so wake-up calls and schedules use your clock.
 Then start it:
 
@@ -127,6 +127,23 @@ minutes.
 
 Docker keeps SipDeck's settings, recordings and voicemail in its own storage
 (volumes), so they survive restarts and updates.
+
+### With Arcane
+
+[Arcane](https://getarcane.app) can build and run SipDeck from its web page. It
+must manage Docker on a Linux computer on the same network as your phones.
+
+1. Add the repository `https://github.com/gorick1/Sip.git` to Arcane. While the
+   repository is private, give Arcane a GitHub token that can only read it.
+2. Create a Git sync for branch `main` and Compose file `docker-compose.yml`.
+   Turn on **Sync Files**: without it Arcane copies only the Compose file and
+   has nothing to build from.
+3. In the project's environment settings, set `TZ` to your time zone, for
+   example `TZ=America/Denver`.
+4. Press **Build & Deploy**. The first build takes a few minutes.
+5. Open `https://<address of that computer>:8443/`.
+
+To update, sync the project and press **Build & Deploy** again.
 
 > **Mac and Windows:** Docker Desktop doesn't pass phone calls through to your
 > network properly. Use a Linux computer, or a Linux virtual machine set to
@@ -169,6 +186,7 @@ web page:
 | Set up more desk phones and their buttons | Phones | [PHONES.md](PHONES.md) |
 | Add texting or an AI receptionist (needs a free Cloudflare account) | Connections | |
 | Turn on nightly backups (strongly recommended) | System → Backups & history | [BACKUPS.md](BACKUPS.md) |
+| Sign in with Pocket ID or another login system | System → Security | [ACCOUNTS.md](ACCOUNTS.md#sign-in-with-pocket-id) |
 | Get warned when something breaks | System → Health | [HEALTH.md](HEALTH.md) |
 | E-mail voicemail to people | System → Settings | [EMAIL.md](EMAIL.md) |
 | Intercom and paging | Intercom & paging | [INTERCOM.md](INTERCOM.md) |

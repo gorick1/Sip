@@ -7,12 +7,16 @@
 services:
   sipdeck:
     build: .
-    image: sipdeck:test
+    image: sipdeck:local
+    # Built here from source, never downloaded (Arcane and others try to pull).
+    pull_policy: build
     container_name: sipdeck
     network_mode: host
     restart: unless-stopped
     environment:
-      TZ: America/New_York
+      # Your time zone, for wake-up calls and schedules. Set TZ in a .env file or
+      # in your Docker manager's environment settings, or change it here.
+      TZ: ${TZ:-America/New_York}
       # SIPDECK_PBX_HOST: 192.168.1.50   # auto-detected if omitted
     volumes:
       - sipdeck-data:/var/lib/sipdeck
