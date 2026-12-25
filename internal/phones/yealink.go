@@ -418,15 +418,25 @@ func (d *yealinkDriver) PointAt(ctx context.Context, t Target) error {
 	if err := d.Write(ctx, vals); err != nil {
 		return err
 	}
-	// Confirm by reading back. The phone leaves passwords out of its export,
-	// so the address and user name are what can be checked.
+	if err := confirm(ctx, d.Read, t); err != nil {
+		return err
+	}
+	// The phone has its new address, and fetches from it when it restarts too:
+	// being unable to ask for that now is no reason to undo anything.
+	d.refetch(ctx)
+	return nil
+}
+
+// confirm reads the settings back. Phones leave passwords out of their export,
+// so the address and user name are what can be checked.
+func confirm(ctx context.Context, read func(context.Context) (map[string]string, error), t Target) error {
 	for try := 0; ; try++ {
-		got, err := d.Read(ctx)
+		got, err := read(ctx)
 		if err != nil {
 			return fmt.Errorf("%w: %w", ErrUnexpected, ErrNotConfirmed)
 		}
 		if kept(got, t) {
-			break
+			return nil
 		}
 		if try == 2 {
 			return fmt.Errorf("%w: the phone didn't keep its new settings address", ErrUnexpected)
@@ -437,10 +447,6 @@ func (d *yealinkDriver) PointAt(ctx context.Context, t Target) error {
 		case <-time.After(readBackWait):
 		}
 	}
-	// The phone has its new address, and fetches from it when it restarts too:
-	// being unable to ask for that now is no reason to undo anything.
-	d.refetch(ctx)
-	return nil
 }
 
 // actionURI uses HTTP Basic and the phone's Action URI allow list. A 401 here

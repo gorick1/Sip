@@ -2,7 +2,9 @@ package phones_test
 
 import (
 	"context"
+	"io"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 
@@ -49,5 +51,44 @@ func TestServletPhoneBehindRedirectIsRecognisedAndSignsIn(t *testing.T) {
 	}
 	if y.SignIns() != 1 {
 		t.Fatalf("%d sign-ins", y.SignIns())
+	}
+}
+
+// A T46U serves its page over https only, but answers its information page over
+// http too. The password must go to the https one.
+func TestNewerYealinkIsReachedOverHTTPS(t *testing.T) {
+	const info = `{"ret":"failed","data":false,"error":{"webStatus":"noauth","phoneName":"T46U","firmware":"108.86.0.70"}}`
+	logins := map[string]int{}
+	handler := func(scheme string) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/":
+				if scheme == "http" {
+					http.Redirect(w, r, "https://127.0.0.1:443/api", http.StatusFound)
+				}
+			case "/api/common/info":
+				io.WriteString(w, info)
+			case "/api/auth/login":
+				logins[scheme]++
+				io.WriteString(w, `{"ret":"ok","data":true}`)
+			default:
+				http.NotFound(w, r)
+			}
+		})
+	}
+	plain, secure := httptest.NewServer(handler("http")), httptest.NewTLSServer(handler("https"))
+	defer plain.Close()
+	defer secure.Close()
+	hp, sp := phones.HTTPPort, phones.HTTPSPort
+	defer func() { phones.HTTPPort, phones.HTTPSPort = hp, sp }()
+	phones.HTTPPort = plain.Listener.Addr().(*net.TCPAddr).Port
+	phones.HTTPSPort = secure.Listener.Addr().(*net.TCPAddr).Port
+
+	d, i, err := phones.Detect(context.Background(), "127.0.0.1")
+	if err != nil || i.Model != "T46U" {
+		t.Fatalf("%+v %v", i, err)
+	}
+	if err := d.SignIn(context.Background(), "admin", "x"); err != nil || logins["https"] != 1 || logins["http"] != 0 {
+		t.Fatalf("%v, sign-ins %v", err, logins)
 	}
 }

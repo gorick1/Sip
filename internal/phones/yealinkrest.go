@@ -3,15 +3,19 @@ package phones
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
+	"regexp"
 	"strings"
 )
 
-// Yealink's newer web interface (T46U and siblings), a JSON API. Not tested
-// against a working password yet, so every answer is checked and anything
-// unexpected stops the job. The phone locks after about three failed
-// sign-ins: SignIn tries one payload shape, once.
+// Yealink's newer web interface (T46U and siblings), a JSON API. The requests
+// are the ones the page of a T46U (108.86.0.70) makes. Every POST carries a
+// token the phone gives whoever is signed in. The phone locks after about three
+// failed sign-ins, so SignIn makes one request.
 type yealinkRESTDriver struct {
 	w        *web
 	signedIn bool
@@ -28,10 +32,8 @@ func (d *yealinkRESTDriver) Caps() Caps {
 const (
 	rLogin  = "/api/auth/login"
 	rInfo   = "/api/common/info"
-	rRead   = "/api/inner/readconfig"
-	rReadAL = "/api/inner/readconfigalllevel"
-	rWrite  = "/api/inner/writeconfig"
-	rApply  = "/api/common/applycacheconfig"
+	rExport = "/api/diagnosis/cfg/file?action=export&type=all"
+	rImport = "/api/diagnosis/cfg/file?action=import"
 	rAutop  = "/api/autop/now"
 	rReboot = "/api/system/reboot"
 )
@@ -43,7 +45,7 @@ func unwrap(body string) (ok bool, data any, errBlock map[string]any, valid bool
 		return false, nil, nil, false
 	}
 	e, _ := m["error"].(map[string]any)
-	return strings.EqualFold(str(m["ret"]), "success"), m["data"], e, true
+	return strings.EqualFold(str(m["ret"]), "ok"), m["data"], e, true
 }
 
 // info returns the phone's own description; it reports it even while
@@ -82,21 +84,8 @@ func (d *yealinkRESTDriver) SignIn(ctx context.Context, user, pass string) error
 	if strings.EqualFold(str(m["webStatus"]), "lock") {
 		return ErrLocked // not even trying while it is locked
 	}
-	payload := map[string]string{"username": user, "password": pass}
-	if n := str(firstNonNil(m["rsaN"], m["rsa_n"], m["g_rsa_n"])); n != "" {
-		e := str(firstNonNil(m["rsaE"], m["rsa_e"], m["g_rsa_e"]))
-		if e == "" {
-			e = "010001"
-		}
-		f, err := loginForm(user, pass, d.w.cookie("JSESSIONID"), n, e)
-		if err != nil {
-			return err
-		}
-		payload = map[string]string{"username": user, "password": f.Get("pwd"), "rsakey": f.Get("rsakey"), "rsaiv": f.Get("rsaiv")}
-	}
-	b, _ := json.Marshal(payload)
 	// The one and only sign-in request.
-	r, err := d.w.do(ctx, http.MethodPost, rLogin, strings.NewReader(string(b)), map[string]string{"Content-Type": "application/json"})
+	r, err := d.w.do(ctx, http.MethodPost, rLogin, strings.NewReader(url.Values{"username": {user}, "pwd": {pass}}.Encode()), map[string]string{"Content-Type": formType})
 	if err != nil {
 		return err
 	}
@@ -111,12 +100,11 @@ func (d *yealinkRESTDriver) SignIn(ctx context.Context, user, pass string) error
 	if strings.EqualFold(str(e["webStatus"]), "lock") {
 		return ErrLocked
 	}
-	msg := strings.ToLower(str(e["msg"]))
-	if strings.Contains(msg, "password") || strings.Contains(msg, "username") {
-		return ErrBadPassword
-	}
-	return fmt.Errorf("%w: the phone refused the sign-in for a reason SipDeck doesn't know", ErrUnexpected)
+	// The phone's page takes every other refusal as a wrong name or password.
+	return ErrBadPassword
 }
+
+const formType = "application/x-www-form-urlencoded"
 
 func (d *yealinkRESTDriver) need() error {
 	if !d.signedIn {
@@ -125,71 +113,115 @@ func (d *yealinkRESTDriver) need() error {
 	return nil
 }
 
-func configMap(data any) map[string]string {
-	if m, ok := data.(map[string]any); ok {
-		flat, dotted := map[string]string{}, 0
-		for k, v := range m {
-			switch v.(type) {
-			case string, float64:
-				flat[k] = str(v)
-				if strings.Contains(k, ".") {
-					dotted++
-				}
+// token asks for the current token. Its name in the answer is
+// "wui.common.token", written with dots or as nested objects.
+func (d *yealinkRESTDriver) token(ctx context.Context) (string, error) {
+	r, err := d.w.do(ctx, http.MethodPost, rInfo, strings.NewReader(`{"idlist":["wui"]}`), map[string]string{"Content-Type": "application/json"})
+	if err != nil {
+		return "", err
+	}
+	ok, data, _, valid := unwrap(r.body)
+	if !valid {
+		return "", fmt.Errorf("%w: the phone's information page isn't what was expected", ErrUnexpected)
+	}
+	if !ok {
+		return "", d.refusal(r)
+	}
+	if t := dotted(data, "wui.common.token"); t != "" {
+		return t, nil
+	}
+	return "", fmt.Errorf("%w: the phone gave no token", ErrUnexpected)
+}
+
+// dotted finds a value whose name is spread over nested objects in any way.
+func dotted(v any, name string) string {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return ""
+	}
+	if x, ok := m[name]; ok {
+		return str(x)
+	}
+	for k, x := range m {
+		if rest, ok := strings.CutPrefix(name, k+"."); ok {
+			if s := dotted(x, rest); s != "" {
+				return s
 			}
-		}
-		if len(flat) >= 10 && dotted*10 >= len(flat)*8 {
-			return flat
 		}
 	}
-	if l, ok := data.([]any); ok {
-		out := map[string]string{}
-		for _, it := range l {
-			if m, ok := it.(map[string]any); ok && m["name"] != nil {
-				out[str(m["name"])] = str(m["value"])
-			}
-		}
-		if len(out) >= 10 {
-			return out
-		}
+	return ""
+}
+
+// refusal says why the phone said no, in its own short code when it has one.
+func (d *yealinkRESTDriver) refusal(r reply) error {
+	_, _, e, _ := unwrap(r.body)
+	switch ws := strings.ToLower(str(e["webStatus"])); {
+	case ws == "lock":
+		return ErrLocked
+	case ws == "noauth", r.status == 401, r.status == 403:
+		d.signedIn = false
+		return ErrNotSignedIn
+	}
+	if m := str(e["msg"]); reCode.MatchString(m) {
+		return fmt.Errorf("%w (%s)", ErrRefused, m)
+	}
+	return fmt.Errorf("%w (status %d)", ErrRefused, r.status)
+}
+
+var reCode = regexp.MustCompile(`^[a-z_]{1,60}$`)
+
+// post makes one of the page's own requests, with the token in the address.
+func (d *yealinkRESTDriver) post(ctx context.Context, path string, body io.Reader, contentType string) error {
+	if err := d.need(); err != nil {
+		return err
+	}
+	tok, err := d.token(ctx)
+	if err != nil {
+		return err
+	}
+	sep := "?"
+	if strings.Contains(path, "?") {
+		sep = "&"
+	}
+	var hdr map[string]string
+	if contentType != "" {
+		hdr = map[string]string{"Content-Type": contentType}
+	}
+	r, err := d.w.do(ctx, http.MethodPost, path+sep+"token="+url.QueryEscape(tok), body, hdr)
+	if err != nil {
+		return err
+	}
+	if ok, _, _, valid := unwrap(r.body); r.status != 200 || !valid || !ok {
+		return d.refusal(r)
 	}
 	return nil
 }
 
-// Read tries the known read calls (none of them sign in) and accepts only an
-// answer that really is a config map.
+// Read exports the settings as a file, the way the page does: a form with the
+// token in it.
 func (d *yealinkRESTDriver) Read(ctx context.Context) (map[string]string, error) {
 	if err := d.need(); err != nil {
 		return nil, err
 	}
-	for _, c := range []struct{ method, path, body string }{
-		{"GET", rReadAL, ""}, {"GET", rRead, ""}, {"POST", rRead, "{}"},
-	} {
-		var body *strings.Reader
-		if c.body != "" {
-			body = strings.NewReader(c.body)
-		}
-		var r reply
-		var err error
-		if body != nil {
-			r, err = d.w.do(ctx, c.method, c.path, body, map[string]string{"Content-Type": "application/json"})
-		} else {
-			r, err = d.w.do(ctx, c.method, c.path, nil, nil)
-		}
-		if err != nil {
-			return nil, err
-		}
-		if r.status == 401 || r.status == 403 {
-			d.signedIn = false
-			return nil, ErrNotSignedIn
-		}
-		ok, data, _, valid := unwrap(r.body)
-		if r.status == 200 && valid && ok {
-			if cfg := configMap(data); cfg != nil {
-				return cfg, nil
-			}
-		}
+	tok, err := d.token(ctx)
+	if err != nil {
+		return nil, err
 	}
-	return nil, fmt.Errorf("%w: the phone's settings couldn't be read", ErrUnexpected)
+	r, err := d.w.do(ctx, http.MethodPost, rExport, strings.NewReader(url.Values{"token": {tok}}.Encode()), map[string]string{"Content-Type": formType})
+	if err != nil {
+		return nil, err
+	}
+	if _, _, _, isJSON := unwrap(r.body); isJSON || r.status != 200 {
+		return nil, d.refusal(r)
+	}
+	if !looksLikeCfg(r.body) {
+		return nil, fmt.Errorf("%w: the settings export wasn't a settings file", ErrUnexpected)
+	}
+	out := parseCfg(r.body)
+	if len(out) == 0 {
+		return nil, fmt.Errorf("%w: the settings export was empty", ErrUnexpected)
+	}
+	return out, nil
 }
 
 func (d *yealinkRESTDriver) Write(ctx context.Context, values map[string]string) error {
@@ -199,19 +231,8 @@ func (d *yealinkRESTDriver) Write(ctx context.Context, values map[string]string)
 	if len(values) == 0 {
 		return nil
 	}
-	b, _ := json.Marshal(map[string]any{"data": values})
-	r, err := d.w.do(ctx, http.MethodPost, rWrite, strings.NewReader(string(b)), map[string]string{"Content-Type": "application/json"})
-	if err != nil {
-		return err
-	}
-	if ok, _, _, valid := unwrap(r.body); r.status != 200 || !valid || !ok {
-		return fmt.Errorf("%w: the phone refused the settings", ErrUnexpected)
-	}
-	// This firmware stages changes; without this they do nothing.
-	if _, err := d.w.do(ctx, http.MethodPost, rApply, strings.NewReader("{}"), map[string]string{"Content-Type": "application/json"}); err != nil {
-		return fmt.Errorf("%w: the settings were sent but not applied", ErrUnexpected)
-	}
-	return nil
+	buf, ct := multipartFile("file", "sipdeck.cfg", []byte(renderCfg(values)))
+	return d.post(ctx, rImport, buf, ct)
 }
 
 func (d *yealinkRESTDriver) PointAt(ctx context.Context, t Target) error {
@@ -223,29 +244,17 @@ func (d *yealinkRESTDriver) PointAt(ctx context.Context, t Target) error {
 	if err := d.Write(ctx, vals); err != nil {
 		return err
 	}
-	got, err := d.Read(ctx)
-	if err != nil {
-		return fmt.Errorf("%w: %w", ErrUnexpected, ErrNotConfirmed)
-	}
-	if got["static.auto_provision.server.url"] != t.URL {
-		return fmt.Errorf("%w: the phone didn't keep its new settings address", ErrUnexpected)
-	}
-	r, err := d.w.do(ctx, http.MethodPost, rAutop, strings.NewReader("{}"), map[string]string{"Content-Type": "application/json"})
-	if err != nil {
+	if err := confirm(ctx, d.Read, t); err != nil {
 		return err
 	}
-	if ok, _, _, valid := unwrap(r.body); r.status != 200 || (valid && !ok) {
-		return fmt.Errorf("%w: the phone wouldn't fetch its settings now", ErrUnexpected)
-	}
+	// It fetches when it restarts too, so a no here undoes nothing.
+	d.post(ctx, rAutop, nil, "")
 	return nil
 }
 
 func (d *yealinkRESTDriver) Restart(ctx context.Context) error {
-	if err := d.need(); err != nil {
-		return err
-	}
-	_, err := d.w.do(ctx, http.MethodPost, rReboot, strings.NewReader("{}"), map[string]string{"Content-Type": "application/json"})
-	if err != nil && err != ErrUnreachable {
+	// A phone dropping the connection while it restarts is expected.
+	if err := d.post(ctx, rReboot, nil, ""); err != nil && !errors.Is(err, ErrUnreachable) {
 		return err
 	}
 	d.signedIn = false

@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -210,35 +211,136 @@ func newGACFake() *gacFake {
 	return f
 }
 
+// restFake answers like a T46U: sign-in is a form, and every other POST needs
+// the token it gives whoever is signed in.
 type restFake struct {
-	srv     *httptest.Server
-	signIns atomic.Int32
-	locked  bool
-	msg     string
+	srv       *httptest.Server
+	signIns   atomic.Int32
+	reboots   atomic.Int32
+	fetches   atomic.Int32
+	locked    bool
+	nested    bool
+	refuse    string // the path that answers "failed"
+	msg       string
+	signedIn  bool
+	cfg       map[string]string
+	lastToken string
 }
 
 func newRESTFake() *restFake {
-	f := &restFake{msg: "error_username_or_password_is_wrong"}
-	mux := http.NewServeMux()
-	mux.HandleFunc("/api/common/info", func(w http.ResponseWriter, r *http.Request) {
+	f := &restFake{msg: "error_username_or_password_is_wrong", cfg: map[string]string{"static.auto_provision.server.url": "http://old.example/", "account.1.user_name": "203"}}
+	failed := func(w http.ResponseWriter, status, msg string) {
+		fmt.Fprintf(w, `{"ret":"failed","data":false,"error":{"webStatus":%q,"msg":%q,"phoneName":"T46U","firmware":"108.86.0.70"}}`, status, msg)
+	}
+	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if f.locked {
-			w.Write([]byte(`{"ret":"fail","error":{"webStatus":"lock","lockTime":10,"phoneName":"T46U"}}`))
+			failed(w, "lock", "")
 			return
 		}
-		w.Write([]byte(`{"ret":"success","data":{"phoneName":"T46U","firmware":"108.86.0.70"}}`))
-	})
-	mux.HandleFunc("/api/auth/login", func(w http.ResponseWriter, r *http.Request) {
-		f.signIns.Add(1)
-		b := make([]byte, 512)
-		n, _ := r.Body.Read(b)
-		if strings.Contains(string(b[:n]), testPass) {
-			w.Write([]byte(`{"ret":"success","data":{}}`))
+		switch r.URL.Path {
+		case "/api/auth/login":
+			f.signIns.Add(1)
+			if r.Method != http.MethodPost || r.PostFormValue("username") != "admin" || r.PostFormValue("pwd") != testPass {
+				failed(w, "noauth", f.msg)
+				return
+			}
+			f.signedIn = true
+			io.WriteString(w, `{"ret":"ok","data":true}`)
+			return
+		case "/api/common/info":
+			b, _ := io.ReadAll(r.Body)
+			switch {
+			case !f.signedIn:
+				failed(w, "noauth", "")
+			case !strings.Contains(string(b), `"wui"`):
+				io.WriteString(w, `{"ret":"ok","data":{"phoneName":"T46U"}}`)
+			default:
+				f.lastToken = fmt.Sprintf("t%d", time.Now().UnixNano())
+				if f.nested {
+					fmt.Fprintf(w, `{"ret":"ok","data":{"wui":{"common":{"token":%q}}}}`, f.lastToken)
+				} else {
+					fmt.Fprintf(w, `{"ret":"ok","data":{"wui.common.token":%q,"wui.device.phoneName":"T46U"}}`, f.lastToken)
+				}
+			}
 			return
 		}
-		fmt.Fprintf(w, `{"ret":"fail","error":{"msg":%q}}`, f.msg)
-	})
-	f.srv = httptest.NewServer(mux)
+		if !f.signedIn || r.Method != http.MethodPost || r.FormValue("token") != f.lastToken || f.lastToken == "" {
+			failed(w, "noauth", "")
+			return
+		}
+		if r.URL.Path == f.refuse {
+			failed(w, "", "error_busy")
+			return
+		}
+		switch {
+		case r.URL.Path == "/api/diagnosis/cfg/file" && r.URL.Query().Get("action") == "export":
+			io.WriteString(w, renderCfg(f.cfg))
+			return
+		case r.URL.Path == "/api/diagnosis/cfg/file":
+			up, h, err := r.FormFile("file")
+			if err != nil || !strings.HasSuffix(h.Filename, ".cfg") {
+				failed(w, "", "error_file")
+				return
+			}
+			b, _ := io.ReadAll(up)
+			for k, v := range parseCfg(string(b)) {
+				f.cfg[k] = v
+			}
+		case r.URL.Path == "/api/autop/now":
+			f.fetches.Add(1)
+		case r.URL.Path == "/api/system/reboot":
+			f.reboots.Add(1)
+			f.signedIn = false
+		default:
+			w.WriteHeader(404)
+			return
+		}
+		io.WriteString(w, `{"ret":"ok","data":true}`)
+	}))
 	return f
+}
+
+func TestYealinkREST(t *testing.T) {
+	ctx := context.Background()
+	for _, nested := range []bool{false, true} {
+		f := newRESTFake()
+		defer f.srv.Close()
+		f.nested = nested
+		d := newYealinkREST(f.srv.URL)
+		if err := d.Restart(ctx); !errors.Is(err, ErrNotSignedIn) {
+			t.Fatalf("restart with no session: %v", err)
+		}
+		if err := d.SignIn(ctx, "admin", testPass); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := d.Read(ctx); err != nil || got["account.1.user_name"] != "203" {
+			t.Fatalf("read: %v %v", got, err)
+		}
+		if err := d.PointAt(ctx, Target{URL: "http://192.0.2.1:8088/", User: "pabcd1234", Pass: "x"}); err != nil {
+			t.Fatal(err)
+		}
+		if f.cfg["static.auto_provision.server.url"] != "http://192.0.2.1:8088/" || f.fetches.Load() != 1 {
+			t.Fatalf("after pointing: %v, %d fetches", f.cfg, f.fetches.Load())
+		}
+		if err := d.Restart(ctx); err != nil || f.reboots.Load() != 1 {
+			t.Fatalf("restart: %v, %d restarts", err, f.reboots.Load())
+		}
+	}
+	// Refusals are told apart from a lost session, with the phone's own code.
+	f := newRESTFake()
+	defer f.srv.Close()
+	d := newYealinkREST(f.srv.URL)
+	if err := d.SignIn(ctx, "admin", testPass); err != nil {
+		t.Fatal(err)
+	}
+	f.refuse = "/api/system/reboot"
+	if err := d.Restart(ctx); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "error_busy") {
+		t.Fatalf("refused restart: %v", err)
+	}
+	f.signedIn = false
+	if _, err := d.Read(ctx); !errors.Is(err, ErrNotSignedIn) {
+		t.Fatalf("read after the session ended: %v", err)
+	}
 }
 
 // wrongPasswordRuns builds every driver against a fake that refuses the
@@ -274,10 +376,10 @@ func wrongRuns(locked bool) []run {
 		r.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			if req.URL.Path == "/api/auth/login" {
 				r.signIns.Add(1)
-				w.Write([]byte(`{"ret":"fail","error":{"webStatus":"lock","lockTime":10}}`))
+				w.Write([]byte(`{"ret":"failed","error":{"webStatus":"lock","lockTime":10}}`))
 				return
 			}
-			w.Write([]byte(`{"ret":"success","data":{"phoneName":"T46U"}}`))
+			w.Write([]byte(`{"ret":"ok","data":{"phoneName":"T46U"}}`))
 		})
 	}
 	out = append(out, run{"yealink-new", newYealinkREST(r.srv.URL), func() int32 { return r.signIns.Load() }, r.srv.Close})

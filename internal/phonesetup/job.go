@@ -881,7 +881,7 @@ func (m *Manager) runSetup(ctx context.Context, j Job, typed string) (h *halt) {
 	m.step(id, 1, "running")
 	vals, err := drv.Read(ctx)
 	if err != nil {
-		return failed("SipDeck couldn't read this phone's settings, so it hasn't changed anything.")
+		return failed("SipDeck couldn't read this phone's settings, so it hasn't changed anything. Details: " + err.Error() + ".")
 	}
 	if !hasData(vals) {
 		return failed("The phone gave back empty settings, so SipDeck hasn't changed anything.")

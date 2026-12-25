@@ -247,6 +247,9 @@ func detectAt(ctx context.Context, base string) (Driver, Info, error) {
 		}
 		return nil, Info{}, ErrUnreachable // try the next address
 	}
+	if strings.HasPrefix(base, "http:") && strings.HasPrefix(root.location, "https:") {
+		return nil, Info{}, ErrUnreachable // its page is on https, and so should the password be
+	}
 	if r, err := w.get(ctx, "/api/common/info"); err == nil && (strings.Contains(r.body, "phoneName") || strings.Contains(r.body, "webStatus")) {
 		return finish(newYealinkREST(base), ctx)
 	}
