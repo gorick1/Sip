@@ -342,7 +342,9 @@ func (d *yealinkDriver) Write(ctx context.Context, values map[string]string) err
 	if err != nil {
 		return err
 	}
-	buf, ct := multipartFile("localcfgfile", "sipdeck.cfg", []byte(renderCfg(values)))
+	// The field is UploadName for every kind of file, as the phone's own page
+	// sends it; under any other name the phone answers "failed".
+	buf, ct := multipartFile("UploadName", "sipdeck.cfg", []byte(renderCfg(values)))
 	r, err := d.w.do(ctx, http.MethodPost, yUpload+"&maxlength="+ml, buf, map[string]string{"Content-Type": ct, "Referer": d.w.base + yConfig})
 	if err != nil {
 		return err

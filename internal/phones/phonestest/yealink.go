@@ -185,9 +185,9 @@ func (y *Yealink) Handler() http.Handler {
 				return
 			}
 			r.ParseMultipartForm(1 << 20)
-			f, _, err := r.FormFile("localcfgfile")
+			f, _, err := r.FormFile("UploadName")
 			if err != nil {
-				w.WriteHeader(http.StatusBadRequest)
+				io.WriteString(w, `<div id="_RES_INFO_">{"result":"failed"}</div>`)
 				return
 			}
 			defer f.Close()

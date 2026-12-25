@@ -38,6 +38,12 @@ func TestServletPhoneBehindRedirectIsRecognisedAndSignsIn(t *testing.T) {
 	if v, err := d.Read(ctx); err != nil || v["linekey.2.value"] != "101" {
 		t.Fatalf("read %v %v", v, err)
 	}
+	if err := d.PointAt(ctx, phones.Target{URL: "http://192.0.2.1:8088/", User: "pabcd1234", Pass: "x"}); err != nil {
+		t.Fatalf("the settings address wasn't taken: %v", err)
+	}
+	if got := y.Config()["static.auto_provision.server.url"]; got != "http://192.0.2.1:8088/" {
+		t.Fatalf("the phone holds %q", got)
+	}
 	if y.SignIns() != 1 {
 		t.Fatalf("%d sign-ins", y.SignIns())
 	}
