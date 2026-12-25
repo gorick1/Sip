@@ -157,27 +157,27 @@ func (d *gxpDriver) Write(ctx context.Context, values map[string]string) error {
 }
 
 func (d *gxpDriver) sysOp(ctx context.Context, op string) error {
-	q := url.Values{"request": {op}, "sid": {d.sid}}
-	_, err := d.w.get(ctx, "/cgi-bin/api-sys_operation?"+q.Encode())
+	form := url.Values{"request": {op}, "sid": {d.sid}}
+	_, err := d.w.do(ctx, http.MethodPost, "/cgi-bin/api-sys_operation", strings.NewReader(form.Encode()), map[string]string{"Content-Type": "application/x-www-form-urlencoded"})
 	return err
 }
 
 // PointAt writes the settings address and, when the target has a login, the
-// phone's own settings-file login (P1360 and P1361, not verified yet). The
+// phone's own settings-file login (P1360 and P1361). The
 // caller must already have saved the phone's old settings. Everything written
 // is read back; if the phone didn't keep it, the phone needs the reset path.
 func (d *gxpDriver) PointAt(ctx context.Context, t Target) error {
 	if d.sid == "" {
 		return ErrNotSignedIn
 	}
-	vals := map[string]string{"P237": t.URL}
+	vals := map[string]string{"P237": t.URL, "P212": "1"} // P212: fetch by HTTP, not TFTP or HTTPS
 	if t.User != "" {
 		vals["P1360"], vals["P1361"] = t.User, t.Pass
 	}
 	if err := d.Write(ctx, vals); err != nil {
 		return err
 	}
-	codes := []string{"P237"}
+	codes := []string{"P237", "P212"}
 	if t.User != "" {
 		codes = append(codes, "P1360", "P1361")
 	}
@@ -187,10 +187,10 @@ func (d *gxpDriver) PointAt(ctx context.Context, t Target) error {
 	}
 	// A phone may hide a stored password (blank or all stars) when read back.
 	hidden := strings.Trim(got["P1361"], "*") == ""
-	if trimScheme(got["P237"]) != trimScheme(t.URL) || (t.User != "" && (got["P1360"] != t.User || (!hidden && got["P1361"] != t.Pass))) {
+	if trimScheme(got["P237"]) != trimScheme(t.URL) || (got["P212"] != "" && got["P212"] != "1") || (t.User != "" && (got["P1360"] != t.User || (!hidden && got["P1361"] != t.Pass))) {
 		return fmt.Errorf("%w: This phone needs the reset path.", ErrUnexpected)
 	}
-	return d.sysOp(ctx, "PROVISION")
+	return d.sysOp(ctx, "PROV")
 }
 
 func trimScheme(s string) string {

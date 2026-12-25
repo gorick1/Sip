@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -511,5 +512,38 @@ func TestUntrustedAddressWithWrongMACNeverReachesPointAt(t *testing.T) {
 	r.wait(id, func(j Job) bool { return j.Need == "own-password" })
 	if n, _, _ := r.drv.count(); n != 0 {
 		t.Fatalf("%d sign-ins with a password SipDeck held", n)
+	}
+}
+
+// movedPBX still lists the phone's old registration after it restarts; a new
+// one appears only once fresh is set.
+type movedPBX struct{ fresh atomic.Bool }
+
+func (*movedPBX) Apply(context.Context) (*pbx.ApplyResult, error) { return &pbx.ApplyResult{}, nil }
+func (p *movedPBX) Contacts(context.Context) ([]pbx.Contact, error) {
+	reg := "old 100"
+	if p.fresh.Load() {
+		reg = "new 200"
+	}
+	return []pbx.Contact{{Endpoint: "100", Status: "Reachable", IP: testIP, Reg: reg}}, nil
+}
+
+func TestOldRegistrationIsNotConnected(t *testing.T) {
+	for _, fresh := range []bool{false, true} {
+		r := newRig(t, true)
+		p := &movedPBX{}
+		r.m.PBX = p
+		r.m.ConnectWait = 300 * time.Millisecond
+		restarted := r.drv.onRestart
+		r.drv.onRestart = func() { restarted(); p.fresh.Store(fresh) }
+		r.setShared(rightPW)
+		id, err := r.m.Start(Request{DiscoveredID: discID, ExtensionID: r.ext.ID, NoLinePassword: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[bool]string{true: "done", false: "failed"}[fresh]
+		if j := r.wait(id, func(j Job) bool { return j.State == "done" || j.State == "failed" }); j.State != want {
+			t.Errorf("new registration %v: %s %q, want %s", fresh, j.State, j.Error, want)
+		}
 	}
 }

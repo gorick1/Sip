@@ -246,3 +246,23 @@ func TestParkKeyUsesCurrentCode(t *testing.T) {
 		t.Errorf("park off should leave an empty key:\n%s", out)
 	}
 }
+
+func TestOldServersAreCleared(t *testing.T) {
+	out, _ := Render(input("grandstream"))
+	for _, p := range []string{"P48", "P2312", "P2333"} {
+		if !strings.Contains(out, "<"+p+"></"+p+">") {
+			t.Errorf("grandstream: %s isn't cleared", p)
+		}
+	}
+	in := input("grandstream")
+	in.Settings = map[string]string{"web_ui": "0"}
+	if out, _ = Render(in); !strings.Contains(out, "<P1650>2</P1650>") {
+		t.Error("grandstream: the web page isn't turned off")
+	}
+	out, _ = Render(input("yealink"))
+	for _, l := range []string{"account.1.sip_server.2.address = \n", "account.1.outbound_proxy_enable = 0\n"} {
+		if !strings.Contains(out, l) {
+			t.Errorf("yealink: missing %q", l)
+		}
+	}
+}

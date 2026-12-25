@@ -283,6 +283,10 @@ func yealink(in Input) string {
 	w("account.1.sip_server.1.address", in.Server)
 	w("account.1.sip_server.1.port", strconv.Itoa(in.Port))
 	w("account.1.sip_server.1.expires", "300")
+	// A second server or a proxy left from the old phone system would take
+	// the line back there.
+	w("account.1.sip_server.2.address", "")
+	w("account.1.outbound_proxy_enable", "0")
 	w("account.1.subscribe_mwi", "1")
 	w("account.1.subscribe_mwi_to_vm", "1")
 	w("account.1.blf.blf_list_uri", "")
@@ -436,6 +440,11 @@ func grandstream(in Input) string {
 	set(271, "1")
 	set(270, e.Name)
 	set(47, fmt.Sprintf("%s:%d", in.Server, in.Port))
+	// A second server or a proxy left from the old phone system would take
+	// the line back there: outbound proxy, second server, backup proxy.
+	set(48, "")
+	set(2312, "")
+	set(2333, "")
 	set(35, e.Number)
 	set(36, e.Number)
 	set(34, e.Secret)
@@ -477,7 +486,7 @@ func grandstream(in Input) string {
 		set(122, map[string]string{"12": "0", "24": "1"}[v])
 	}
 	if v, ok := s["web_ui"]; ok {
-		set(1650, map[string]string{"1": "0", "0": "1"}[v]) // 1 = disable web access
+		set(1650, map[string]string{"1": "0", "0": "2"}[v]) // 0 = HTTPS, 1 = HTTP, 2 = off
 	}
 	if v, ok := s["call_waiting"]; ok {
 		set(91, map[string]string{"1": "0", "0": "1"}[v]) // 1 = disable call waiting

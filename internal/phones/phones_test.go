@@ -122,6 +122,8 @@ type gxpFake struct {
 	dropAuth bool
 	stored   map[string]string
 	writes   atomic.Int32
+	mu       sync.Mutex
+	ops      []string // system operations, sent the way the phone's page does
 }
 
 func newGXPFake() *gxpFake {
@@ -138,7 +140,14 @@ func newGXPFake() *gxpFake {
 		}
 		w.Write([]byte(`{"response":"success"}`))
 	})
-	mux.HandleFunc("/cgi-bin/api-sys_operation", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{"response":"success"}`)) })
+	mux.HandleFunc("/cgi-bin/api-sys_operation", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			f.mu.Lock()
+			f.ops = append(f.ops, r.FormValue("request"))
+			f.mu.Unlock()
+		}
+		w.Write([]byte(`{"response":"success"}`))
+	})
 	mux.HandleFunc("/cgi-bin/dologin", func(w http.ResponseWriter, r *http.Request) {
 		f.signIns.Add(1)
 		r.ParseForm()
@@ -462,5 +471,27 @@ func TestRedirectNotFollowed(t *testing.T) {
 	defer mu.Unlock()
 	if rep.status != http.StatusTemporaryRedirect || posts != 1 || all != 1 {
 		t.Fatalf("status %d, %d posts, %d requests", rep.status, posts, all)
+	}
+}
+
+func TestGXPPointAtUsesHTTPAndThePagesOwnRequests(t *testing.T) {
+	f := newGXPFake()
+	defer f.srv.Close()
+	d := newGXP(f.srv.URL)
+	ctx := context.Background()
+	if err := d.SignIn(ctx, "admin", testPass); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.PointAt(ctx, Target{URL: "http://192.0.2.1:8088/", User: "pabcd1234", Pass: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Restart(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if f.stored["P212"] != "1" {
+		t.Errorf("settings are fetched by %q, want 1 (HTTP)", f.stored["P212"])
+	}
+	if ops := strings.Join(f.ops, " "); !strings.HasSuffix(ops, "PROV REBOOT") {
+		t.Errorf("operations: %s", ops)
 	}
 }

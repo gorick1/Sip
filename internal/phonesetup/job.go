@@ -985,6 +985,7 @@ func (m *Manager) runSetup(ctx context.Context, j Job, typed string) (h *halt) {
 			}
 		}()
 	}
+	before := m.registrations(ctx)
 	var notConfirmed error
 	err = drv.PointAt(ctx, phones.Target{URL: m.FileURL(vendor), User: lg.user, Pass: lg.pass})
 	switch {
@@ -1024,7 +1025,20 @@ func (m *Manager) runSetup(ctx context.Context, j Job, typed string) (h *halt) {
 		}
 	}
 	restartedAt := time.Now()
-	return m.waitConnected(ctx, id, t, restartedAt, notConfirmed != nil, 3)
+	return m.waitConnected(ctx, id, t, restartedAt, notConfirmed != nil, 3, before)
+}
+
+// registrations are the ones Asterisk holds now, by pbx.Contact.Reg.
+func (m *Manager) registrations(ctx context.Context) map[string]bool {
+	out := map[string]bool{}
+	if cs, err := m.PBX.Contacts(ctx); err == nil {
+		for _, c := range cs {
+			if c.Reg != "" {
+				out[c.Reg] = true
+			}
+		}
+	}
+	return out
 }
 
 const msgNeedsReset = "This phone needs a reset. Use Set it up with a reset below."
@@ -1032,7 +1046,9 @@ const msgNeedsReset = "This phone needs a reset. Use Set it up with a reset belo
 // waitConnected waits for the phone's first settings fetch after restartedAt
 // (which ends the step at fetchStep), then for Asterisk to hold a contact for
 // the extension at the phone's own address (which ends the step after it).
-func (m *Manager) waitConnected(ctx context.Context, id string, t target, restartedAt time.Time, needOwnFile bool, fetchStep int) *halt {
+// A registration already there before setup doesn't count: Asterisk keeps one
+// for up to an hour after the phone has gone to another phone system.
+func (m *Manager) waitConnected(ctx context.Context, id string, t target, restartedAt time.Time, needOwnFile bool, fetchStep int, before map[string]bool) *halt {
 	deadline := time.Now().Add(m.connectWait())
 	fetchedAfter := false
 	for {
@@ -1057,7 +1073,7 @@ func (m *Manager) waitConnected(ctx context.Context, id string, t target, restar
 		if fetchedAfter {
 			if cs, err := m.PBX.Contacts(ctx); err == nil {
 				for _, c := range cs {
-					if c.Endpoint == t.ext.Number && pbx.ContactUp(c.Status) && c.IP != "" && c.IP == phoneIP {
+					if c.Endpoint == t.ext.Number && pbx.ContactUp(c.Status) && c.IP != "" && c.IP == phoneIP && !before[c.Reg] {
 						m.step(id, fetchStep+1, "done")
 						return nil
 					}
@@ -1124,12 +1140,13 @@ func (m *Manager) runReset(ctx context.Context, j Job) *halt {
 	if err := m.applied(ctx); err != nil {
 		return failed("SipDeck couldn't apply the changes: " + plain(err))
 	}
+	before := m.registrations(ctx)
 	startedAt := time.Now()
 	m.Store.Update(false, func(st *store.State) error {
 		provision.OpenWindow(st, t.mac, t.ip, startedAt) // ARP covers a changed address
 		return nil
 	})
-	if h := m.waitConnected(ctx, id, t, startedAt, false, 0); h != nil {
+	if h := m.waitConnected(ctx, id, t, startedAt, false, 0, before); h != nil {
 		m.closeWindow(t.mac)
 		return h
 	}
@@ -1160,7 +1177,7 @@ func plain(err error) string {
 // touched are the settings PointAt writes, by vendor.
 var touched = map[string][]string{
 	"yealink":     {"static.auto_provision.server.url", "static.auto_provision.server.username", "static.auto_provision.server.password"},
-	"grandstream": {"P237", "P1360", "P1361"},
+	"grandstream": {"P237", "P212", "P1360", "P1361"},
 }
 
 // friendly says in plain words which setting a phone key is.
@@ -1171,6 +1188,8 @@ func friendly(k string) string {
 		return "the settings login name"
 	case strings.Contains(l, "pass"), k == "P1361":
 		return "the settings login password"
+	case k == "P212":
+		return "how it fetches settings"
 	}
 	return "the settings address"
 }

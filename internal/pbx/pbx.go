@@ -4,6 +4,7 @@ package pbx
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -189,6 +190,8 @@ type Contact struct {
 	RTT       string `json:"rtt_ms"`
 	UserAgent string `json:"user_agent"`
 	IP        string `json:"ip"`
+	// Reg changes each time the phone registers. Blank if Asterisk didn't say.
+	Reg string `json:"-"`
 }
 
 func (p *PBX) Contacts(ctx context.Context) ([]Contact, error) {
@@ -202,6 +205,7 @@ func (p *PBX) Contacts(ctx context.Context) ([]Contact, error) {
 			continue
 		}
 		c := Contact{Endpoint: e["Endpoint"], URI: e["Uri"], Status: e["Status"], UserAgent: e["UserAgent"], IP: e["ViaAddress"]}
+		c.Reg = strings.Trim(cmp.Or(e["CallID"], e["CallId"])+" "+cmp.Or(e["RegExpire"], e["ExpirationTime"]), " ")
 		if rtt := e["RoundtripUsec"]; rtt != "" && rtt != "N/A" && len(rtt) > 3 {
 			c.RTT = rtt[:len(rtt)-3]
 		}

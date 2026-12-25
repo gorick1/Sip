@@ -8,7 +8,7 @@ import { isNew, markSeen, wasSeen, callerName } from './voicemail.js';
 const clock = (s) => (s >= 3600 ? `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`);
 
 // The numbers with at least one phone or app signed in.
-export const connected = (s) => new Set((s.contacts || []).filter((x) => /avail|reachable|unknown|created/i.test(x.status)).map((x) => x.endpoint));
+export const connected = (s) => new Set((s.contacts || []).filter((x) => /^(avail|reachable|unknown|created)/i.test(x.status)).map((x) => x.endpoint));
 
 function otherEnd(call, me) {
   const named = me.connected_label || me.connected_name || prettyNumber(me.connected);
