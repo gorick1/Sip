@@ -1068,6 +1068,24 @@ def intercom(h):
     if b:
         b.pick_up()
     check(b and c.up() and talking(b, c), "and they can talk")
+    h.tidy("intercom")
+    w = h.web
+    w.do("POST", "pagegroups", {"name": "Upstairs", "number": "7002", "members": [h.ext["201"], h.ext["202"], h.ext["203"]], "duplex": True, "beep": True})
+    w.do("POST", "pagegroups", {"name": "Only 203", "number": "7003", "members": [h.ext["203"]], "duplex": True, "beep": True})
+    w.apply()
+    for n in ("7002", "*807002"):
+        c = h.phone["203"].dial(n)
+        got = [h.phone[x].rings() for x in ("201", "202")]
+        check(all(got), f"203 dials {n}: the others in the page group are called", got)
+        for b in got:
+            if b:
+                b.pick_up()
+        time.sleep(1)
+        voices = [round(share(b.fresh(1), c.freq), 3) for b in got if b]
+        check(c.state == "up" and len(voices) == 2 and all(x > 0.1 for x in voices), "they hear 203, and the page stays up", (c.state, voices))
+        h.tidy(f"page with {n}")
+    c = h.phone["203"].dial("7003")
+    check(c.hears_clip("vm-nobodyavail", wait=8), "203 pages a group with nobody else in it: it's told nobody is available")
 
 
 def one_alert(h, before, title, says, never=(), seconds=3):

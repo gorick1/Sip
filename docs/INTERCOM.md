@@ -16,10 +16,13 @@ key type and a **+ Intercom for every extension** button.
 **Intercom & paging → New page group**: a name, a number (e.g. `800`) and the
 phones in it. Dial the number and your voice comes out of every phone at once.
 
+- The intercom code followed by the group's number (`*80800`) pages the group
+  too, so an intercom button carried over from another system still works.
 - **Two-way**: everyone can talk back (a house intercom). Off = announce only.
 - **Beep first**: a short tone before you speak.
 - **Skip phones on a call**: otherwise phones that support it break in.
 - Phones on do-not-disturb, and the phone you page from, are left out.
+  If that leaves nobody, you hear *Nobody is available* and the call ends.
 - **Play a recording…** plays a saved recording through the group — make one
   in Voice studio (“Dinner’s ready!”).
 - A page group is also a call destination, so an inbound route or a call-menu

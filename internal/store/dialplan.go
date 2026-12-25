@@ -39,6 +39,11 @@ func (st *State) WhatHappens(number, from string) DialResult {
 					return DialResult{Kind: "intercom", Name: e.Name}
 				}
 			}
+			for _, g := range st.PageGroups {
+				if g.Number == rest && !st.CodeTaken(number) {
+					return DialResult{Kind: "page", Name: g.Name}
+				}
+			}
 		}
 	}
 	for _, a := range st.HAActions {

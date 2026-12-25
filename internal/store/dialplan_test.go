@@ -9,6 +9,7 @@ func TestWhatHappens(t *testing.T) {
 	st := &State{
 		Extensions: []Extension{{ID: "k", Number: "100", Name: "Kitchen", Outbound: true}, {ID: "g", Number: "102", Name: "Garage"},
 			{ID: "o", Number: "101", Name: "Office", Outbound: true, CallerIDNum: "15550009999"}},
+		PageGroups:   []PageGroup{{Number: "800", Name: "House"}},
 		RingGroups:   []RingGroup{{Number: "600", Name: "Everyone"}},
 		FeatureCodes: []FeatureCode{{Code: "*97", Name: "My voicemail", Action: "vm_own", Enabled: true}, {Code: "*80", Name: "Intercom", Action: "intercom", Enabled: true}, {Code: "*43", Name: "Echo"}},
 		Trunks: []Trunk{{ID: "t1", Name: "Telnyx", Enabled: true, E164: true, CallerIDNum: "15551234567"}, {ID: "t2", Name: "Backup", Enabled: true},
@@ -28,6 +29,7 @@ func TestWhatHappens(t *testing.T) {
 		{"600", "", DialResult{Kind: "group", Name: "Everyone"}},
 		{"*97", "", DialResult{Kind: "code", Name: "My voicemail"}},
 		{"*80100", "", DialResult{Kind: "intercom", Name: "Kitchen"}},
+		{"*80800", "", DialResult{Kind: "page", Name: "House"}},
 		{"*43", "", DialResult{Kind: "none"}}, // switched off
 		{"5552223333", "k", DialResult{Kind: "outside", Name: "US", RouteID: "us", Lines: []string{"Telnyx", "Backup"}, Sends: "+15552223333", CallerID: "15551234567"}},
 		{"15552223333", "o", DialResult{Kind: "outside", Name: "US", RouteID: "us", Lines: []string{"Telnyx", "Backup"}, Sends: "+15552223333", CallerID: "15550009999"}},

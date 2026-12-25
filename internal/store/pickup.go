@@ -2,6 +2,22 @@ package store
 
 import "strings"
 
+// CodeTaken reports whether an enabled star code or a Home Assistant button
+// has this exact code.
+func (s *State) CodeTaken(code string) bool {
+	for _, f := range s.FeatureCodes {
+		if f.Enabled && f.Code == code {
+			return true
+		}
+	}
+	for _, a := range s.HAActions {
+		if a.Code == code {
+			return true
+		}
+	}
+	return false
+}
+
 // PickupNumbers lists the numbers that pick up the call ringing one
 // extension, best first: <pickup code><ext>, then **<ext> (Grandstream's
 // default). A number is left out when an enabled star code or Home Assistant

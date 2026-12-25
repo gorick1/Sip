@@ -94,6 +94,7 @@ func TestRenderSample(t *testing.T) {
 		"exten => _*80X.,1,Gosub(sipdeck-intercom,s,1(${FILTER(0-9,${EXTEN:3})}))", "Dial(PJSIP/${ARG1},20,b(sipdeck-autoanswer^s^1))",
 		"Call-Info)=<uri>\\;answer-after=0", "exten => 800,1,Goto(sipdeck-page-", "Set(PG=${PG}&PJSIP/101)",
 		"Page(${PG:1},idb(sipdeck-autoanswer^s^1),20)", "Page(${PG:1},ib(sipdeck-autoanswer^s^1)A(${SIPDECK_ANNOUNCE})n,20)",
+		"exten => *80800,1,Goto(sipdeck-page-",                                                                  // the group's number after the intercom code
 		"GotoIf($[\"${SIPDECK_MUSIC}\" != \"\"]?music)", "n(music),Page(${PG:1},ib(sipdeck-autoanswer^s^1),20)", // one-way in a two-way group
 		"exten => *901,1,Answer()", "/ha,",
 		// follow-me, screening, new feature codes

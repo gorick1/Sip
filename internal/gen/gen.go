@@ -500,6 +500,13 @@ exten => s,1,NoOp(SipDeck dial ${ARG1})
 			// The code is a prefix: *80 then the extension, e.g. *80101.
 			fmt.Fprintf(&b, "; %s\nexten => _%sX.,1,Gosub(sipdeck-intercom,s,1(${FILTER(0-9,${EXTEN:%d})}))\n same => n,Hangup()\n",
 				v(f.Name), strict(f.Code), len(f.Code))
+			// A page group's number after the code pages the group: buttons
+			// carried over from another system often dial it that way.
+			for _, g := range r.st.PageGroups {
+				if c := f.Code + g.Number; !r.st.CodeTaken(c) {
+					fmt.Fprintf(&b, "exten => %s,1,Goto(sipdeck-page-%s,s,1)\n", strict(c), strict(g.ID))
+				}
+			}
 			continue
 		case "dest":
 			lines = r.dest(*f.Dest, agi)
@@ -1145,7 +1152,7 @@ func (r *renderer) pageContexts(b *strings.Builder) {
 		fmt.Fprintf(b, " same => n,Page(${PG:1},%s,20)\n same => n,Hangup()\n", opts)
 		fmt.Fprintf(b, " same => n(ann),Answer()\n same => n,Page(${PG:1},%sA(${SIPDECK_ANNOUNCE})n,20)\n same => n,Hangup()\n", annOpts)
 		fmt.Fprintf(b, " same => n(music),Page(${PG:1},%s,20)\n same => n,Hangup()\n", annOpts)
-		b.WriteString(" same => n(none),Playback(beeperr)\n same => n,Hangup()\n\n")
+		b.WriteString(" same => n(none),Playback(beeperr&vm-nobodyavail)\n same => n,Hangup()\n\n")
 	}
 }
 
