@@ -151,6 +151,11 @@ func (d *yealinkDriver) Identify(ctx context.Context) (Info, error) {
 	if err != nil {
 		return Info{}, err
 	}
+	if first(reRSAN, r.body) == "" { // it keeps its details on the login form
+		if r, err = d.w.get(ctx, yLoginForm); err != nil {
+			return Info{}, err
+		}
+	}
 	m := first(reModel, r.body)
 	if m == "" && first(reRSAN, r.body) == "" {
 		return Info{}, fmt.Errorf("%w: not a Yealink web page", ErrUnexpected)

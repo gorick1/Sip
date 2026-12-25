@@ -24,6 +24,9 @@ import (
 type Yealink struct {
 	Password string // the web password it accepts
 	Model    string
+	// FormOnly makes "/" send visitors to the login form over https, and
+	// /api/common/info answer without a name, as firmware 66.86 does.
+	FormOnly bool
 
 	mu       sync.Mutex
 	key      *rsa.PrivateKey
@@ -117,11 +120,33 @@ func (y *Yealink) decrypt(r *http.Request) string {
 func (y *Yealink) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if y.FormOnly {
+			switch {
+			case r.URL.Path == "/api/common/info":
+				io.WriteString(w, `{"ret":"failed","data":false,"error":{"webStatus":"noauth"}}`)
+			case r.URL.Path == "/":
+				w.Header().Set("Location", "https://"+r.Host+"/servlet?m=mod_listener&p=login&q=loginForm&jumpto=status")
+				w.WriteHeader(http.StatusFound)
+			default:
+				http.NotFound(w, r)
+			}
+			return
+		}
 		http.SetCookie(w, &http.Cookie{Name: "JSESSIONID", Value: "fakesession", Path: "/"})
 		io.WriteString(w, y.page())
 	})
 	mux.HandleFunc("/servlet", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
+		if y.FormOnly {
+			if r.TLS == nil {
+				w.Header().Set("Location", "https://"+r.Host+r.URL.RequestURI())
+				w.WriteHeader(http.StatusFound)
+				return
+			}
+			if q.Get("q") == "loginForm" {
+				http.SetCookie(w, &http.Cookie{Name: "JSESSIONID", Value: "fakesession", Path: "/"})
+			}
+		}
 		y.mu.Lock()
 		defer y.mu.Unlock()
 		switch {

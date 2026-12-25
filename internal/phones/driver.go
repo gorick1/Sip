@@ -121,8 +121,9 @@ func newWeb(base string, timeout time.Duration) *web {
 }
 
 type reply struct {
-	status int
-	body   string
+	status   int
+	body     string
+	location string // where a redirect points
 }
 
 // do sends one request. Transport errors become ErrUnreachable with no URL or
@@ -145,7 +146,7 @@ func (w *web) do(ctx context.Context, method, path string, body io.Reader, hdr m
 	if err != nil {
 		return reply{}, ErrUnreachable
 	}
-	return reply{resp.StatusCode, string(b)}, nil
+	return reply{resp.StatusCode, string(b), resp.Header.Get("Location")}, nil
 }
 
 func (w *web) get(ctx context.Context, path string) (reply, error) {
@@ -170,8 +171,9 @@ func (w *web) cookie(name string) string {
 // otherwise (for phones whose web page was moved, and for testing).
 var HTTPPort, HTTPSPort = 80, 443
 
-// Timeout for each request while looking for a phone.
-const detectTimeout = 3 * time.Second
+// Timeout for each request while looking for a phone. Desk phones are slow at
+// https: about a second a request when idle, several when busy.
+const detectTimeout = 8 * time.Second
 
 // Detect finds out which web interface the phone at ip speaks and returns its
 // driver and what it says about itself. It sends no password.
@@ -221,8 +223,27 @@ func detectAt(ctx context.Context, base string) (Driver, Info, error) {
 	if r, err := w.get(ctx, "/manager?action=product"); err == nil && r.status == 200 && strings.Contains(r.body, "Product=") {
 		return finish(newGAC(base), ctx)
 	}
-	if r, err := w.get(ctx, "/"); err == nil && strings.Contains(r.body, "g_rsa_n") {
+	// A page that didn't answer says nothing about the kind of phone, so it
+	// ends the search here rather than letting a later check guess.
+	root, err := w.get(ctx, "/")
+	if err != nil {
+		return nil, Info{}, err
+	}
+	if strings.Contains(root.body, "g_rsa_n") {
 		return finish(newYealink(base), ctx)
+	}
+	// Later servlet firmware sends "/" to its login form, over https. It also
+	// answers /api/common/info, so this must be settled before the newer web
+	// interface is considered.
+	if strings.Contains(root.location, "/servlet?") {
+		r, err := w.get(ctx, yLoginForm)
+		if err != nil {
+			return nil, Info{}, err
+		}
+		if strings.Contains(r.body, "g_rsa_n") {
+			return finish(newYealink(base), ctx)
+		}
+		return nil, Info{}, ErrUnreachable // try the next address
 	}
 	if r, err := w.get(ctx, "/api/common/info"); err == nil && (strings.Contains(r.body, "phoneName") || strings.Contains(r.body, "webStatus")) {
 		return finish(newYealinkREST(base), ctx)

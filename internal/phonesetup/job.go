@@ -305,7 +305,9 @@ func newSteps(names ...string) []Step {
 func (m *Manager) passHash(mac, pass string) string {
 	m.init()
 	h := hmac.New(sha256.New, m.key)
-	h.Write([]byte(mac + "\x00" + pass))
+	// The version goes up when a sign-in bug may have had right passwords
+	// refused, so passwords recorded before the fix can be tried again.
+	h.Write([]byte("v2\x00" + mac + "\x00" + pass))
 	return hex.EncodeToString(h.Sum(nil))
 }
 
