@@ -69,6 +69,8 @@ var (
 	// be read back (for example because it restarted on its own). It is also an
 	// ErrUnexpected.
 	ErrNotConfirmed = errors.New("the phone didn't confirm its new settings address")
+	// ErrRefused means the phone said no to a settings upload.
+	ErrRefused      = fmt.Errorf("%w: the phone refused the settings", ErrUnexpected)
 	errNotSupported = fmt.Errorf("%w: this phone can't be changed from here yet", ErrUnexpected)
 )
 

@@ -44,7 +44,7 @@ var (
 	reRSAE  = regexp.MustCompile(`g_rsa_e\s*=\s*"([0-9A-Fa-f]+)"`)
 	reModel = regexp.MustCompile(`g_phonetype\s*=\s*"([^"]+)"`)
 	reFirm  = regexp.MustCompile(`g_strFirmware\s*=\s*"([^"]+)"`)
-	reRes   = regexp.MustCompile(`(?s)<div id="_RES_INFO_">(.*?)</div>`)
+	reRes   = regexp.MustCompile(`(?s)<div id="_RES_INFO_"[^>]*>(.*?)</div>`)
 )
 
 func first(re *regexp.Regexp, s string) string {
@@ -354,13 +354,42 @@ func (d *yealinkDriver) Write(ctx context.Context, values map[string]string) err
 	if r.status != 200 {
 		return fmt.Errorf("%w: the settings upload answered %d", ErrUnexpected, r.status)
 	}
-	if info := resInfo(r.body); info != nil {
-		s := strings.ToLower(str(firstNonNil(info["status"], info["result"])))
-		if s != "" && !successWords[s] {
-			return fmt.Errorf("%w: the phone refused the settings", ErrUnexpected)
+	return judgeUpload(r.body)
+}
+
+var refusedWords = map[string]bool{"fail": true, "failed": true, "error": true, "false": true, "large": true, "noparam": true}
+
+// judgeUpload reads the phone's answer to a settings upload the way its own
+// page does: only a clear "no" is a refusal. Other words, and a status of 0,
+// also come with uploads that worked.
+func judgeUpload(body string) error {
+	info := resInfo(body)
+	if info == nil {
+		return nil
+	}
+	if strings.EqualFold(str(info["authstatus"]), "none") {
+		return ErrNotSignedIn
+	}
+	for _, k := range []string{"result", "status"} {
+		if w := strings.ToLower(str(info[k])); refusedWords[w] {
+			return fmt.Errorf("%w (%s: %s)", ErrRefused, k, w)
 		}
 	}
 	return nil
+}
+
+// Phones can take a moment to show a setting they just accepted.
+var readBackWait = 2 * time.Second
+
+// kept says whether the phone's settings show the new address and user name.
+// A user name the phone hides or leaves out can't be checked; one that is
+// plainly another is a no.
+func kept(got map[string]string, t Target) bool {
+	if strings.TrimRight(got["static.auto_provision.server.url"], "/") != strings.TrimRight(t.URL, "/") {
+		return false
+	}
+	u := got["static.auto_provision.server.username"]
+	return t.User == "" || u == t.User || strings.Trim(u, "*") == ""
 }
 
 func firstNonNil(vs ...any) any {
@@ -386,14 +415,27 @@ func (d *yealinkDriver) PointAt(ctx context.Context, t Target) error {
 	}
 	// Confirm by reading back. The phone leaves passwords out of its export,
 	// so the address and user name are what can be checked.
-	got, err := d.Read(ctx)
-	if err != nil {
-		return fmt.Errorf("%w: %w", ErrUnexpected, ErrNotConfirmed)
+	for try := 0; ; try++ {
+		got, err := d.Read(ctx)
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrUnexpected, ErrNotConfirmed)
+		}
+		if kept(got, t) {
+			break
+		}
+		if try == 2 {
+			return fmt.Errorf("%w: the phone didn't keep its new settings address", ErrUnexpected)
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("%w: %w", ErrUnexpected, ErrNotConfirmed)
+		case <-time.After(readBackWait):
+		}
 	}
-	if got["static.auto_provision.server.url"] != t.URL || (t.User != "" && got["static.auto_provision.server.username"] != t.User) {
-		return fmt.Errorf("%w: the phone didn't keep its new settings address", ErrUnexpected)
-	}
-	return d.refetch(ctx)
+	// The phone has its new address, and fetches from it when it restarts too:
+	// being unable to ask for that now is no reason to undo anything.
+	d.refetch(ctx)
+	return nil
 }
 
 // actionURI uses HTTP Basic and the phone's Action URI allow list. A 401 here

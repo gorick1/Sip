@@ -1002,14 +1002,17 @@ func (m *Manager) runSetup(ctx context.Context, j Job, typed string) (h *halt) {
 	case errors.Is(err, phones.ErrNotConfirmed):
 		notConfirmed = err
 	default:
+		m.log().Warn("phone setup: the phone's new settings address wasn't accepted", "mac", t.mac, "ip", t.ip, "reason", err.Error())
 		ok, left := m.revert(ctx, drv, saved)
 		switch {
+		case errors.Is(err, phones.ErrRefused):
+			return failed("The phone refused its new settings address." + revertNote(ok, left) + " Details: " + err.Error() + ".")
 		case strings.Contains(err.Error(), "reset path"):
 			return failed(msgNeedsReset + revertNote(ok, left))
 		case errors.Is(err, phones.ErrUnreachable), errors.Is(err, phones.ErrNotSignedIn):
 			return failed(msgUnreachable)
 		}
-		return failed("The phone didn't keep its new settings address." + revertNote(ok, left))
+		return failed("The phone didn't keep its new settings address." + revertNote(ok, left) + " Details: " + err.Error() + ".")
 	}
 	m.step(id, 2, "done")
 
