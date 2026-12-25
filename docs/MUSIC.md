@@ -39,7 +39,9 @@ Assistant show) and choose a page group from **Intercom & paging**. Within a
 few seconds it shows **Ready** here and appears in Music Assistant.
 
 When music starts, SipDeck pages the group; the phones answer on speaker and
-the music plays until it stops, or until it has been paused for a minute.
+the music plays until it stops or is paused. A pause hangs up the phones;
+playing again pages them again. Music is one-way: the phones' microphones
+aren't heard, even if the page group is set to two-way for intercom use.
 The group's settings apply: phones on a call are left alone if the group
 skips busy phones, and do-not-disturb is respected. Volume follows Music
 Assistant's volume slider, over a smaller range than on a hi-fi speaker so

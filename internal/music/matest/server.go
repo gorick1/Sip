@@ -82,6 +82,18 @@ func (s *Server) Start(httpAddr, slimAddr string) error {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{"players": s.Players(), "commands": s.Commands()})
 	})
+	// POST /queue?player=<name>&cmd=pause: someone using Music Assistant.
+	mux.HandleFunc("POST /queue", func(w http.ResponseWriter, r *http.Request) {
+		for _, p := range s.Players() {
+			if p.Name == r.FormValue("player") {
+				if _, e := s.command("player_queues/"+r.FormValue("cmd"), map[string]any{"queue_id": PlayerID(p.ID)}); e != "" {
+					http.Error(w, e, http.StatusBadRequest)
+				}
+				return
+			}
+		}
+		http.Error(w, "no such player", http.StatusNotFound)
+	})
 	go http.Serve(s.httpLn, mux)
 	go s.acceptSlim()
 	return nil
@@ -213,7 +225,11 @@ func (s *Server) strm(p *player, cmd byte, uri string, offset int) {
 	b := []byte{cmd, '3', 'p', '1', '5', '1', '1', 200, '0', 0, '0', 0x20, 20, 0}
 	b = binary.BigEndian.AppendUint32(b, 0)
 	b = binary.BigEndian.AppendUint16(b, uint16(pn))
-	b = append(b, net.ParseIP(host).To4()...)
+	ip := net.ParseIP(host).To4()
+	if ip == nil {
+		ip = net.IPv4zero.To4() // listening everywhere: the player uses the server's address
+	}
+	b = append(b, ip...)
 	if cmd == 's' {
 		req := "GET /audio?uri=" + urlEscape(uri) + "&offset=" + strconv.Itoa(offset) + " HTTP/1.0\r\nHost: " + s.httpLn.Addr().String() + "\r\n\r\n"
 		b = append(b, req...)

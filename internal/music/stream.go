@@ -244,14 +244,11 @@ func (l *limitWriter) Write(b []byte) (int, error) {
 // ---- the output: one per player, real-time, shared by consecutive tracks ----
 
 // output plays frames to the sink every 20 ms. The sink (e.g. a page to the
-// phones) stays up across tracks and short pauses, and is stopped after
-// IdleHangup of silence or PauseHangup of pause.
+// phones) stays up across tracks, and is stopped after idleHangup of silence
+// or PauseHangup of pause.
 func (p *Player) output(ctx context.Context) {
 	const idleHangup = 3 * time.Second
-	pauseHangup := p.PauseHangup
-	if pauseHangup == 0 {
-		pauseHangup = time.Minute
-	}
+	const heldHangup = time.Minute // a new stream that never starts
 	silence := make([]byte, p.frameBytes())
 	active := false
 	var lastAudio, pausedAt time.Time
@@ -279,13 +276,16 @@ func (p *Player) output(ctx context.Context) {
 			next = time.Now() // fell far behind (machine was busy): don't burst
 		}
 		p.mu.Lock()
-		paused := p.state == "paused"
+		paused, limit := p.state == "paused", p.PauseHangup
+		if p.held {
+			limit = max(limit, heldHangup)
+		}
 		p.mu.Unlock()
 		if paused {
 			if pausedAt.IsZero() {
 				pausedAt = time.Now()
 			}
-			if active && time.Since(pausedAt) > pauseHangup {
+			if active && time.Since(pausedAt) >= limit {
 				stopSink()
 			} else if active {
 				p.Sink.Write(silence)

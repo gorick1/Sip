@@ -41,7 +41,8 @@ type Player struct {
 	FFmpeg string
 	Sink   Sink
 	Log    *slog.Logger
-	// PauseHangup is how long a pause may last before the sink is stopped.
+	// PauseHangup is how long a pause may last before the sink is stopped;
+	// 0 stops it at once.
 	PauseHangup time.Duration
 	// FixedVolume ignores Music Assistant's volume (hold music, ringtones).
 	FixedVolume bool
@@ -56,6 +57,7 @@ type Player struct {
 	gain      float64 // 0..1+
 	connected bool
 	state     string // idle|playing|paused
+	held      bool   // paused only until the server starts the new stream
 	start     time.Time
 	out       chan frame
 	flushed   chan struct{}
@@ -342,6 +344,7 @@ func (p *Player) volume() float64 {
 func (p *Player) pause(on bool) {
 	p.mu.Lock()
 	s := p.stream
+	p.held = false
 	if s != nil {
 		if on {
 			p.state = "paused"
@@ -398,7 +401,8 @@ func (p *Player) startStream(ctx context.Context, s strm) {
 		resume: make(chan struct{}, 1), params: s}
 	p.mu.Lock()
 	p.stream = st
-	if s.autostart == '1' || s.autostart == '3' {
+	p.held = s.autostart != '1' && s.autostart != '3'
+	if !p.held {
 		p.state = "playing"
 	} else {
 		p.state = "paused" // held until the server says unpause (after STMl)

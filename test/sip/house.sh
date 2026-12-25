@@ -13,12 +13,13 @@
 #   SIPDECK_LIVE_PYTHON=python:3.13-alpine    image with python3 for the phones
 #   SIPDECK_LIVE_PARTS="house after shared"   which parts to run (see house.py)
 #   SIPDECK_LIVE_ONLY="park|pickup"    run only the checks with these names
+#   SIPDECK_LIVE_FAKEMA=/path/fakema   also run the part "music", with this Linux build of ./test/fakema
 #   SIPDECK_LIVE_LOGS=/some/dir        save the logs and every SIP message there
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 image=${SIPDECK_LIVE_IMAGE:-}
 python=${SIPDECK_LIVE_PYTHON:-python:3.13-alpine}
-parts=${SIPDECK_LIVE_PARTS:-house after shared}
+parts=${SIPDECK_LIVE_PARTS:-house after shared${SIPDECK_LIVE_FAKEMA:+ music}}
 logs=${SIPDECK_LIVE_LOGS:-}
 
 box=sipdeck-live            # SipDeck and Asterisk
@@ -65,7 +66,13 @@ part() {
   if [ -n "${SIPDECK_LIVE_BINARY:-}" ]; then
     docker cp "$SIPDECK_LIVE_BINARY" "$box:/usr/local/bin/sipdeck" >/dev/null || return 1
   fi
+  if [ "$1" = music ]; then
+    docker cp "${SIPDECK_LIVE_FAKEMA:?the part music needs a Linux build of ./test/fakema}" "$box:/usr/local/bin/fakema" >/dev/null || return 1
+  fi
   docker start "$box" >/dev/null || return 1
+  if [ "$1" = music ]; then
+    docker exec -d "$box" fakema -http 0.0.0.0:18095 -token house-music-token-0123456789 || return 1
+  fi
 
   # The recordings house.py listens for, converted by Asterisk itself.
   for _ in $(seq 30); do

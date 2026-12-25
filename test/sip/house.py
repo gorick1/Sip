@@ -1543,7 +1543,72 @@ def ai_off(h):
     h.tidy("switch off, no rule for 202")
 
 
-PARTS = {"house": [("Park, straight to *70", park_blind), ("Park, calling *70 first", park_attended), ("Park, other ways", park_others),
+MUSIC_HZ = 346  # what the stand-in plays for library://playlist/1
+
+
+def ma_queue(cmd):
+    """What someone using Music Assistant does."""
+    c = http.client.HTTPConnection(LAN_PBX, 18095, timeout=10)
+    c.request("POST", "/queue?player=House+Phones&cmd=" + cmd)
+    if c.getresponse().status != 200:
+        raise RuntimeError("the stand-in Music Assistant refused " + cmd)
+
+
+def music(h):
+    """Music to a page group that is set to two-way."""
+    w, p = h.web, h.phone
+
+    def answer(what):
+        calls = [p[n].rings(8) for n in ("201", "202")]
+        check(all(calls), f"{what}: 201 and 202 are called", calls)
+        info = [i for c in calls if c for i in c.invite.all("call-info")]
+        check(len([i for i in info if "answer-after=0" in i]) == 2, "and told to answer by themselves", info)
+        for c in calls:
+            c.pick_up()
+        return calls
+
+    def mixed(calls):
+        """How much of each phone's voice the other one gets."""
+        a, b = calls
+        return [round(share(a.fresh(1), b.freq), 3), round(share(b.fresh(1), a.freq), 3)]
+
+    g = w.do("POST", "pagegroups", {"name": "House", "number": "7001", "members": [h.ext["201"], h.ext["202"]], "duplex": True, "beep": False})
+    w.do("PUT", "music", {"enabled": True, "url": "http://127.0.0.1:18095", "token": "house-music-token-0123456789", "server": "127.0.0.1:13483",
+                          "speakers": [{"name": "House Phones", "page_group": g["id"]}]})
+    w.apply()
+    if not until(lambda: any(x["connected"] for x in w.do("GET", "music")["players"]), 10):
+        raise RuntimeError("the speaker didn't connect")
+    spk = w.do("GET", "music")["settings"]["speakers"][0]["id"]
+
+    c = p["203"].dial("7001")
+    calls = answer("203 dials the two-way group")
+    got = [round(share(x.fresh(1), c.freq), 3) for x in calls]
+    check(c.up() and all(x > 0.1 for x in got), "both hear 203", got)  # among the other voices
+    got = mixed(calls)
+    check(all(s > 0.1 for s in got), "it stays two-way: they hear each other as well", got)
+    h.tidy("the two-way page")
+
+    w.do("POST", f"music/speakers/{spk}/play", {"uri": "library://playlist/1"})
+    calls = answer("music plays")
+    check(all(x.hears(MUSIC_HZ, 6) for x in calls), "both hear the music")
+    got = mixed(calls)
+    check(all(s < 0.01 for s in got), "neither phone's microphone is heard on the other", got)
+    ma_queue("pause")
+    t = time.time()
+    check(all(x.over(3) for x in calls), "pause hangs up both phones", [x.state for x in calls])
+    note(f"hung up {time.time() - t:.1f} s after the pause")
+    check(not p["201"].rings(3), "and they stay hung up while it's paused")
+    p["201"].forget_calls()
+    p["202"].forget_calls()
+    ma_queue("play")
+    calls = answer("the music goes on")
+    check(all(x.hears(MUSIC_HZ, 6) for x in calls), "both hear it again")
+    w.do("POST", f"music/speakers/{spk}/stop", {})
+    check(all(x.over(6) for x in calls), "Stop hangs up both phones", [x.state for x in calls])
+
+
+PARTS = {"music": [("Music on the phones", music)],
+         "house": [("Park, straight to *70", park_blind), ("Park, calling *70 first", park_attended), ("Park, other ways", park_others),
                    ("Busy light", busy_light), ("Pickup", pickup),
                    ("# during a call", pound_key), ("Ring group", ring_group), ("Transfer on the web page", web_transfer), ("Intercom", intercom), ("911", emergency)],
          "after": [("Parked calls nobody takes, and 933", after)],

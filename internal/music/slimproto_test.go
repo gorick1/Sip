@@ -352,6 +352,46 @@ func TestPauseFlushAndRawPCM(t *testing.T) {
 	}
 }
 
+// A speaker's phones hang up as soon as someone pauses, and are paged again
+// when the music goes on. A stream that is only waiting to start is no pause.
+func TestPauseHangsUp(t *testing.T) {
+	p := &Player{Name: "x", Rate: 8000, Sink: &captureSink{}, out: make(chan frame, 50), flushed: make(chan struct{}, 1)}
+	sink := p.Sink.(*captureSink)
+	counts := func() (int, int) { sink.mu.Lock(); defer sink.mu.Unlock(); return sink.started, sink.stopped }
+	expect := func(what string, starts, stops int) {
+		t.Helper()
+		end := time.Now().Add(time.Second)
+		for {
+			a, b := counts()
+			if a == starts && b == stops {
+				return
+			}
+			if time.Now().After(end) {
+				t.Fatalf("%s: started %d stopped %d, want %d and %d", what, a, b, starts, stops)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	p.stream = &stream{player: p}
+	p.state = "playing"
+	go p.output(ctx)
+	play := func() { p.out <- frame{b: make([]byte, 320), s: p.stream} }
+	play()
+	expect("playing", 1, 0)
+	p.pause(true)
+	expect("paused", 1, 1)
+	p.pause(false)
+	play()
+	expect("resumed", 2, 1)
+	p.mu.Lock()
+	p.state, p.held = "paused", true // the next track, buffering
+	p.mu.Unlock()
+	time.Sleep(300 * time.Millisecond)
+	expect("next track loading", 2, 1)
+}
+
 func TestReconnects(t *testing.T) {
 	srv := newFakeServer(t)
 	p := &Player{Name: "x", MAC: [6]byte{2, 0, 0, 0, 0, 1}, Server: srv.ln.Addr().String(), Sink: &captureSink{}}

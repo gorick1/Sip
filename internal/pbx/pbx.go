@@ -391,7 +391,8 @@ var reLoopAddr = regexp.MustCompile(`^127\.0\.0\.1:[0-9]{1,5}$|^\[::1\]:[0-9]{1,
 
 // OriginateMusic plays Music Assistant through a page group: the Local
 // channel pages the phones and its other half runs AudioSocket, through
-// which SipDeck sends the music.
+// which SipDeck sends the music. SIPDECK_MUSIC keeps the phones' microphones
+// out of it, also in a two-way group.
 func (p *PBX) OriginateMusic(ctx context.Context, groupID, uuid, addr string) error {
 	if !store.ValidID(groupID) || !reUUID.MatchString(uuid) || !reLoopAddr.MatchString(addr) {
 		return errors.New("bad music request")
@@ -402,6 +403,7 @@ func (p *PBX) OriginateMusic(ctx context.Context, groupID, uuid, addr string) er
 		"Data":        uuid + "," + addr,
 		"Timeout":     "30000",
 		"CallerID":    `"Music" <music>`,
+		"Variable":    "SIPDECK_MUSIC=1",
 		"Async":       "true",
 	})
 	if err != nil {

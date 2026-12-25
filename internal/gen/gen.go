@@ -1122,7 +1122,8 @@ func (r *renderer) pageContexts(b *strings.Builder) {
 			n := strict(e.Number)
 			fmt.Fprintf(b, " same => n,ExecIf($[\"${SIPDECK_EXT}\" != \"%s\" & \"${DB(SIPDECK_DND/%s)}\" != \"1\"]?Set(PG=${PG}&PJSIP/%s))\n", n, n, n)
 		}
-		// Recorded announcements are always one-way.
+		// Recorded announcements and music are always one-way: the paged
+		// phones are muted, whatever the group's own setting.
 		opts, annOpts := "i", "i"
 		if g.Duplex {
 			opts += "d"
@@ -1140,8 +1141,10 @@ func (r *renderer) pageContexts(b *strings.Builder) {
 		b.WriteString(" same => n,GotoIf($[\"${PG}\" = \"\"]?none)\n")
 		b.WriteString(" same => n,Set(CALLERID(name)=Page ${CALLERID(name)})\n")
 		b.WriteString(" same => n,GotoIf($[\"${SIPDECK_ANNOUNCE}\" != \"\"]?ann)\n")
+		b.WriteString(" same => n,GotoIf($[\"${SIPDECK_MUSIC}\" != \"\"]?music)\n")
 		fmt.Fprintf(b, " same => n,Page(${PG:1},%s,20)\n same => n,Hangup()\n", opts)
 		fmt.Fprintf(b, " same => n(ann),Answer()\n same => n,Page(${PG:1},%sA(${SIPDECK_ANNOUNCE})n,20)\n same => n,Hangup()\n", annOpts)
+		fmt.Fprintf(b, " same => n(music),Page(${PG:1},%s,20)\n same => n,Hangup()\n", annOpts)
 		b.WriteString(" same => n(none),Playback(beeperr)\n same => n,Hangup()\n\n")
 	}
 }
