@@ -43,6 +43,7 @@ type fakeDriver struct {
 	block       chan struct{}
 	signInTried []string
 	signErr     error
+	restartErr  error
 	onRestart   func()
 	mac         string
 }
@@ -98,12 +99,12 @@ func (f *fakeDriver) PointAt(context.Context, phones.Target) error {
 func (f *fakeDriver) Restart(context.Context) error {
 	f.mu.Lock()
 	f.restarts++
-	cb := f.onRestart
+	cb, err := f.onRestart, f.restartErr
 	f.mu.Unlock()
 	if cb != nil {
 		cb()
 	}
-	return nil
+	return err
 }
 func (f *fakeDriver) Write(_ context.Context, v map[string]string) error {
 	f.mu.Lock()
@@ -544,6 +545,27 @@ func TestOldRegistrationIsNotConnected(t *testing.T) {
 		want := map[bool]string{true: "done", false: "failed"}[fresh]
 		if j := r.wait(id, func(j Job) bool { return j.State == "done" || j.State == "failed" }); j.State != want {
 			t.Errorf("new registration %v: %s %q, want %s", fresh, j.State, j.Error, want)
+		}
+	}
+}
+
+// A phone that won't restart may still fetch its settings and connect.
+func TestRestartRefused(t *testing.T) {
+	for _, connects := range []bool{true, false} {
+		r := newRig(t, true)
+		r.m.ConnectWait = 300 * time.Millisecond
+		r.drv.restartErr = errors.New("the request answered 403")
+		if !connects {
+			r.drv.onRestart = nil
+		}
+		r.setShared(rightPW)
+		id, err := r.m.Start(Request{DiscoveredID: discID, ExtensionID: r.ext.ID, NoLinePassword: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		j := r.wait(id, func(j Job) bool { return j.State == "done" || j.State == "failed" })
+		if connects != (j.State == "done") || (!connects && !strings.Contains(j.Error, "answered 403")) {
+			t.Errorf("connects %v: %s %q", connects, j.State, j.Error)
 		}
 	}
 }

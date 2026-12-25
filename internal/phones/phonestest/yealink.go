@@ -37,6 +37,8 @@ type Yealink struct {
 	locked   bool
 }
 
+const token = "tok123"
+
 // NewYealink makes a pretend phone with a few settings already set.
 func NewYealink(password string) *Yealink {
 	k, err := rsa.GenerateKey(rand.Reader, 1024)
@@ -199,10 +201,18 @@ func (y *Yealink) Handler() http.Handler {
 				}
 			}
 			io.WriteString(w, `<div id="_RES_INFO_">{"status":"ok"}</div>`)
-		case q.Get("q") == "reboot":
-			y.reboots++
-			y.signedIn = false
-		case q.Get("q") == "doAutoprovision":
+		case q.Get("p") == "settings-config" && y.signedIn:
+			io.WriteString(w, `<script>var g_strToken = "`+token+`";</script>`)
+		case q.Get("q") == "reboot" && q.Get("m") == "mod_upgrade", q.Get("q") == "autopnow":
+			// Like the real phone: only the page's own request, with its token.
+			if !y.signedIn || r.Method != http.MethodPost || r.FormValue("token") != token {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			if q.Get("q") == "reboot" {
+				y.reboots++
+				y.signedIn = false
+			}
 		default:
 			http.NotFound(w, r)
 		}

@@ -104,7 +104,7 @@ func newYealinkFake() *fake {
 				return
 			}
 			w.Write([]byte("#!version:1.0.0.1\nstatic.auto_provision.server.url = http://old\nlinekey.1.type = 16\nlinekey.1.value = 101\nlinekey.1.label = Bed\nlinekey.1.line = 1\n"))
-		case q.Get("q") == "reboot" || q.Get("q") == "doAutoprovision":
+		case q.Get("q") == "reboot" || q.Get("q") == "autopnow":
 			w.WriteHeader(200)
 		default:
 			w.WriteHeader(404)

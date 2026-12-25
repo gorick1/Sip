@@ -986,6 +986,7 @@ func (m *Manager) runSetup(ctx context.Context, j Job, typed string) (h *halt) {
 		}()
 	}
 	before := m.registrations(ctx)
+	pointedAt := time.Now()
 	var notConfirmed error
 	err = drv.PointAt(ctx, phones.Target{URL: m.FileURL(vendor), User: lg.user, Pass: lg.pass})
 	switch {
@@ -1021,11 +1022,17 @@ func (m *Manager) runSetup(ctx context.Context, j Job, typed string) (h *halt) {
 	m.step(id, 3, "running")
 	if notConfirmed == nil {
 		if err := drv.Restart(ctx); err != nil {
-			return failed("The phone wouldn't restart. Restart it by unplugging it, then press Try again.")
+			// Phones also fetch as soon as they get the address, so it may
+			// connect without a restart. Give that a shorter wait.
+			m.log().Warn("phone setup: the phone wouldn't restart", "mac", t.mac, "ip", t.ip, "reason", err.Error())
+			if m.waitConnected(ctx, id, t, pointedAt, false, 3, before, min(m.connectWait(), time.Minute)) == nil {
+				return nil
+			}
+			return failed("The phone has its new settings address but wouldn't restart. Unplug it, plug it back in, wait until it's ready, then press Try again. Details: " + err.Error() + ".")
 		}
 	}
 	restartedAt := time.Now()
-	return m.waitConnected(ctx, id, t, restartedAt, notConfirmed != nil, 3, before)
+	return m.waitConnected(ctx, id, t, restartedAt, notConfirmed != nil, 3, before, m.connectWait())
 }
 
 // registrations are the ones Asterisk holds now, by pbx.Contact.Reg.
@@ -1048,8 +1055,8 @@ const msgNeedsReset = "This phone needs a reset. Use Set it up with a reset belo
 // the extension at the phone's own address (which ends the step after it).
 // A registration already there before setup doesn't count: Asterisk keeps one
 // for up to an hour after the phone has gone to another phone system.
-func (m *Manager) waitConnected(ctx context.Context, id string, t target, restartedAt time.Time, needOwnFile bool, fetchStep int, before map[string]bool) *halt {
-	deadline := time.Now().Add(m.connectWait())
+func (m *Manager) waitConnected(ctx context.Context, id string, t target, restartedAt time.Time, needOwnFile bool, fetchStep int, before map[string]bool, wait time.Duration) *halt {
+	deadline := time.Now().Add(wait)
 	fetchedAfter := false
 	for {
 		var fetched time.Time
@@ -1146,7 +1153,7 @@ func (m *Manager) runReset(ctx context.Context, j Job) *halt {
 		provision.OpenWindow(st, t.mac, t.ip, startedAt) // ARP covers a changed address
 		return nil
 	})
-	if h := m.waitConnected(ctx, id, t, startedAt, false, 0, before); h != nil {
+	if h := m.waitConnected(ctx, id, t, startedAt, false, 0, before, m.connectWait()); h != nil {
 		m.closeWindow(t.mac)
 		return h
 	}

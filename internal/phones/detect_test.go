@@ -44,6 +44,9 @@ func TestServletPhoneBehindRedirectIsRecognisedAndSignsIn(t *testing.T) {
 	if got := y.Config()["static.auto_provision.server.url"]; got != "http://192.0.2.1:8088/" {
 		t.Fatalf("the phone holds %q", got)
 	}
+	if err := d.Restart(ctx); err != nil || y.Reboots() != 1 {
+		t.Fatalf("the phone didn't restart: %v", err)
+	}
 	if y.SignIns() != 1 {
 		t.Fatalf("%d sign-ins", y.SignIns())
 	}

@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/big"
 	"math/rand/v2"
@@ -35,6 +36,8 @@ const (
 	yLogin     = "/servlet?m=mod_listener&p=login&q=login"
 	yExport    = "/servlet?m=mod_configfile&q=exportcfgconfig&type=all"
 	yUpload    = "/servlet?m=mod_res&p=upload&type=localcfg"
+	yReboot    = "/servlet?m=mod_upgrade&q=reboot"
+	yFetchNow  = "/servlet?m=mod_data&p=settings-autop&q=autopnow"
 	yConfig    = "/servlet?m=mod_data&p=settings-config&q=load"
 	yMaxLen    = "5MB"
 )
@@ -449,37 +452,46 @@ func (d *yealinkDriver) actionURI(ctx context.Context, key string) bool {
 	return err == nil && r.status == 200
 }
 
-func (d *yealinkDriver) refetch(ctx context.Context) error {
-	if d.actionURI(ctx, "AutoP") {
-		return nil
+var reToken = regexp.MustCompile(`g_strToken\s*=\s*["']([^"']+)["']`)
+
+// ask makes one of the page's own requests: a POST with the token the phone
+// puts in its pages for whoever is signed in.
+func (d *yealinkDriver) ask(ctx context.Context, path string) error {
+	form := url.Values{}
+	if r, err := d.w.get(ctx, yConfig); err == nil {
+		if m := reToken.FindStringSubmatch(r.body); m != nil {
+			form.Set("token", m[1])
+		}
 	}
-	r, err := d.w.do(ctx, http.MethodPost, "/servlet?m=mod_data&p=settings-autop&q=doAutoprovision", nil, nil)
+	r, err := d.w.do(ctx, http.MethodPost, path, strings.NewReader(form.Encode()), map[string]string{"Content-Type": "application/x-www-form-urlencoded", "Referer": d.w.base + yConfig})
 	if err != nil {
 		return err
 	}
 	if r.status != 200 {
-		return fmt.Errorf("%w: the phone wouldn't fetch its settings now", ErrUnexpected)
+		return fmt.Errorf("%w: the request answered %d", ErrUnexpected, r.status)
 	}
-	return nil
+	return judgeUpload(r.body)
+}
+
+func (d *yealinkDriver) refetch(ctx context.Context) error {
+	err := d.ask(ctx, yFetchNow)
+	if err == nil || d.actionURI(ctx, "AutoP") {
+		return nil
+	}
+	return err
 }
 
 func (d *yealinkDriver) Restart(ctx context.Context) error {
 	if err := d.need(); err != nil {
 		return err
 	}
-	if d.actionURI(ctx, "Reboot") {
+	// A phone dropping the connection while it restarts is expected.
+	err := d.ask(ctx, yReboot)
+	if err == nil || errors.Is(err, ErrUnreachable) || d.actionURI(ctx, "Reboot") {
 		d.signedIn = false
 		return nil
 	}
-	r, err := d.w.get(ctx, "/servlet?m=mod_data&p=settings-upgrade&q=reboot")
-	if err != nil && err != ErrUnreachable {
-		return err
-	}
-	if err == nil && r.status != 200 {
-		return fmt.Errorf("%w: the phone wouldn't restart", ErrUnexpected)
-	}
-	d.signedIn = false // a phone dropping the connection while it restarts is expected
-	return nil
+	return err
 }
 
 var reLinekey = regexp.MustCompile(`^linekey\.(\d+)\.(type|value|label|line)$`)
