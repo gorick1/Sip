@@ -15,6 +15,7 @@ type Code struct {
 
 var codeTable = []Code{
 	{"P2", "Admin password", true, true},
+	{"P3", "Display name", false, false},
 	{"P5", "Primary DNS", false, false},
 	{"P30", "NTP server", true, true},
 	{"P31", "Register the line", false, false},

@@ -427,6 +427,19 @@ func YealinkVideo(model string) bool {
 // Classic Grandstream P-values; MPK 1-7 use the documented P323.. ranges.
 var gsKeyMode = map[string]int{"speeddial": 0, "blf": 1, "dtmf": 5, "voicemail": 6, "park": 9, "line": 11, "none": -1, "dnd": -1}
 
+// GrandstreamLine is a Grandstream's first phone line, by P code.
+func GrandstreamLine(in Input) map[string]string {
+	e := in.Ext
+	return map[string]string{
+		"P271": "1", "P270": e.Name,
+		"P47": fmt.Sprintf("%s:%d", in.Server, in.Port),
+		// A second server or a proxy left from the old phone system would take
+		// the line back there: outbound proxy, second server, backup proxy.
+		"P48": "", "P2312": "", "P2333": "",
+		"P35": e.Number, "P36": e.Number, "P34": e.Secret, "P3": e.Name,
+	}
+}
+
 func grandstream(in Input) string {
 	type p struct {
 		XMLName xml.Name
@@ -436,19 +449,10 @@ func grandstream(in Input) string {
 	set := func(n int, v string) {
 		items = append(items, p{XMLName: xml.Name{Local: "P" + strconv.Itoa(n)}, Value: v})
 	}
-	e := in.Ext
-	set(271, "1")
-	set(270, e.Name)
-	set(47, fmt.Sprintf("%s:%d", in.Server, in.Port))
-	// A second server or a proxy left from the old phone system would take
-	// the line back there: outbound proxy, second server, backup proxy.
-	set(48, "")
-	set(2312, "")
-	set(2333, "")
-	set(35, e.Number)
-	set(36, e.Number)
-	set(34, e.Secret)
-	set(3, e.Name)
+	line := GrandstreamLine(in)
+	for _, n := range []int{271, 270, 47, 48, 2312, 2333, 35, 36, 34, 3} {
+		set(n, line["P"+strconv.Itoa(n)])
+	}
 	note := ""
 	if in.Phone.FilePass != "" {
 		if in.Phone.FileAuthOK {

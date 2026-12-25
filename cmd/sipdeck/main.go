@@ -505,7 +505,7 @@ func run(log *slog.Logger) error {
 	if len(cfg.ProvAllowCIDRs) > 0 {
 		phones.Networks = cfg.ProvAllowCIDRs
 	}
-	phoneSetup := &phonesetup.Manager{Store: st, PBX: p, Dir: cfg.DataDir, Log: log, FileURL: func(vendor string) string {
+	phoneSetup := &phonesetup.Manager{Store: st, PBX: p, Dir: cfg.DataDir, Log: log, Server: pbxAddr, FileURL: func(vendor string) string {
 		_, port, _ := net.SplitHostPort(cfg.ProvListenAddr)
 		hp := net.JoinHostPort(pbxAddr(), port)
 		if vendor == "grandstream" {

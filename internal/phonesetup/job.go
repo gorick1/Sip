@@ -112,7 +112,10 @@ type Manager struct {
 	OnApply func()
 	// FileURL is where a phone of that vendor should fetch its settings.
 	FileURL func(vendor string) string
-	Log     *slog.Logger
+	// Server is the address phones register to. Without it, a phone gets its
+	// line only from its settings file.
+	Server func() string
+	Log    *slog.Logger
 
 	// Timings; zero values use the defaults (5 s, 4 min, 10 min).
 	Poll, ConnectWait, Ceiling time.Duration
@@ -400,6 +403,7 @@ func (m *Manager) detect(ctx context.Context, ip string) (phones.Driver, phones.
 type target struct {
 	mac, ip, vendor, name, phoneID string
 	ext                            store.Extension
+	lineSet                        bool // the line was put on the phone itself
 }
 
 func (m *Manager) resolve(req Request) (target, error) {
@@ -1021,6 +1025,22 @@ func (m *Manager) runSetup(ctx context.Context, j Job, typed string) (h *halt) {
 		}
 		return failed("The phone didn't keep its new settings address." + revertNote(ok, left) + " Details: " + err.Error() + ".")
 	}
+	// Where the phone allows it, its line is put on it now rather than left to
+	// the file. If that fails the file can still bring it.
+	var lineErr error
+	if ls, ok := drv.(phones.LineSetter); ok && notConfirmed == nil && m.Server != nil {
+		if line := m.line(t.mac); line != nil {
+			if lineErr = ls.SetLine(ctx, line); lineErr != nil {
+				m.log().Warn("phone setup: the phone didn't take its line", "mac", t.mac, "ip", t.ip, "reason", lineErr.Error())
+			}
+			t.lineSet = lineErr == nil
+		}
+	}
+	defer func() {
+		if h != nil && lineErr != nil {
+			h.msg += " It also didn't take its line settings. Details: " + lineErr.Error() + "."
+		}
+	}()
 	m.step(id, 2, "done")
 
 	// Restart (a phone that already restarted on its own is not restarted again).
@@ -1053,6 +1073,27 @@ func (m *Manager) registrations(ctx context.Context) map[string]bool {
 	return out
 }
 
+// line is what to put on the phone for its line, or nil if it isn't known.
+func (m *Manager) line(mac string) (out map[string]string) {
+	server := m.Server()
+	if server == "" {
+		return nil
+	}
+	m.Store.Read(func(st *store.State) {
+		for _, p := range st.Phones {
+			if p.MAC != mac || p.Vendor != "grandstream" {
+				continue
+			}
+			if in, ok := provision.BuildInput(st, p, server); ok {
+				out = provision.GrandstreamLine(in)
+			}
+		}
+	})
+	return out
+}
+
+const msgNotFetched = "The phone is connected, but it hasn't fetched its settings file. Later changes in SipDeck may not reach it until it does."
+
 const msgNeedsReset = "This phone needs a reset. Use Set it up with a reset below."
 
 // waitConnected waits for the phone's first settings fetch after restartedAt
@@ -1060,9 +1101,12 @@ const msgNeedsReset = "This phone needs a reset. Use Set it up with a reset belo
 // the extension at the phone's own address (which ends the step after it).
 // A registration already there before setup doesn't count: Asterisk keeps one
 // for up to an hour after the phone has gone to another phone system.
+// A phone that was given its line directly can connect without fetching: it is
+// then done after a short extra wait, with a note.
 func (m *Manager) waitConnected(ctx context.Context, id string, t target, restartedAt time.Time, needOwnFile bool, fetchStep int, before map[string]bool, wait time.Duration) *halt {
 	deadline := time.Now().Add(wait)
 	fetchedAfter := false
+	var upSince time.Time
 	for {
 		var fetched time.Time
 		var used bool
@@ -1082,10 +1126,23 @@ func (m *Manager) waitConnected(ctx context.Context, id string, t target, restar
 			m.step(id, fetchStep, "done")
 			m.step(id, fetchStep+1, "running")
 		}
-		if fetchedAfter {
+		if t.lineSet && !fetchedAfter {
+			phoneIP = t.ip
+		}
+		if fetchedAfter || t.lineSet {
 			if cs, err := m.PBX.Contacts(ctx); err == nil {
 				for _, c := range cs {
 					if c.Endpoint == t.ext.Number && pbx.ContactUp(c.Status) && c.IP != "" && c.IP == phoneIP && !before[c.Reg] {
+						if !fetchedAfter {
+							if upSince.IsZero() {
+								upSince = time.Now()
+							}
+							if time.Since(upSince) < min(wait/4, 45*time.Second) {
+								break
+							}
+							m.step(id, fetchStep, "done")
+							m.update(id, func(j *Job) { j.Notice = strings.TrimSpace(j.Notice + " " + msgNotFetched) })
+						}
 						m.step(id, fetchStep+1, "done")
 						return nil
 					}
@@ -1096,6 +1153,9 @@ func (m *Manager) waitConnected(ctx context.Context, id string, t target, restar
 			if !fetchedAfter {
 				if needOwnFile && !used {
 					return failed("The phone didn't confirm its new settings address.")
+				}
+				if t.lineSet {
+					return failed("The phone took its line settings, but after restarting it hasn't connected or fetched its settings file. Check it's plugged into the network, then press Try again.")
 				}
 				return failed("The phone restarted but hasn't fetched its settings. Check it's plugged into the network, then press Try again.")
 			}

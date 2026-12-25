@@ -28,6 +28,12 @@ type MACReader interface {
 	PhoneMAC(ctx context.Context) (string, error)
 }
 
+// LineSetter is a driver that can put the phone line on the phone itself, in
+// the phone's own keys, without waiting for it to fetch its settings file.
+type LineSetter interface {
+	SetLine(ctx context.Context, values map[string]string) error
+}
+
 // Info is what a phone says about itself.
 type Info struct{ Vendor, Model, Firmware, MAC string }
 

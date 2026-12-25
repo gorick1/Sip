@@ -603,3 +603,56 @@ func TestResetGrandstreamHasNoLinePasswordToAskFor(t *testing.T) {
 		t.Error("a hidden line password wasn't noticed")
 	}
 }
+
+type lineDriver struct {
+	*fakeDriver
+	line map[string]string
+	err  error
+}
+
+func (l *lineDriver) SetLine(_ context.Context, v map[string]string) error {
+	l.line = v
+	return l.err
+}
+
+// A Grandstream conference phone is given its line directly, so it connects
+// even if it never fetches its settings file.
+func TestLineIsPutOnThePhoneItself(t *testing.T) {
+	for _, refuse := range []bool{false, true} {
+		r := newRig(t, true)
+		r.drv.onRestart = nil // it never fetches
+		r.drv.readVals = map[string]string{"P35": "", "P237": "old.example"}
+		ld := &lineDriver{fakeDriver: r.drv}
+		if refuse {
+			ld.err = phones.ErrRefused
+		}
+		const gsMAC = "c074ad112233"
+		r.m.ARP = func(string) string { return gsMAC }
+		r.m.Server = func() string { return "192.0.2.1" }
+		r.m.ConnectWait = 200 * time.Millisecond
+		r.m.Detect = func(context.Context, string) (phones.Driver, phones.Info, error) {
+			return ld, phones.Info{Vendor: "grandstream", Model: "GAC2500"}, nil
+		}
+		r.st.Update(false, func(s *store.State) error {
+			s.Discovered[0].Vendor, s.Discovered[0].Model, s.Discovered[0].MAC = "grandstream", "GAC2500", gsMAC
+			return nil
+		})
+		id, err := r.m.Start(Request{DiscoveredID: discID, ExtensionID: r.ext.ID, Password: rightPW})
+		if err != nil {
+			t.Fatal(err)
+		}
+		j := r.wait(id, func(j Job) bool { return j.State != "running" })
+		if ld.line["P35"] != "100" || ld.line["P34"] != r.ext.Secret || !strings.HasPrefix(ld.line["P47"], "192.0.2.1:") {
+			t.Fatalf("line: %v (%s %s)", ld.line, j.State, j.Error)
+		}
+		if refuse {
+			if j.State != "failed" || !strings.Contains(j.Error, "didn't take its line settings") {
+				t.Fatalf("refused line: %s %q", j.State, j.Error)
+			}
+			continue
+		}
+		if j.State != "done" || !strings.Contains(j.Notice, msgNotFetched) {
+			t.Fatalf("%s %q, notice %q", j.State, j.Error, j.Notice)
+		}
+	}
+}

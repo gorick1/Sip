@@ -192,6 +192,7 @@ type gacFake struct {
 	applied bool
 	polls   int
 	reboots int
+	flag    string
 	forgets bool // says yes to new settings but doesn't keep them
 }
 
@@ -235,6 +236,7 @@ func (f *gacFake) signedIn(w http.ResponseWriter, q url.Values) {
 			out += k + "=" + url.PathEscape(f.cfg[k]) + "\r\n"
 		}
 	case "put":
+		f.flag = q.Get("flag")
 		for i := 0; !f.forgets && q.Has(fmt.Sprintf("var-%04d", i)); i++ {
 			f.cfg[q.Get(fmt.Sprintf("var-%04d", i))] = q.Get(fmt.Sprintf("val-%04d", i))
 		}
@@ -281,6 +283,13 @@ func TestGAC(t *testing.T) {
 	if f.cfg["237"] != "192.0.2.1:8088/" || f.cfg["212"] != "1" || f.cfg["1360"] != "pabcd1234" || f.cfg["1361"] != pass || !f.applied || f.polls != 2 {
 		t.Fatalf("after pointing: %v, applied %v after %d polls", f.cfg, f.applied, f.polls)
 	}
+	secret := "S3cret+/&=%"
+	if err := d.SetLine(ctx, map[string]string{"P271": "1", "P35": "204", "P36": "204", "P34": secret, "P47": "192.0.2.1:5060", "P48": ""}); err != nil {
+		t.Fatal(err)
+	}
+	if f.cfg["34"] != secret || f.cfg["47"] != "192.0.2.1:5060" || f.flag != "1" || f.cfg["20713"] != "1" {
+		t.Fatalf("after setting the line: %v, flag %s", f.cfg, f.flag)
+	}
 	if err := d.Restart(ctx); err != nil || f.reboots != 1 {
 		t.Fatalf("restart: %v, %d restarts", err, f.reboots)
 	}
@@ -297,6 +306,9 @@ func TestGAC(t *testing.T) {
 	}
 	if err := d.PointAt(ctx, Target{URL: "http://192.0.2.1:8088/"}); !errors.Is(err, ErrUnexpected) {
 		t.Fatalf("an address that wasn't kept: %v", err)
+	}
+	if err := d.SetLine(ctx, map[string]string{"P35": "299"}); !errors.Is(err, ErrUnexpected) {
+		t.Fatalf("a line that wasn't kept: %v", err)
 	}
 }
 

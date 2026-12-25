@@ -153,18 +153,26 @@ func (d *gacDriver) Write(ctx context.Context, values map[string]string) error {
 	if !d.signedIn {
 		return ErrNotSignedIn
 	}
-	codes := make([]string, 0, len(values))
 	for c := range values {
 		if _, ok := lookupCode(c); !ok {
 			return fmt.Errorf("%w: %s isn't a setting SipDeck knows for this phone", ErrUnexpected, c)
 		}
+	}
+	return d.put(ctx, values, 0)
+}
+
+// put saves and applies. The phone's maintenance pages save with flag 0 and its
+// account pages with flag 1.
+func (d *gacDriver) put(ctx context.Context, values map[string]string, flag int) error {
+	codes := make([]string, 0, len(values))
+	for c := range values {
 		codes = append(codes, c)
 	}
 	if len(codes) == 0 {
 		return nil
 	}
 	sort.Strings(codes)
-	q := "action=put&flag=0"
+	q := fmt.Sprintf("action=put&flag=%d", flag)
 	for n, c := range codes {
 		q += fmt.Sprintf("&var-%04d=%s&val-%04d=%s", n, strings.TrimPrefix(c, "P"), n, strings.ReplaceAll(url.QueryEscape(values[c]), "+", "%20"))
 	}
@@ -197,9 +205,10 @@ func (d *gacDriver) PointAt(ctx context.Context, t Target) error {
 	codes := []string{"P237", "P212"}
 	if t.User != "" {
 		vals["P1360"], vals["P1361"] = t.User, t.Pass
+		vals["P20713"] = "1" // send that login without being asked for it
 		codes = append(codes, "P1360")
 	}
-	if err := d.Write(ctx, vals); err != nil {
+	if err := d.put(ctx, vals, 0); err != nil {
 		return err
 	}
 	got, err := d.values(ctx, codes)
@@ -211,6 +220,24 @@ func (d *gacDriver) PointAt(ctx context.Context, t Target) error {
 	}
 	if !same(got["P237"], t.URL) || got["P212"] != "1" || (t.User != "" && got["P1360"] != t.User) {
 		return fmt.Errorf("%w: the phone didn't keep its new settings address", ErrUnexpected)
+	}
+	return nil
+}
+
+// SetLine saves the phone line as the phone's Account page does. That page
+// never shows the line's password, so everything but that is read back.
+func (d *gacDriver) SetLine(ctx context.Context, values map[string]string) error {
+	if err := d.put(ctx, values, 1); err != nil {
+		return err
+	}
+	got, err := d.values(ctx, []string{"P271", "P35", "P36", "P47"})
+	if err != nil {
+		return err
+	}
+	for c, v := range got {
+		if want, ok := values[c]; ok && v != want {
+			return fmt.Errorf("%w: the phone didn't keep its line settings (%s)", ErrUnexpected, c)
+		}
 	}
 	return nil
 }
