@@ -1,0 +1,34 @@
+# SipDeck for Arcane: create a project, paste this file, press Build & Deploy.
+# Then open https://<address of this computer>:8443/ and create your account.
+#
+# Needs a Linux computer on the same network as your phones, with these ports
+# free: 5060/udp, 10000-20000/udp, 8443/tcp and 8088/tcp.
+# Don't forward 8443 or 8088 on your router.
+services:
+  sipdeck:
+    # Built from the source on GitHub; there is no image to download.
+    build:
+      context: https://github.com/gorick1/Sip.git#main
+    image: sipdeck:local
+    pull_policy: build
+    container_name: sipdeck
+    # Phone calls need the computer's own network, not Docker's.
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      # Your time zone, for wake-up calls and schedules. Set TZ in the project's
+      # environment settings, for example TZ=Europe/London, or change it here.
+      TZ: ${TZ:-America/New_York}
+    volumes:
+      - sipdeck-data:/var/lib/sipdeck
+      - sipdeck-asterisk:/etc/asterisk
+      - sipdeck-voicemail:/var/spool/asterisk/voicemail
+      - sipdeck-sounds:/var/lib/asterisk/sounds/sipdeck
+
+# Settings, recordings and voicemail. They survive updates; deleting these
+# volumes deletes everything.
+volumes:
+  sipdeck-data:
+  sipdeck-asterisk:
+  sipdeck-voicemail:
+  sipdeck-sounds:

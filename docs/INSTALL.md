@@ -133,17 +133,15 @@ Docker keeps SipDeck's settings, recordings and voicemail in its own storage
 [Arcane](https://getarcane.app) can build and run SipDeck from its web page. It
 must manage Docker on a Linux computer on the same network as your phones.
 
-1. Add the repository `https://github.com/gorick1/Sip.git` to Arcane. While the
-   repository is private, give Arcane a GitHub token that can only read it.
-2. Create a Git sync for branch `main` and Compose file `docker-compose.yml`.
-   Turn on **Sync Files**: without it Arcane copies only the Compose file and
-   has nothing to build from.
-3. In the project's environment settings, set `TZ` to your time zone, for
+1. Create a project named `sipdeck` and paste in
+   [`deploy/arcane/compose.yaml`](../deploy/arcane/compose.yaml).
+2. In the project's environment settings, set `TZ` to your time zone, for
    example `TZ=America/Denver`.
-4. Press **Build & Deploy**. The first build takes a few minutes.
-5. Open `https://<address of that computer>:8443/`.
+3. Press **Build & Deploy**. The first build takes a few minutes.
+4. Open `https://<address of that computer>:8443/`.
 
-To update, sync the project and press **Build & Deploy** again.
+To update, press **Build & Deploy** again. Keep the project's name the same:
+your settings and voicemail are stored under it.
 
 > **Mac and Windows:** Docker Desktop doesn't pass phone calls through to your
 > network properly. Use a Linux computer, or a Linux virtual machine set to
