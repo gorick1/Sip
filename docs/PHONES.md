@@ -107,6 +107,8 @@ Some phones can't be signed in to from here. Use **Set it up with a reset**: res
 
 If the phone is on a different network from SipDeck, allow the settings-file port shown on the card and ports 5060 and 5061 between them. To search more than one network, type each into **Network to search**, separated by commas.
 
+SipDeck finds phones on another network, but can't see their MAC address from there, so **Set up this phone** won't start. Put the phone on SipDeck's network, set it up, then move it back.
+
 ### Putting a phone back
 
 In a phone's menu, **Put it back the way it was** gives the phone the settings SipDeck saved before it first changed them, then restarts it. If there is no saved copy it says so. If the saved copy lacks the phone line's password, it asks for it.

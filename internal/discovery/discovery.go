@@ -46,9 +46,13 @@ func CheckTarget(cidr string) (netip.Prefix, error) {
 	return p, nil
 }
 
-// Scan sends a SIP OPTIONS request to every host in the prefix on port 5060
-// and collects the User-Agent/Server of each responder.
-func Scan(ctx context.Context, cidr string, port int) ([]Result, error) {
+// sipPorts are the ports phones take calls on: 5060 is the usual one, and
+// 5062 is what some Yealink phones, and the second line of others, use.
+var sipPorts = []int{5060, 5062}
+
+// Scan sends SIP OPTIONS requests to every host in the prefix and collects the
+// User-Agent/Server of each responder.
+func Scan(ctx context.Context, cidr string) ([]Result, error) {
 	p, err := CheckTarget(cidr)
 	if err != nil {
 		return nil, err
@@ -63,8 +67,21 @@ func Scan(ctx context.Context, cidr string, port int) ([]Result, error) {
 		return nil, err
 	}
 	defer conn.Close()
-	local := conn.LocalAddr().(*net.UDPAddr)
+	results := probe(ctx, conn, p, sipPorts, 4*time.Second)
+	arp := readARP()
+	out := make([]Result, 0, len(results))
+	for _, r := range results {
+		r.MAC = arp[r.IP]
+		out = append(out, r)
+	}
+	return out, nil
+}
 
+// probe asks every host on every port, then asks the ones that haven't
+// answered once more (a single lost packet, common on Wi-Fi, must not hide a
+// phone), and keeps listening for wait after the last request.
+func probe(ctx context.Context, conn *net.UDPConn, p netip.Prefix, ports []int, wait time.Duration) map[string]Result {
+	local := conn.LocalAddr().(*net.UDPAddr)
 	results := map[string]Result{}
 	var mu sync.Mutex
 	done := make(chan struct{})
@@ -72,10 +89,12 @@ func Scan(ctx context.Context, cidr string, port int) ([]Result, error) {
 		defer close(done)
 		buf := make([]byte, 4096)
 		for {
-			conn.SetReadDeadline(time.Now().Add(4 * time.Second))
 			n, from, err := conn.ReadFromUDP(buf)
-			if err != nil {
+			if errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(err, net.ErrClosed) {
 				return
+			}
+			if err != nil {
+				continue
 			}
 			ip, ok := netip.AddrFromSlice(from.IP)
 			if !ok || !p.Contains(ip.Unmap()) {
@@ -95,25 +114,33 @@ func Scan(ctx context.Context, cidr string, port int) ([]Result, error) {
 
 	tick := time.NewTicker(5 * time.Millisecond) // ~200 packets/s
 	defer tick.Stop()
-	for a := p.Addr(); p.Contains(a); a = a.Next() {
-		if ctx.Err() != nil {
-			break
+send:
+	for round := 0; round < 2; round++ {
+		for _, port := range ports {
+			for a := p.Addr(); p.Contains(a); a = a.Next() {
+				mu.Lock()
+				_, found := results[a.String()]
+				mu.Unlock()
+				if found {
+					continue
+				}
+				select {
+				case <-ctx.Done():
+					break send
+				case <-tick.C:
+				}
+				conn.WriteToUDP(optionsPacket(a.String(), port, local.Port), &net.UDPAddr{IP: a.AsSlice(), Port: port})
+			}
 		}
-		<-tick.C
-		dst := &net.UDPAddr{IP: a.AsSlice(), Port: port}
-		conn.WriteToUDP(optionsPacket(a.String(), port, local.Port), dst)
 	}
+	conn.SetReadDeadline(time.Now().Add(wait))
 	select {
 	case <-done:
 	case <-ctx.Done():
+		conn.SetReadDeadline(time.Now())
+		<-done
 	}
-	arp := readARP()
-	out := make([]Result, 0, len(results))
-	for _, r := range results {
-		r.MAC = arp[r.IP]
-		out = append(out, r)
-	}
-	return out, nil
+	return results
 }
 
 func randHex(n int) string {

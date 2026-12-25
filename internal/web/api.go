@@ -679,7 +679,7 @@ func (s *Server) handleScan(w http.ResponseWriter, r *http.Request, _ *auth.Sess
 	defer cancel()
 	found := 0
 	for _, cidr := range list {
-		res, err := discovery.Scan(ctx, cidr, 5060)
+		res, err := discovery.Scan(ctx, cidr)
 		if err != nil {
 			s.fail(w, err)
 			return

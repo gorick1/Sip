@@ -443,7 +443,7 @@ func (m *Manager) resolve(req Request) (target, error) {
 			err = &store.ValidationError{Msg: "pick whose phone this is"}
 		}
 		if err == nil && t.mac == "" {
-			err = &store.ValidationError{Msg: "this phone's MAC address isn't known yet"}
+			err = &store.ValidationError{Msg: "SipDeck can't see this phone's MAC address, which usually means the phone is on a different network. Put the phone on SipDeck's network, press Look for phones and set it up there. It can go back to its own network afterwards."}
 		}
 		if err == nil && t.ip == "" && !req.Reset {
 			err = &store.ValidationError{Msg: "this phone's address isn't known yet"}
