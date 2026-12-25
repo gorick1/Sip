@@ -15,6 +15,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -181,14 +182,21 @@ func newGXPFake() *gxpFake {
 	return f
 }
 
+// gacFake answers like a GAC2500: settings are bare numbers, and everything
+// but the product name and the sign-in needs the session cookie.
 type gacFake struct {
 	srv     *httptest.Server
 	signIns atomic.Int32
 	msg     string
+	cfg     map[string]string
+	applied bool
+	polls   int
+	reboots int
+	forgets bool // says yes to new settings but doesn't keep them
 }
 
 func newGACFake() *gacFake {
-	f := &gacFake{msg: "Authentication Failed"}
+	f := &gacFake{msg: "Authentication Failed", cfg: map[string]string{"237": "fm.grandstream.com/gs", "212": "2", "35": "204", "270": "Conference room"}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/manager", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
@@ -201,14 +209,95 @@ func newGACFake() *gacFake {
 			f.signIns.Add(1)
 			sum := sha256.Sum256([]byte("admin:nonce12345:" + testPass))
 			if q.Get("Secret") == hex.EncodeToString(sum[:]) {
+				http.SetCookie(w, &http.Cookie{Name: "session", Value: "s1", Path: "/"})
 				w.Write([]byte("Response=Success\r\nSID=s\r\n"))
 				return
 			}
 			w.Write([]byte("Response=Error\r\nMessage=" + f.msg + "\r\n"))
+		default:
+			if c, err := r.Cookie("session"); err != nil || c.Value != "s1" {
+				w.Write([]byte("Response=Error\r\nMessage=Authentication Required\r\n"))
+				return
+			}
+			f.signedIn(w, q)
 		}
 	})
 	f.srv = httptest.NewServer(mux)
 	return f
+}
+
+func (f *gacFake) signedIn(w http.ResponseWriter, q url.Values) {
+	out := "Response=Success\r\n"
+	switch q.Get("action") {
+	case "get":
+		for i := 0; q.Has(fmt.Sprintf("var-%04d", i)); i++ {
+			k := q.Get(fmt.Sprintf("var-%04d", i))
+			out += k + "=" + url.PathEscape(f.cfg[k]) + "\r\n"
+		}
+	case "put":
+		for i := 0; !f.forgets && q.Has(fmt.Sprintf("var-%04d", i)); i++ {
+			f.cfg[q.Get(fmt.Sprintf("var-%04d", i))] = q.Get(fmt.Sprintf("val-%04d", i))
+		}
+	case "applypvalue":
+		f.applied = true
+	case "applypvaluersps":
+		f.polls++
+		out += fmt.Sprintf("phrebootresponse=%d\r\n", max(0, 2-f.polls))
+	case "network":
+		out += "mac=00:0B:82:AA:BB:CC\r\nip=192.0.2.9\r\n"
+	case "reboot":
+		f.reboots++
+	default:
+		out = "Response=Error\r\nMessage=Unknown\r\n"
+	}
+	io.WriteString(w, out)
+}
+
+func TestGAC(t *testing.T) {
+	old := applyWait
+	applyWait = time.Millisecond
+	defer func() { applyWait = old }()
+	ctx := context.Background()
+	f := newGACFake()
+	defer f.srv.Close()
+	d := newGAC(f.srv.URL)
+	if _, err := d.Read(ctx); !errors.Is(err, ErrNotSignedIn) {
+		t.Fatalf("read with no session: %v", err)
+	}
+	if err := d.SignIn(ctx, "admin", testPass); err != nil {
+		t.Fatal(err)
+	}
+	got, err := d.Read(ctx)
+	if err != nil || got["P35"] != "204" || got["P270"] != "Conference room" {
+		t.Fatalf("read: %v %v", got, err)
+	}
+	if mac, err := d.PhoneMAC(ctx); err != nil || mac != "00:0B:82:AA:BB:CC" {
+		t.Fatalf("mac: %q %v", mac, err)
+	}
+	pass := "a+b &c=d%"
+	if err := d.PointAt(ctx, Target{URL: "http://192.0.2.1:8088/", User: "pabcd1234", Pass: pass}); err != nil {
+		t.Fatal(err)
+	}
+	if f.cfg["237"] != "192.0.2.1:8088/" || f.cfg["212"] != "1" || f.cfg["1360"] != "pabcd1234" || f.cfg["1361"] != pass || !f.applied || f.polls != 2 {
+		t.Fatalf("after pointing: %v, applied %v after %d polls", f.cfg, f.applied, f.polls)
+	}
+	if err := d.Restart(ctx); err != nil || f.reboots != 1 {
+		t.Fatalf("restart: %v, %d restarts", err, f.reboots)
+	}
+	if err := d.Restart(ctx); !errors.Is(err, ErrNotSignedIn) {
+		t.Fatalf("restart with no session: %v", err)
+	}
+	// A phone that says yes but keeps the old address is found out.
+	f2 := newGACFake()
+	defer f2.srv.Close()
+	f2.forgets = true
+	d = newGAC(f2.srv.URL)
+	if err := d.SignIn(ctx, "admin", testPass); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.PointAt(ctx, Target{URL: "http://192.0.2.1:8088/"}); !errors.Is(err, ErrUnexpected) {
+		t.Fatalf("an address that wasn't kept: %v", err)
+	}
 }
 
 // restFake answers like a T46U: sign-in is a form, and every other POST needs
@@ -543,7 +632,7 @@ func TestDetectAndCaps(t *testing.T) {
 		if err != nil || info.Model != model {
 			t.Fatalf("%s: %v %+v", base, err, info)
 		}
-		if _, ok := d.(*gacDriver); ok && (d.Caps() != Caps{SignIn: true}) {
+		if _, ok := d.(*gacDriver); ok && (d.Caps() != Caps{SignIn: true, Read: true, PointAt: true, Restart: true}) {
 			t.Fatal("GAC caps wrong")
 		}
 	}

@@ -93,6 +93,11 @@ func maskedValue(v string) bool { return strings.Trim(strings.TrimSpace(v), "*â€
 // by itself. Phones leave their line password out of what they export.
 func (s Saved) HasLinePassword() bool {
 	k := linePasswordKey(s.Vendor)
+	// A Grandstream that says its line has no user has no line to restore, as
+	// after a factory reset.
+	if user, ok := s.Values["P35"]; ok && s.Vendor == "grandstream" && strings.TrimSpace(user) == "" {
+		return true
+	}
 	return k == "" || !maskedValue(s.Values[k])
 }
 

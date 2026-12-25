@@ -266,3 +266,24 @@ func TestOldServersAreCleared(t *testing.T) {
 		}
 	}
 }
+
+// A conference phone gets its line, but none of the numbers its own pages
+// don't have, and its own number for fetching the phone book by HTTP.
+func TestGrandstreamConferencePhone(t *testing.T) {
+	in := input("grandstream")
+	in.Phone.Model = "GAC2500"
+	in.Settings = map[string]string{"web_ui": "0"}
+	in.Phonebook = "http://192.0.2.1:8088/book"
+	in.Wallpaper = "http://192.0.2.1:8088/w.jpg"
+	out, _ := Render(in)
+	for _, want := range []string{"<P271>1</P271>", "<P35>" + in.Ext.Number + "</P35>", "<P330>2</P330>"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %s:\n%s", want, out)
+		}
+	}
+	for _, p := range []string{"<P1650>", "<P298>", "<P2916>", "<P323>", "<P302>"} {
+		if strings.Contains(out, p) {
+			t.Errorf("%s has no known meaning on this phone", p)
+		}
+	}
+}

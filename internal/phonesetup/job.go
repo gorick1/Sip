@@ -307,7 +307,7 @@ func (m *Manager) passHash(mac, pass string) string {
 	h := hmac.New(sha256.New, m.key)
 	// The version goes up when a sign-in bug may have had right passwords
 	// refused, so passwords recorded before the fix can be tried again.
-	h.Write([]byte("v2\x00" + mac + "\x00" + pass))
+	h.Write([]byte("v3\x00" + mac + "\x00" + pass))
 	return hex.EncodeToString(h.Sum(nil))
 }
 
@@ -720,7 +720,7 @@ func (m *Manager) signIn(ctx context.Context, t target, typed string, drv phones
 		return "", waiting("password", "")
 	}
 	if m.wasTried(mac, pw) {
-		return "", waiting("own-password", "This phone didn't accept the password SipDeck has. Enter this phone's own password.")
+		return "", waiting("own-password", "This phone didn't accept the password SipDeck has, so SipDeck didn't send it again. Enter this phone's own password.")
 	}
 	// From here the password counts as tried unless nothing was sent.
 	err := drv.SignIn(ctx, user, pw)
@@ -734,7 +734,12 @@ func (m *Manager) signIn(ctx context.Context, t target, typed string, drv phones
 	m.markTried(mac, pw)
 	switch {
 	case errors.Is(err, phones.ErrBadPassword):
-		return "", waiting("own-password", "The phone didn't accept that password. Enter this phone's own password.")
+		m.log().Warn("phone setup: the phone refused the sign-in", "mac", mac, "ip", t.ip, "reason", err.Error())
+		msg := "The phone didn't accept that password. Enter this phone's own password."
+		if _, code, ok := strings.Cut(err.Error(), " ("); ok {
+			msg += " The phone's answer: " + strings.TrimSuffix(code, ")") + "."
+		}
+		return "", waiting("own-password", msg)
 	case errors.Is(err, phones.ErrLocked):
 		return "", waiting("locked", "The phone says it's locked after too many tries. Wait about 10 minutes, then try again.")
 	}

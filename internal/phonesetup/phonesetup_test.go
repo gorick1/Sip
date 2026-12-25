@@ -2,6 +2,9 @@ package phonesetup
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -567,5 +570,36 @@ func TestRestartRefused(t *testing.T) {
 		if connects != (j.State == "done") || (!connects && !strings.Contains(j.Error, "answered 403")) {
 			t.Errorf("connects %v: %s %q", connects, j.State, j.Error)
 		}
+	}
+}
+
+// A password refused while a driver was broken must not stay refused: records
+// made before the fix don't count, and the phone is asked again.
+func TestPasswordsTriedBeforeAFixAreTriedAgain(t *testing.T) {
+	r := newRig(t, true)
+	r.m.wasTried(testMAC, rightPW) // loads the key
+	h := hmac.New(sha256.New, r.m.key)
+	h.Write([]byte("v2\x00" + testMAC + "\x00" + rightPW))
+	r.m.mu.Lock()
+	r.m.tried[testMAC] = map[string]bool{hex.EncodeToString(h.Sum(nil)): true}
+	r.m.mu.Unlock()
+	id, err := r.m.Start(Request{DiscoveredID: discID, ExtensionID: r.ext.ID, Password: rightPW})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j := r.wait(id, func(j Job) bool { return j.State != "running" })
+	if n, _, _ := r.drv.count(); n != 1 || j.Need == "own-password" {
+		t.Fatalf("%d sign-ins, need %q", n, j.Need)
+	}
+}
+
+func TestResetGrandstreamHasNoLinePasswordToAskFor(t *testing.T) {
+	s := Saved{Vendor: "grandstream", Values: map[string]string{"P35": "", "P34": "", "P237": "x"}}
+	if !s.HasLinePassword() {
+		t.Error("a phone with no line was asked for its line password")
+	}
+	s.Values["P35"] = "204"
+	if s.HasLinePassword() {
+		t.Error("a hidden line password wasn't noticed")
 	}
 }

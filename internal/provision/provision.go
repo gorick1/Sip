@@ -461,8 +461,11 @@ func grandstream(in Input) string {
 	if in.VMCode != "" {
 		set(33, in.VMCode)
 	}
+	// The conference phones share the line settings, but their pages have none of
+	// these numbers for buttons, web access, auto-answer or wallpaper.
+	gac := strings.HasPrefix(strings.ToUpper(in.Phone.Model), "GAC")
 	for i, k := range in.Keys {
-		if i >= 7 {
+		if i >= 7 || gac {
 			break
 		}
 		typ, val := dial(k, in)
@@ -485,19 +488,21 @@ func grandstream(in Input) string {
 	if v, ok := s["time_format"]; ok {
 		set(122, map[string]string{"12": "0", "24": "1"}[v])
 	}
-	if v, ok := s["web_ui"]; ok {
+	if v, ok := s["web_ui"]; ok && !gac {
 		set(1650, map[string]string{"1": "0", "0": "2"}[v]) // 0 = HTTPS, 1 = HTTP, 2 = off
 	}
 	if v, ok := s["call_waiting"]; ok {
 		set(91, map[string]string{"1": "0", "0": "1"}[v]) // 1 = disable call waiting
 	}
-	set(298, b01(on(s, "intercom_allow", true))) // auto-answer by Call-Info / Alert-Info
-	if in.Wallpaper != "" {
+	if !gac {
+		set(298, b01(on(s, "intercom_allow", true))) // auto-answer by Call-Info / Alert-Info
+	}
+	if in.Wallpaper != "" && !gac {
 		set(2916, "1") // wallpaper source: download
 		set(2917, in.Wallpaper)
 	}
 	if in.Phonebook != "" {
-		set(330, "1")                                         // phone book XML download: HTTP
+		set(330, map[bool]string{false: "1", true: "2"}[gac]) // phone book XML download: HTTP
 		set(331, strings.TrimPrefix(in.Phonebook, "http://")) // server path; the phone adds /phonebook.xml
 		set(332, "240")                                       // refresh every 4 hours
 	}

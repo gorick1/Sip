@@ -124,12 +124,10 @@ export function followJob(box, id, ctx = {}) {
     } else if (job.state === 'failed' || job.state === 'interrupted') {
       const needsReset = /reset/i.test(job.error || '');
       kids.push(h('p', { class: 'note bad' }, job.state === 'interrupted' ? 'This was interrupted. Press Try again.' : job.error));
+      const b = h('button', { class: 'btn', type: 'button', id: 'setup-retry-' + id }, 'Try again');
+      b.onclick = () => busy(b, () => act(`/phone-setup/${id}/retry`, {}));
+      kids.push(b);
       if (needsReset && ctx.phone) kids.push(resetPanel(ctx.phone, ctx));
-      else {
-        const b = h('button', { class: 'btn', type: 'button', id: 'setup-retry-' + id }, 'Try again');
-        b.onclick = () => busy(b, () => act(`/phone-setup/${id}/retry`, {}));
-        kids.push(b);
-      }
     } else if (job.state === 'done') {
       kids.push(h('p', { class: 'note ok' }, job.kind === 'putback' ? 'Put back the way it was.' : 'Done. The phone is connected.'));
       if (job.notice) kids.push(h('p', { class: 'muted small-text' }, job.notice));

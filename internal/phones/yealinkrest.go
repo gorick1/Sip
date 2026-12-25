@@ -85,7 +85,7 @@ func (d *yealinkRESTDriver) SignIn(ctx context.Context, user, pass string) error
 		return ErrLocked // not even trying while it is locked
 	}
 	// The one and only sign-in request.
-	r, err := d.w.do(ctx, http.MethodPost, rLogin, strings.NewReader(url.Values{"username": {user}, "pwd": {pass}}.Encode()), map[string]string{"Content-Type": formType})
+	r, err := d.w.do(ctx, http.MethodPost, rLogin+"?p=Login&token=&t="+nowMS(), strings.NewReader(url.Values{"username": {user}, "pwd": {pass}}.Encode()), map[string]string{"Content-Type": formType, "Accept": "application/json, text/plain, */*"})
 	if err != nil {
 		return err
 	}
@@ -101,6 +101,9 @@ func (d *yealinkRESTDriver) SignIn(ctx context.Context, user, pass string) error
 		return ErrLocked
 	}
 	// The phone's page takes every other refusal as a wrong name or password.
+	if m := str(e["msg"]); reCode.MatchString(m) {
+		return fmt.Errorf("%w (%s)", ErrBadPassword, m)
+	}
 	return ErrBadPassword
 }
 

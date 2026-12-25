@@ -294,7 +294,8 @@ Built and reviewed 2026-12-12. The drivers have run only against stand-in phones
 - T48S export: check whether `account.N.password` and the Wi-Fi password come out as absent, blank or `********`. Check whether an upload restarts the phone by itself, and whether an Action URI 401 counts toward the web lockout. Confirm the key name the phone uses to report its own MAC.
 - T46U: check whether http redirects to https, the exact refusal text for a wrong password, whether `readconfig`/`writeconfig` work, and how it behaves after a lock.
 - GXP2170: read back P1360/P1361 and check whether P1361 is hidden. Check the value of P212, and whether P237 accepts host:port. Check whether writing a blank P2/P196 clears them. Then correct the Verified flags in `internal/phones/codes.go`. Put back stays hidden for Grandstream until then.
-- GAC2500, and any phone without its password: factory reset it, let it arrive at a new address through the router's option 66, and check that it reaches Connected through the ARP check, inside the Docker networking SipDeck runs in.
+- GAC2500: set it up by signing in. The requests come from the phone's own pages and have run only against a stand-in. Check that the settings address is kept without `http://`, that the restart is taken, and that its line works from SipDeck's settings file.
+- Any phone without its password: factory reset it, let it arrive at a new address through the router's option 66, and check that it reaches Connected through the ARP check, inside the Docker networking SipDeck runs in.
 - From a second computer on the network, request `/<phone-mac>.cfg` with no password. Set up, Try again and Put back must never contact that computer, and it must get 401 during the window.
 - With the mobile app registered on the same extension and the desk phone's 5060 blocked, the phone must not show Connected.
 - After a phone moves to its own password, the shared password gets 401 for its file, picture and ringtone.
