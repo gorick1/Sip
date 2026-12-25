@@ -201,15 +201,16 @@ func (f *holdFeed) play() {
 		return
 	}
 	defer s.Close()
-	if err := s.WaitPlayer(ctx, p.PlayerID(), 8*time.Second); err != nil {
+	id, err := s.WaitPlayer(ctx, p.PlayerID(), 8*time.Second)
+	if err != nil {
 		f.m.warn("hold music", err)
 		return
 	}
 	// Resume where the last caller left off; start the playlist otherwise.
-	if st.State == "paused" && s.Queue(ctx, p.PlayerID(), "play") == nil {
+	if st.State == "paused" && s.Queue(ctx, id, "play") == nil {
 		return
 	}
-	if err := s.Play(ctx, p.PlayerID(), cl.Playlist, PlayOptions{Shuffle: cl.Shuffle, Repeat: true}); err != nil {
+	if err := s.Play(ctx, id, cl.Playlist, PlayOptions{Shuffle: cl.Shuffle, Repeat: true}); err != nil {
 		f.m.warn("hold music: Music Assistant wouldn't play "+cl.PlaylistName, err)
 	}
 }

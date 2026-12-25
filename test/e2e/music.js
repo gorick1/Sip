@@ -96,6 +96,7 @@ const maState = async () => JSON.parse((await getJSON('http://127.0.0.1:18095/st
   await p.waitForSelector('.toast >> text=Playing Jazz Evenings');
   const spk = (await api('GET', '/music')).body.settings.speakers[0];
   const spkPlayer = (await api('GET', '/music')).body.players.find((x) => x.kind === 'speaker');
+  spkPlayer.player_id = 'pl' + spkPlayer.player_id.replaceAll(':', ''); // the id Music Assistant 2.11 gives it
   check((await maState()).commands.includes(`player_queues/play_media ${spkPlayer.player_id} library://playlist/2`), 'Music Assistant was asked to play the playlist on the speaker');
   check(await until(async () => /Playing/.test(await p.textContent('#music-speakers')), 12000), 'status turns Playing');
   await p.locator('#music-speakers').getByRole('button', { name: 'Stop' }).click();
@@ -135,6 +136,10 @@ const maState = async () => JSON.parse((await getJSON('http://127.0.0.1:18095/st
   await p.goto(URL + '/#/music');
   await p.waitForSelector('#music-hold');
   check(/Lobby/.test(await p.textContent('#music-hold')) && /Hold Music/.test(await p.textContent('#music-hold')), 'Music page lists the hold music');
+  check(/Not used yet/.test(await p.textContent('#music-hold')), 'it says nobody hears it yet');
+  await p.click('#music-hold [data-hold-use]');
+  await p.waitForSelector('.toast >> text=Apply changes');
+  check((await api('GET', '/settings')).body.default_moh === cls.id && /Everyone/.test(await p.textContent('#music-hold')), 'Use for everyone makes it the hold music');
 
   // ---- ringtone
   await p.click('#rt-pick');

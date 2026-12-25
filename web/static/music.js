@@ -197,10 +197,18 @@ export async function musicPage(c, { header }) {
         const p = byRef['hold:' + hc.id];
         return h('div', { class: 'group-row' }, h('span', { class: 'ic-cell' }, icon('music')),
           h('div', { class: 'gt' }, h('div', { class: 't' }, hc.name), h('div', { class: 'muted small-text' }, hc.playlist || 'no playlist')),
+          hc.everyone ? pill('Everyone', 'ok') : hc.phones ? pill(`${hc.phones} phone${hc.phones === 1 ? '' : 's'}`) : pill('Not used yet', 'warn'),
+          hc.everyone ? null : h('button', { class: 'btn small', type: 'button', 'data-hold-use': hc.id, onclick: (e) => busy(e.currentTarget, async () => {
+            const ok = await quiet(attempt(async () => {
+              await api('PUT', '/settings', { ...await api('GET', '/settings'), default_moh: hc.id });
+              return true;
+            }, 'Saved — press Apply changes'));
+            if (ok) { hc.everyone = true; holds.forEach((x) => { if (x !== hc) x.everyone = false; }); draw(); }
+          }) }, 'Use for everyone'),
           statusEl('hold', hc.id, p));
       })) : h('p', { class: 'muted' }, 'No hold music comes from Music Assistant yet.'),
       h('div', { class: 'row mt' }, h('a', { class: 'btn small', href: '#/media', id: 'hold-link' }, 'Set up in Media & hold music'),
-        h('span', { class: 'muted small-text' }, 'Edit a hold-music playlist and choose “Music Assistant playlist”.'))));
+        h('span', { class: 'muted small-text' }, 'Edit a hold-music playlist and choose “Music Assistant playlist”. Then press “Use for everyone” here, or pick it for one person in People & rooms.'))));
 
     ringtones(false);
     poll = setTimeout(refresh, 5000);

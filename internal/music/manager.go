@@ -247,7 +247,7 @@ func (m *Manager) Session(ctx context.Context) (*Session, error) {
 	return a.Open(ctx)
 }
 
-func (m *Manager) queue(playerID, cmd string) {
+func (m *Manager) queue(mac, cmd string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	s, err := m.Session(ctx)
@@ -256,7 +256,12 @@ func (m *Manager) queue(playerID, cmd string) {
 		return
 	}
 	defer s.Close()
-	if err := s.Queue(ctx, playerID, cmd); err != nil {
+	id, err := s.WaitPlayer(ctx, mac, 0)
+	if err != nil {
+		m.warn("music: "+cmd+" failed", err)
+		return
+	}
+	if err := s.Queue(ctx, id, cmd); err != nil {
 		m.warn("music: "+cmd+" failed", err)
 	}
 }
@@ -267,7 +272,8 @@ func (m *Manager) warn(msg string, err error) {
 	}
 }
 
-// SpeakerPlayer returns a speaker's Music Assistant player id.
+// SpeakerPlayer returns the id (MAC) a speaker connects to Music Assistant
+// with; Session.WaitPlayer turns it into Music Assistant's own id.
 func (m *Manager) SpeakerPlayer(id string) (string, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

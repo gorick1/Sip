@@ -61,7 +61,8 @@ type Player struct {
 	flushed   chan struct{}
 }
 
-// PlayerID is the id Music Assistant uses for this player (its MAC).
+// PlayerID is the id this player connects with (its MAC). Music Assistant 2.11
+// and later has its own id for the player: see Session.WaitPlayer.
 func (p *Player) PlayerID() string {
 	m := p.MAC
 	return fmt.Sprintf("%02x:%02x:%02x:%02x:%02x:%02x", m[0], m[1], m[2], m[3], m[4], m[5])
@@ -302,7 +303,7 @@ func (p *Player) handle(ctx context.Context, cmd string, b []byte) {
 			// new left gain, 16.16 fixed point
 			g := float64(binary.BigEndian.Uint32(b[10:14])) / 65536
 			p.mu.Lock()
-			p.gain = math.Min(g, 2)
+			p.gain = phoneGain(g)
 			p.mu.Unlock()
 		}
 	case "aude":
@@ -315,6 +316,21 @@ func (p *Player) handle(ctx context.Context, cmd string, b []byte) {
 		}
 	case "vers", "serv", "grfe", "grfb", "grfd", "ledc", "visu", "rtsp", "body":
 	}
+}
+
+// phoneRange is how much quieter, in dB, the bottom of the volume slider is.
+const phoneRange = 20
+
+// phoneGain turns the gain Music Assistant sends into one that suits phones.
+// Its volume slider covers 74 dB, made for hi-fi: at 20 (where new players
+// start) that is -59 dB, which on a phone call is silence. Work out where the
+// slider is and spread it over phoneRange instead; 0 is still silent.
+func phoneGain(g float64) float64 {
+	if g <= 0 {
+		return 0
+	}
+	level := math.Max(0, math.Min(1, 1+20*math.Log10(g)/74))
+	return math.Pow(10, -phoneRange*(1-level)/20)
 }
 
 func (p *Player) volume() float64 {

@@ -62,7 +62,7 @@ func (a *fakeAsterisk) OriginateMusic(ctx context.Context, group, uuid, addr str
 			}
 			a.mu.Lock()
 			a.frames++
-			if peak(p) > 2000 {
+			if peak(p) > 1000 { // 8000 at volume 20
 				a.loud++
 			}
 			a.mu.Unlock()
@@ -170,6 +170,9 @@ func TestManager(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if spkID, err = s.WaitPlayer(ctx, spkID, 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.Play(ctx, spkID, "library://playlist/1", PlayOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +221,7 @@ func TestManager(t *testing.T) {
 	mu.Unlock()
 	m.OnAMI(ami.Message{"Event": "MusicOnHoldStart", "Class": "sipdeck-" + cls, "Uniqueid": "1.1"})
 	waitUntil(t, 10*time.Second, "hold music from MA", func() bool { mu.Lock(); defer mu.Unlock(); return loud > 50 })
-	hp := holdPlayerID(m, cls)
+	hp := matest.PlayerID(holdPlayerID(m, cls))
 	if !hasCommand(ma.Commands(), "player_queues/play_media "+hp+" library://playlist/1") ||
 		!hasCommand(ma.Commands(), "player_queues/shuffle "+hp) {
 		t.Errorf("commands %v", ma.Commands())
@@ -243,7 +246,7 @@ func TestManager(t *testing.T) {
 	if pk := peak(rt[4000:]); pk < 13000 {
 		t.Errorf("ringtone peak %d: recorded before the seek?", pk)
 	}
-	if !hasCommand(ma.Commands(), "player_queues/seek "+macString(macFor("capture", "1"))) {
+	if !hasCommand(ma.Commands(), "player_queues/seek "+matest.PlayerID(macString(macFor("capture", "1")))) {
 		t.Errorf("no seek: %v", ma.Commands())
 	}
 

@@ -97,6 +97,10 @@ func (s *Server) Close() {
 	s.mu.Unlock()
 }
 
+// PlayerID is the id the fake, like Music Assistant 2.11, gives the player
+// that connected with this MAC. Commands sent to the MAC are refused.
+func PlayerID(mac string) string { return "pl" + strings.ReplaceAll(mac, ":", "") }
+
 // Players returns a snapshot of the connected players.
 func (s *Server) Players() []Player {
 	s.mu.Lock()
@@ -163,6 +167,10 @@ func (s *Server) slimConn(c net.Conn) {
 			s.mu.Unlock()
 			s.frame(p, "setd", []byte{0})
 			s.frame(p, "aude", []byte{1, 1})
+			// Volume 20, where Music Assistant starts new players: 77/65536
+			// (aioslimproto's -74 dB curve).
+			g := []byte{0, 0, 0, 77}
+			s.frame(p, "audg", append(append([]byte{0, 0, 0, 12, 0, 0, 0, 12, 1, 255}, g...), g...))
 		case "SETD":
 			if p != nil && len(b) > 1 && b[0] == 0 {
 				s.mu.Lock()
@@ -325,7 +333,12 @@ func (s *Server) command(cmd string, args map[string]any) (any, string) {
 	media, _ := args["media"].(string)
 	s.mu.Lock()
 	s.commands = append(s.commands, strings.TrimSpace(cmd+" "+qid+" "+media))
-	p := s.players[qid]
+	var p *player
+	for mac, x := range s.players {
+		if PlayerID(mac) == qid {
+			p = x
+		}
+	}
 	s.mu.Unlock()
 	switch cmd {
 	case "music/playlists/library_items":
@@ -349,7 +362,8 @@ func (s *Server) command(cmd string, args map[string]any) (any, string) {
 	case "players/all":
 		out := []any{}
 		for _, p := range s.Players() {
-			out = append(out, map[string]any{"player_id": p.ID, "name": p.Name, "available": true, "state": p.State})
+			out = append(out, map[string]any{"player_id": PlayerID(p.ID), "name": p.Name, "available": true, "state": p.State,
+				"protocols": []any{map[string]any{"protocol_id": p.ID, "domain": "squeezelite"}}})
 		}
 		return out, ""
 	}

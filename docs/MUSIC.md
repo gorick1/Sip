@@ -42,7 +42,8 @@ When music starts, SipDeck pages the group; the phones answer on speaker and
 the music plays until it stops, or until it has been paused for a minute.
 The group's settings apply: phones on a call are left alone if the group
 skips busy phones, and do-not-disturb is respected. Volume follows Music
-Assistant's volume slider.
+Assistant's volume slider, over a smaller range than on a hi-fi speaker so
+that low settings can still be heard on a phone; 0 is silent.
 
 **Play** on the Music page starts a playlist on a speaker (shuffled, on
 repeat); **Stop** stops it. In Home Assistant the speaker is a normal
@@ -58,6 +59,10 @@ Open **Audio → Media & hold music**, edit (or add) a hold-music playlist and
 set **Plays** to **Music Assistant playlist**, then **Choose playlist**. Use
 **Shuffle** as usual. Choose files under **Files** too: they play if Music
 Assistant can't be reached, or while it's turned off in SipDeck.
+
+Then choose who hears it, or it never plays: press **Use for everyone** under
+**Hold music** on the Music page (the same as **Hold music** in Settings), or
+pick it for one person. Press **Apply changes** afterwards.
 
 Each such class has its own player in Music Assistant, called *SipDeck hold:
 \<name\>*. Leave it alone there; SipDeck starts and pauses it. Its volume is
@@ -96,6 +101,7 @@ to their own ring.
 | **Not connected** next to a speaker | Music Assistant's Squeezebox provider is on, and port 3483 on its host is reachable from SipDeck. |
 | Check says the token isn't accepted | Make a new long-lived token in Music Assistant and paste it again. |
 | Speaker plays in Music Assistant but phones stay quiet | Asterisk must be running; the page group must have phones; phones must be set to answer intercom & pages (Phone settings). |
+| Callers on hold hear the built-in music | The Music page says **Not used yet** next to the playlist: press **Use for everyone**, then **Apply changes**. A person with their own hold music keeps it. |
 | Hold music plays the backup files | Music Assistant was unreachable or slow to start; see the SipDeck log (`journalctl -u sipdeck`). |
 | Speaker connects but never plays; log says `refused stream from another host` | Music Assistant told the speaker to fetch audio from a different address than the one SipDeck connects to. In Music Assistant's settings, set the published IP to the address SipDeck uses for it. |
 | Ringtone doesn't change on the phone | Yealink only; re-sync the phone (Desk phones) so it fetches its settings now. |

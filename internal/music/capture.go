@@ -82,15 +82,16 @@ func (m *Manager) Capture(ctx context.Context, uri string, offset, seconds int) 
 		return nil, err
 	}
 	defer s.Close()
-	if err := s.WaitPlayer(ctx, p.PlayerID(), 15*time.Second); err != nil {
+	id, err := s.WaitPlayer(ctx, p.PlayerID(), 15*time.Second)
+	if err != nil {
 		return nil, err
 	}
 	defer func() {
 		c2, cancel2 := context.WithTimeout(context.Background(), 5*time.Second)
-		s.Queue(c2, p.PlayerID(), "stop")
+		s.Queue(c2, id, "stop")
 		cancel2()
 	}()
-	if err := s.Play(ctx, p.PlayerID(), uri, PlayOptions{}); err != nil {
+	if err := s.Play(ctx, id, uri, PlayOptions{}); err != nil {
 		return nil, err
 	}
 	wait := func(ch <-chan struct{}, d time.Duration, what string) error {
@@ -110,7 +111,7 @@ func (m *Manager) Capture(ctx context.Context, uri string, offset, seconds int) 
 		sink.mu.Lock()
 		sink.armNext = true
 		sink.mu.Unlock()
-		if err := s.Seek(ctx, p.PlayerID(), offset); err != nil {
+		if err := s.Seek(ctx, id, offset); err != nil {
 			return nil, err
 		}
 		if err := wait(sink.starts, 30*time.Second, "to skip ahead"); err != nil {

@@ -43,6 +43,49 @@ type MAPlayer struct {
 	Name      string `json:"name"`
 	Available bool   `json:"available"`
 	State     string `json:"state"`
+	// From 2.11 on, MA gives each player an id of its own and lists the
+	// Squeezebox id (the MAC) as one of the protocols it is made up of.
+	Protocols []struct {
+		ID string `json:"protocol_id"`
+	} `json:"protocols"`
+	LegacyIDs []string `json:"legacy_ids"`
+	Device    struct {
+		Identifiers map[string]string `json:"identifiers"`
+	} `json:"device_info"`
+}
+
+// Is reports whether this is the player SipDeck connected as mac.
+func (p *MAPlayer) Is(mac string) bool {
+	if strings.EqualFold(p.ID, mac) || strings.EqualFold(p.Device.Identifiers["mac_address"], mac) {
+		return true
+	}
+	for _, x := range p.Protocols {
+		if strings.EqualFold(x.ID, mac) {
+			return true
+		}
+	}
+	for _, x := range p.LegacyIDs {
+		if strings.EqualFold(x, mac) {
+			return true
+		}
+	}
+	return false
+}
+
+// FindPlayer returns the id MA uses for the player SipDeck connected as mac,
+// or "" if it isn't there. An exact id wins.
+func FindPlayer(ps []MAPlayer, mac string) string {
+	for _, p := range ps {
+		if p.ID == mac {
+			return p.ID
+		}
+	}
+	for i := range ps {
+		if ps[i].Is(mac) {
+			return ps[i].ID
+		}
+	}
+	return ""
 }
 
 // Info is what MA says about itself when a session opens.
@@ -287,26 +330,25 @@ func (s *Session) Players(ctx context.Context) ([]MAPlayer, error) {
 	return out, nil
 }
 
-// WaitPlayer waits until MA lists the player, which takes a moment after it
-// first connects over Slimproto.
-func (s *Session) WaitPlayer(ctx context.Context, id string, wait time.Duration) error {
+// WaitPlayer waits until MA lists the player SipDeck connected as mac, which
+// takes a moment after it first connects over Slimproto, and returns the id
+// MA uses for it (and for its queue).
+func (s *Session) WaitPlayer(ctx context.Context, mac string, wait time.Duration) (string, error) {
 	end := time.Now().Add(wait)
 	for {
 		ps, err := s.Players(ctx)
 		if err != nil {
-			return err
+			return "", err
 		}
-		for _, p := range ps {
-			if p.ID == id {
-				return nil
-			}
+		if id := FindPlayer(ps, mac); id != "" {
+			return id, nil
 		}
 		if time.Now().After(end) {
-			return errors.New("Music Assistant hasn't picked up SipDeck's player yet; check the Slimproto provider is on")
+			return "", errors.New("Music Assistant hasn't picked up SipDeck's player yet; check the Slimproto provider is on")
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return "", ctx.Err()
 		case <-time.After(500 * time.Millisecond):
 		}
 	}

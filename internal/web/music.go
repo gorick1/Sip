@@ -35,9 +35,18 @@ func (s *Server) musicView() map[string]any {
 		cfg = st.Music
 		cfg.Speakers = append([]store.Speaker{}, st.Music.Speakers...)
 		for _, c := range st.MOHClasses {
-			if c.Source == "ma" {
-				classes = append(classes, map[string]any{"id": c.ID, "name": c.Name, "playlist": c.PlaylistName})
+			if c.Source != "ma" {
+				continue
 			}
+			// Who hears it: a playlist nobody has chosen never plays.
+			own := 0
+			for _, e := range st.Extensions {
+				if e.MOHClass == c.ID {
+					own++
+				}
+			}
+			classes = append(classes, map[string]any{"id": c.ID, "name": c.Name, "playlist": c.PlaylistName,
+				"everyone": st.Settings.DefaultMOH == c.ID, "phones": own})
 		}
 	})
 	if cfg.Token != "" {
@@ -117,18 +126,14 @@ func (s *Server) handleMusicCheck(w http.ResponseWriter, r *http.Request, _ *aut
 		return
 	}
 	defer ms.Close()
-	seen := map[string]bool{}
-	if ps, err := ms.Players(ctx); err == nil {
-		for _, p := range ps {
-			seen[p.ID] = true
-		}
-	} else {
+	ps, err := ms.Players(ctx)
+	if err != nil {
 		jsonErr(w, http.StatusBadGateway, maMsg(err))
 		return
 	}
 	ours := []map[string]any{}
 	for _, p := range s.Music.Players() {
-		ours = append(ours, map[string]any{"name": p.Name, "kind": p.Kind, "connected": p.Connected, "in_music_assistant": seen[p.ID]})
+		ours = append(ours, map[string]any{"name": p.Name, "kind": p.Kind, "connected": p.Connected, "in_music_assistant": music.FindPlayer(ps, p.ID) != ""})
 	}
 	jsonOut(w, http.StatusOK, map[string]any{"version": ms.Info.Version, "players": ours})
 }
@@ -229,7 +234,8 @@ func (s *Server) handleMusicPlay(w http.ResponseWriter, r *http.Request, sess *a
 		return
 	}
 	defer done()
-	if err := ms.WaitPlayer(ctx, pid, 8*time.Second); err != nil {
+	pid, err := ms.WaitPlayer(ctx, pid, 8*time.Second)
+	if err != nil {
 		jsonErr(w, http.StatusBadGateway, maMsg(err))
 		return
 	}
@@ -256,6 +262,11 @@ func (s *Server) handleMusicStop(w http.ResponseWriter, r *http.Request, _ *auth
 		return
 	}
 	defer done()
+	pid, err := ms.WaitPlayer(ctx, pid, 0)
+	if err != nil {
+		jsonErr(w, http.StatusBadGateway, maMsg(err))
+		return
+	}
 	if err := ms.Queue(ctx, pid, "stop"); err != nil {
 		jsonErr(w, http.StatusBadGateway, maMsg(err))
 		return

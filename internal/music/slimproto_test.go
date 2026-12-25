@@ -232,7 +232,7 @@ func TestPlayerPlaysAStream(t *testing.T) {
 	srv.frame("setd", []byte{0xFE})
 	srv.frame("setd", []byte{0})
 	srv.frame("aude", []byte{1, 1})
-	half := uint32(0.5 * 65536)
+	half := uint32(math.Pow(10, -74*0.301/20) * 65536) // slider at 70: half volume on phones
 	g := binary.BigEndian.AppendUint32(nil, half)
 	audg := append(append(append(binary.BigEndian.AppendUint32(nil, 0), binary.BigEndian.AppendUint32(nil, 0)...), 1, 255), g...)
 	srv.frame("audg", append(audg, g...))
@@ -401,5 +401,16 @@ func TestStreamOnlyFromServerHost(t *testing.T) {
 	}
 	if st := p.Status().State; st == "playing" {
 		t.Fatalf("state %q after refused strm", st)
+	}
+}
+
+func TestPhoneGain(t *testing.T) {
+	// What Music Assistant sends at each slider position, and what phones get.
+	for _, c := range []struct{ sent, min, max float64 }{
+		{0, 0, 0}, {77.0 / 65536, 0.14, 0.18}, {966.0 / 65536, 0.29, 0.34}, {1, 1, 1}, {1.9, 1, 1},
+	} {
+		if g := phoneGain(c.sent); g < c.min || g > c.max {
+			t.Errorf("phoneGain(%v) = %v, want %v to %v", c.sent, g, c.min, c.max)
+		}
 	}
 }

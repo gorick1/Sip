@@ -156,7 +156,9 @@ func TestMASession(t *testing.T) {
 	for _, n := range []string{"Chill", "Jazz", "Hold Music", "Lobby"} {
 		lists = append(lists, map[string]any{"name": n, "uri": "library://playlist/" + strings.ToLower(n), "provider": "library", "item_id": "1"})
 	}
-	players := []any{map[string]any{"player_id": "02:5d:00:00:00:01", "name": "SipDeck Hold", "available": true, "state": "idle"}}
+	players := []any{map[string]any{"player_id": "02:5d:00:00:00:01", "name": "SipDeck Hold", "available": true, "state": "idle"},
+		map[string]any{"player_id": "plabc", "name": "Phones", "protocols": []any{map[string]any{"protocol_id": "spb_1"}, map[string]any{"protocol_id": "02:5d:00:00:00:02"}}},
+		map[string]any{"player_id": "pldef", "name": "Old", "device_info": map[string]any{"identifiers": map[string]any{"mac_address": "02:5D:00:00:00:03"}}}}
 	f := newFakeMA(t, "tok", func(cmd string, args map[string]any) (any, int) {
 		switch cmd {
 		case "music/playlists/library_items":
@@ -206,10 +208,13 @@ func TestMASession(t *testing.T) {
 	if err != nil || len(tr) != 1 || tr[0].Artist != "Miles Davis, John Coltrane" || tr[0].Duration != 562 {
 		t.Errorf("tracks %v %v", tr, err)
 	}
-	if err := s.WaitPlayer(ctx, "02:5d:00:00:00:01", time.Second); err != nil {
-		t.Error(err)
+	// Older servers use the MAC as the id; 2.11 has ids of its own.
+	for mac, want := range map[string]string{"02:5d:00:00:00:01": "02:5d:00:00:00:01", "02:5d:00:00:00:02": "plabc", "02:5d:00:00:00:03": "pldef"} {
+		if id, err := s.WaitPlayer(ctx, mac, time.Second); err != nil || id != want {
+			t.Errorf("player %s: %q %v, want %q", mac, id, err, want)
+		}
 	}
-	if err := s.WaitPlayer(ctx, "02:5d:00:00:00:09", 600*time.Millisecond); err == nil {
+	if _, err := s.WaitPlayer(ctx, "02:5d:00:00:00:09", 600*time.Millisecond); err == nil {
 		t.Error("missing player found")
 	}
 	if err := s.Play(ctx, "02:5d:00:00:00:01", "library://playlist/hold", PlayOptions{Shuffle: true, Repeat: true}); err != nil {
